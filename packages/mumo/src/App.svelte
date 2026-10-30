@@ -6693,7 +6693,6 @@ function ctxEditUttTier() {
     z-index: 300;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-sm);
     box-shadow: var(--shadow-menu);
     min-width: 190px;
     padding: 4px 0;
@@ -6763,7 +6762,6 @@ function ctxEditUttTier() {
     position: absolute; left: 100%; top: -5px;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-sm);
     box-shadow: var(--shadow-menu);
     min-width: 160px;
     padding: 4px 0;
@@ -6796,8 +6794,8 @@ function ctxEditUttTier() {
     display: inline-block;
     font-family: monospace;
     font-size: 0.72rem;
-    background: #f0f0f0;
-    border: 1px solid #ccc;
+    background: var(--color-bg-1, #f0f0f0);
+    border: 1px solid var(--color-bg-5, #ccc);
     border-radius: var(--radius-xs, 3px);
     padding: 0 4px;
     line-height: 1.5;

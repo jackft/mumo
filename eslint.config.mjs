@@ -15,6 +15,12 @@ export default tseslint.config(
       'packages/*/pkg/**',
       'packages/mumo/public/**',
       'pymumo/.venv/**',
+      // plain CJS Electron bootstrap script, run directly by the Electron binary (not
+      // transpiled) — same class of file as scripts/prepare.js, which hits the same
+      // pre-existing gap: nested plain .js/.cjs files fall outside every parser-assigning
+      // `files` glob below, so the project-wide typescript-eslint rules apply without the
+      // typescript-eslint parser and misfire on every top-level const/require
+      'packages/profiling/electron-shell/**',
       // agent worktrees are full repo copies; linting them duplicates every
       // error and breaks typescript-eslint's project root detection
     ],

@@ -13,10 +13,10 @@
   "dependencies": {
     "@mumo/core": "workspace:*",
     "@mumo/timeline": "workspace:*",
+    "audio-analysis-wasm": "workspace:*",
+    "mediabunny": "^1.65.0",
     "onnxruntime-web": "^1.27.0",
-    "mediabunny": "^1.61.3",
-    "pixi.js": "^8.19.0",
-    "audio-analysis-wasm": "workspace:*"
+    "pixi.js": "^8.19.0"
   },
   "devDependencies": {
     "svelte": "^5.57.2",

@@ -641,10 +641,13 @@
   // Clear the accumulator whenever suggest mode is turned off so state doesn't leak.
   $effect(() => { if (!suggestMode) _suggestAccum = null })
 
-  // Re-run column measurement when visibility props change (showTimes, showStart, showEnd, showTierColumn).
+  // Re-run column measurement when visibility props change (showTimes, showStart, showEnd, showTierColumn)
+  // or the transcript font changes — column widths are measured in the actual font, so a font
+  // change without a re-measure leaves stale widths until the next doc edit recomputes them.
   // Also syncs tier column display state with setUttTiersVisible.
   $effect(() => {
     setUttTiersVisible(showTierColumn)
+    void transcriptFont
     if (view) _updateColumnWidths(view.state.doc)
   })
 
