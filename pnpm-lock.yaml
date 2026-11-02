@@ -57,6 +57,40 @@ importers:
         specifier: ^4.1.9
         version: 4.1.9(@types/node@26.6.5)(@vitest/coverage-v8@4.1.9)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
 
+  experiments/camera-calibration:
+    dependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mumo/media-player':
+        specifier: workspace:*
+        version: link:../../packages/media-player
+      '@mumo/timeline':
+        specifier: workspace:*
+        version: link:../../packages/timeline
+      pixi.js:
+        specifier: ^8.19.0
+        version: 8.19.0
+      svelte:
+        specifier: ^5.56.4
+        version: 5.57.2(@typescript-eslint/types@8.71.1)
+    devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.1.2
+        version: 7.1.2(svelte@5.57.2(@typescript-eslint/types@8.71.1))(vite@8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
+      svelte-check:
+        specifier: ^4.7.1
+        version: 4.7.1(picomatch@4.0.5)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3)
+      tsx:
+        specifier: ^4.23.0
+        version: 4.23.0
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.1.2
+        version: 8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1)
+
   packages/audio-analysis-wasm: {}
 
   packages/core:
@@ -288,7 +322,7 @@ importers:
         version: 5.57.2(@typescript-eslint/types@8.71.1)
       svelte-check:
         specifier: ^4.7.1
-        version: 4.7.1(picomatch@4.0.5)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3)
+        version: 4.7.1(picomatch@4.0.7)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3)
       tsx:
         specifier: ^4.23.0
         version: 4.23.0

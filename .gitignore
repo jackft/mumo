@@ -12,6 +12,10 @@ node_modules/
 target/
 src-tauri/target/
 
+# Scratch dir for building the camera-calibration experiment's custom
+# opencv.js (opencv/emsdk clones — see experiments/camera-calibration/opencv/build.sh)
+/tmp/
+
 # Server runtime data
 packages/server/data/
 
@@ -22,6 +26,7 @@ Thumbs.db
 *.swo
 .idea/
 .vscode/settings.json
+.claude/settings.local.json
 
 # Vite cache / temp files
 .vite/
@@ -40,6 +45,9 @@ Thumbs.db
 *.json.gz
 *.csv
 package-lock.json
+# camera-calibration's test fixture CSV (surveyed landmarks the PnP parity
+# test and CLI examples depend on) — exempt from the generic *.csv rule above.
+!experiments/camera-calibration/testdata/**/*.csv
 
 # Generated public assets (copied from node_modules by scripts/prepare.js)
 packages/mumo/public/*.wasm

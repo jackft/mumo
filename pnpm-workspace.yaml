@@ -1,2 +1,5 @@
 packages:
   - 'packages/*'
+  # experiments are opted in one-by-one: audio-analysis still references the
+  # pre-rename "spectrogram-wasm" package and breaks a wildcard install.
+  - 'experiments/camera-calibration'

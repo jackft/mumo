@@ -35,8 +35,8 @@ export class PlayerController {
     return Math.floor(this.getPlaybackTime() * this.renderer.framerate)
   }
 
-  async load(file: File): Promise<void> {
-    await this.renderer.load(file)
+  async load(fileOrUrl: File | string): Promise<void> {
+    await this.renderer.load(fileOrUrl)
     await this.renderer.startDisplay(0)
     this.onTimeUpdate?.(0, 0)
   }
