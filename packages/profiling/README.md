@@ -11,6 +11,9 @@ profiler — it wires together existing tools around the app's **real** playback
 - **A real Electron window** — by default the harness spawns the exact Electron binary
   `@mumo/desktop` ships and attaches to it over CDP, so playback runs through the same GPU/codec
   path the shipped app uses (see "Why Electron mode" below for why this matters).
+- **`MultiMediaPlayer`** (same class the app would use for synced multi-camera playback —
+  `addTrackUrl` + `attachCanvas` per track, exactly like `DebugTray.svelte` already does) for the
+  multi-track mode below.
 - **Chrome's own tracing** (`browser.startTracing`/`stopTracing` via Playwright — the same
   mechanism behind Chrome DevTools' Performance panel) captures a full trace (GC, compositor,
   decoder calls) for deep-dive analysis in [Perfetto UI](https://ui.perfetto.dev).
@@ -31,6 +34,26 @@ Electron download.
 
 If no `--src` is given, it auto-generates `public/sample.mp4` via `fixtures/make-test-clip.sh`
 (ffmpeg synthetic 1080p30 test pattern + tone, so the harness doesn't depend on user media).
+
+### Multi-track (synced multi-camera) mode
+
+```sh
+pnpm --filter @mumo/profiling profile -- --tracks=2 --duration=20       # quick: 2 auto-generated tracks, offsets 0s/2s
+pnpm --filter @mumo/profiling profile -- --tracks=3 --duration=20       # or N tracks
+pnpm --filter @mumo/profiling profile -- --tracks=cam1.mp4@0,cam2.mp4@1.5  # explicit files (already in public/), explicit offsets
+```
+
+This drives `MultiMediaPlayer` with N tracks instead of a single `PlayerController`, each wired
+up with its own `DecodeDebugPlugin` — the same per-track decode stats `DebugTray.svelte` already
+surfaces in the app. Prints one summary block per track plus a shared main-thread long-task
+count (long tasks are necessarily shared across tracks — they're all driven by one `requestAnimationFrame`
+loop in `MultiMediaPlayer._startRaf`).
+
+**Reading offset tracks**: a track with `offsetSec > 0` doesn't render its first frame until the
+global playhead reaches that offset — so its *first* inter-frame-gap sample will be roughly
+`offsetSec * 1000`ms, which is correct offset behavior, not jank. Don't let a huge "max inter-frame
+ms" on an offset track scare you; check the full `stats` array in `out/profile-*.json` if it's
+ambiguous (the max should appear as a single leading sample, not scattered throughout).
 
 Each run writes to `out/`:
 - `profile-<ts>.json` — the full per-frame stats + summary (also printed to the console).
@@ -74,7 +97,7 @@ window) and attaches Playwright to it over CDP.
 
 Result: even in `--mode=electron`, VA-API hardware decode still didn't engage (still
 `FFmpegVideoDecoder` in the trace) — but it didn't matter. A real window's compositor/render path
-got playback to **~93% of real-time frame rate with perfect audio sync**, vs. the standalone
+got playback to **~93-100% of real-time frame rate with perfect audio sync**, vs. the standalone
 browser's ~0-45% with multi-second audio drift. The takeaway: the earlier catastrophic numbers
 were an artifact of the *profiling tool's own* browser environment, not a real mediabunny/app
 performance problem. If you want to double check VA-API status on your machine, look at the
@@ -82,3 +105,13 @@ trace's `media` category events for `Vaapi*` vs `Ffmpeg*`/`Dav1d*` decoder names
 
 `--mode=standalone` is kept around for comparison/debugging the above, but isn't recommended for
 trustworthy numbers.
+
+### A note on `xvfb-run`
+
+The `profile` script only wraps the run in `xvfb-run` when `$DISPLAY` isn't already set (i.e.
+truly headless: CI, a bare SSH session). On an actual desktop session `$DISPLAY` is already set
+and the harness runs directly against your real X/Wayland session — do **not** force `xvfb-run`
+there. `xvfb-run`'s nested virtual framebuffer doesn't get proper GPU/DRI access on at least one
+machine tested, which made the real Electron window hang on `page.waitForFunction` until it timed
+out (the window never progressed past its initial paint). Running against a real display instead
+resolved it and gave the best numbers seen yet (100% frame rate, 0% starvation).

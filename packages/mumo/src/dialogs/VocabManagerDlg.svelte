@@ -12,6 +12,7 @@
   let newName = $state('')
   let newEntryValue = $state('')
   let newEntryDesc = $state('')
+  let newEntryAbbrev = $state('')
 
   function create() {
     if (!newName.trim()) return
@@ -32,10 +33,12 @@
       id: newId(),
       value: newEntryValue.trim(),
       ...(newEntryDesc.trim() ? { description: newEntryDesc.trim() } : {}),
+      ...(newEntryAbbrev.trim() ? { abbrev: newEntryAbbrev.trim() } : {}),
     }
     store.updateVocabulary(v.id, { entries: [...v.entries, entry] })
     newEntryValue = ''
     newEntryDesc = ''
+    newEntryAbbrev = ''
   }
 
   function removeEntry(vocabId: string, entryId: string) {
@@ -73,12 +76,16 @@
           {#each vocab.entries as entry (entry.id)}
             <div class="entry-row">
               <span class="entry-value">{entry.value}</span>
+              {#if entry.abbrev}<span class="entry-abbrev" title="Gutter glyph">{entry.abbrev}</span>{/if}
               {#if entry.description}<span class="entry-desc">{entry.description}</span>{/if}
               <button class="icon-btn danger" title="Remove entry" onclick={() => removeEntry(vocab.id, entry.id)}>×</button>
             </div>
           {/each}
           <div class="entry-new-row">
             <input bind:value={newEntryValue} placeholder="Value"
+                   onkeydown={(e) => e.key === 'Enter' && addEntry()} />
+            <input class="abbrev-input" bind:value={newEntryAbbrev} placeholder="Glyph" maxlength="2"
+                   title="Short gutter glyph (optional)"
                    onkeydown={(e) => e.key === 'Enter' && addEntry()} />
             <input bind:value={newEntryDesc} placeholder="Description (optional)"
                    onkeydown={(e) => e.key === 'Enter' && addEntry()} />
@@ -164,6 +171,17 @@
   .entry-row:hover { background: #f5f5f5; }
   .entry-value { font-weight: 500; min-width: 80px; }
   .entry-desc  { flex: 1; color: #888; font-size: 0.8rem; }
+  .entry-abbrev {
+    font-weight: 700;
+    font-size: 0.72rem;
+    min-width: 1.2rem;
+    text-align: center;
+    color: var(--color-text-2, #555);
+    border: 1px solid var(--color-bg-5, #ddd);
+    border-radius: 3px;
+    padding: 0 0.2rem;
+  }
+  .abbrev-input { max-width: 3.5rem; text-align: center; }
 
   .entry-new-row {
     display: flex;

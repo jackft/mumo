@@ -2,8 +2,8 @@
   import { onMount, untrack } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import * as Y from 'yjs'
-  import { TranscriptEditor, TranscriptOverlay, OverlapOverlayPlugin, BlockHighlightOverlayPlugin, PatternOverlayPlugin, initYXmlFragment, ySyncPluginKey, setAllGlosses, setGlossesVisible, resolveTokenRanges, setUttTiersVisible, redrawAllProsody } from '@mumo/editor'
-  import type { TokenRef, GlossEntry, FormattingState, PatternOverlayEntry } from '@mumo/editor'
+  import { TranscriptEditor, TranscriptOverlay, OverlapOverlayPlugin, BlockHighlightOverlayPlugin, initYXmlFragment, ySyncPluginKey, setAllGlosses, setGlossesVisible, resolveTokenRanges, setUttTiersVisible, redrawAllProsody } from '@mumo/editor'
+  import type { TokenRef, GlossEntry, FormattingState } from '@mumo/editor'
   import { Timeline } from '@mumo/timeline'
   import type { SnapPlugin, SnapMode, CommitEntry } from '@mumo/timeline'
   import { AnnotationStore, TokenStore, TrackSetStore, importCoco, importMot, createEmptyDoc, schema, newId, TimeKeeper, USER_ORIGIN, parseGapDuration, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId, controllerKey } from '@mumo/core'
@@ -169,10 +169,9 @@
   let gutterRef: { refresh(liveDoc?: Node): void } | undefined
   const overlapOverlayPlugin    = new OverlapOverlayPlugin()
   const blockHighlightPlugin    = new BlockHighlightOverlayPlugin()
-  const patternOverlayPlugin    = new PatternOverlayPlugin()
   let _currentTokenRefs: TokenRef[] = []
   blockHighlightPlugin.setRangeGetter(view => resolveTokenRanges(view, _currentTokenRefs, tokenStore))
-  const overlayPlugins = [overlapOverlayPlugin, blockHighlightPlugin, patternOverlayPlugin]
+  const overlayPlugins = [overlapOverlayPlugin, blockHighlightPlugin]
   let editorPaneEl    = $state<HTMLElement | null>(null)
   let editorScrollEl  = $state<HTMLElement | null>(null)
   let _isPlaying      = $state(false)
@@ -900,10 +899,21 @@
     participants = store.allParticipants()
     symbolDefs   = store.getSymbolDefs()
     _afterStoreChange()
-    _updatePatternOverlay()
   }
 
+  // Store events arrive once per annotation (e.g. the utt-mirror sync emits
+  // annotation:add per block when a document loads — 1.4k+ events in one tick).
+  // Rebuilding the gloss map and touching every registered NodeView per event is
+  // O(events × utterances); coalesce to one rebuild per microtask like
+  // _pushTimelineData does.
+  let _glossPushPending = false
   function _pushGlosses(): void {
+    if (_glossPushPending) return
+    _glossPushPending = true
+    queueMicrotask(() => { _glossPushPending = false; _pushGlossesNow() })
+  }
+
+  function _pushGlossesNow(): void {
     const glossTierIds = new SvelteSet<string>()
     for (const tier of store.allTiers()) {
       if (tier.inlineGloss && store.resolveTierConstraint(tier.id) === 'symbolic_association') glossTierIds.add(tier.id)
@@ -1010,7 +1020,15 @@
   store.on('tier:update',         () => { _symbolicCoverage = null; _pushGlosses() })
   store.on('tier:remove',         () => { _symbolicCoverage = null })
   store.on('tiers:changed',       () => { tiers = store.allTiersOrdered(); _afterStoreChange(); _tryAutoShowTierCol() })
-  store.on('annotations:changed', () => { annotations = store.allAnnotations(); _afterStoreChange() })
+  // Coalesce the per-key annotations:changed storm (one event per annotation in a
+  // transact): reassigning the reactive `annotations` array and re-running
+  // _afterStoreChange per event makes loads O(annotations × app-deriveds).
+  let _annsChangedPending = false
+  store.on('annotations:changed', () => {
+    if (_annsChangedPending) return
+    _annsChangedPending = true
+    queueMicrotask(() => { _annsChangedPending = false; annotations = store.allAnnotations(); _afterStoreChange() })
+  })
   store.on('suggestions:changed', _afterStoreChange)
 
   // Incremental coverage cache: tierId → Set of tokenIds that already have an annotation.
@@ -1051,33 +1069,17 @@
   store.on('linguistic-type:add',    () => { lingTypes = store.allLinguisticTypes(); _afterStoreChange() })
   store.on('linguistic-type:update', () => { lingTypes = store.allLinguisticTypes(); _afterStoreChange() })
   store.on('linguistic-type:remove', () => { lingTypes = store.allLinguisticTypes(); _afterStoreChange() })
-  store.on('pattern-schema:add',       () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange(); _updatePatternOverlay() })
-  store.on('pattern-schema:update',    () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange(); _updatePatternOverlay() })
-  store.on('pattern-schema:remove',    () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange(); _updatePatternOverlay() })
-  store.on('pattern:add',              () => { patterns = store.allPatterns(); _afterStoreChange(); _updatePatternOverlay() })
-  store.on('pattern:update',           () => { patterns = store.allPatterns(); _afterStoreChange(); _updatePatternOverlay() })
+  store.on('pattern-schema:add',       () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange() })
+  store.on('pattern-schema:update',    () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange() })
+  store.on('pattern-schema:remove',    () => { patternSchemas = store.allPatternSchemas(); _afterStoreChange() })
+  store.on('pattern:add',              () => { patterns = store.allPatterns(); _afterStoreChange() })
+  store.on('pattern:update',           () => { patterns = store.allPatterns(); _afterStoreChange() })
   store.on('pattern:update',           () => { if (selectedPatternId) updateSlotRefStyles(selectedPatternId) })
-  store.on('pattern:remove',           () => { patterns = store.allPatterns(); _afterStoreChange(); _updatePatternOverlay() })
+  store.on('pattern:remove',           () => { patterns = store.allPatterns(); _afterStoreChange() })
   store.on('participant:changed',    () => { participants = store.allParticipants(); _afterStoreChange() })
   store.on('bookmarks:changed',          () => { bookmarks = store.allBookmarks() })
   store.on('reset',                  syncStore)
 
-  function _updatePatternOverlay() {
-    const entries: PatternOverlayEntry[] = []
-    for (const p of patterns) {
-      const schema = patternSchemas.find(s => s.id === p.schemaId)
-      if (!schema) continue
-      const color = `#${(schema.color ?? 0).toString(16).padStart(6, '0')}`
-      const uttIds: string[] = []
-      for (const slot of p.slots) {
-        const ann = store.getAnnotation(slot.annotationId)
-        const uttId = (ann?.features['utteranceId'] ?? ann?.features['blockNodeId']) as string | undefined
-        if (uttId) uttIds.push(uttId)
-      }
-      if (uttIds.length) entries.push({ patternId: p.id, color, label: schema.name, uttIds })
-    }
-    patternOverlayPlugin.setEntries(entries)
-  }
 
   // After Yjs undo/redo, suggestion marks or utterances may be gone — clean up the store to match.
   function _syncSuggestionsFromDoc(): void {
@@ -3682,9 +3684,33 @@ function ctxEditUttTier() {
     }, USER_ORIGIN)
   }
 
+  /** Would nesting `refPatternId` inside `hostPatternId` create a reference cycle?
+   *  True when the host is reachable from the ref by following pattern-ref fills. */
+  function _wouldCreatePatternCycle(hostPatternId: ID, refPatternId: ID): boolean {
+    if (hostPatternId === refPatternId) return true
+    const visited = new Set<ID>()
+    const stack: ID[] = [refPatternId]
+    while (stack.length) {
+      const id = stack.pop()!
+      if (id === hostPatternId) return true
+      if (visited.has(id)) continue
+      visited.add(id)
+      const p = store.getPattern(id)
+      for (const slot of p?.slots ?? []) {
+        const nested = store.getAnnotation(slot.annotationId)?.features.patternId as ID | undefined
+        if (nested) stack.push(nested)
+      }
+    }
+    return false
+  }
+
   function handleFillWithPattern(refPatternId: ID) {
     if (!slotFillMode) return
     const { patternId, slotSchemaId } = slotFillMode
+    if (_wouldCreatePatternCycle(patternId, refPatternId)) {
+      _rejectSlotFill('That would nest a pattern inside itself')
+      return
+    }
     fillSlotWithNewAnnotation(patternId, slotSchemaId, 'pattern', [], { patternId: refPatternId })
   }
 
@@ -3756,20 +3782,124 @@ function ctxEditUttTier() {
     {
       let newSlots: SlotInstance[]
       if (isVariadic) {
-        newSlots = [...pattern.slots, { id: newId(), schemaSlotId: slotSchemaId, annotationId, metrics: [] }]
+        const inst = { id: newId(), schemaSlotId: slotSchemaId, annotationId, metrics: [] }
+        newSlots = [...pattern.slots, inst]
+        lastFilledInstance = { patternId, instanceId: inst.id }
       } else {
         const existing = pattern.slots.find(s => s.schemaSlotId === slotSchemaId)
-        newSlots = [
-          ...pattern.slots.filter(s => s.schemaSlotId !== slotSchemaId),
-          { id: existing?.id ?? newId(), schemaSlotId: slotSchemaId, annotationId, metrics: existing?.metrics ?? [] },
-        ]
+        const inst = { id: existing?.id ?? newId(), schemaSlotId: slotSchemaId, annotationId, metrics: existing?.metrics ?? [] }
+        newSlots = [...pattern.slots.filter(s => s.schemaSlotId !== slotSchemaId), inst]
+        lastFilledInstance = { patternId, instanceId: inst.id }
       }
       store.updatePattern(patternId, { slots: newSlots })
     }
-    slotFillMode = null
+    // Variadic slots keep fill mode armed so the coder can click turn after turn;
+    // Escape / the panel's cancel button disarms. Non-variadic slots disarm as before.
+    if (!isVariadic) slotFillMode = null
     hoverMenu = null
     setRowHighlight(null)
     clearHighlight()
+  }
+
+  // The most recently filled slot instance — target for the panel's role hotkeys.
+  let lastFilledInstance = $state<{ patternId: ID; instanceId: ID } | null>(null)
+
+  // CA sequences: range-select → sequence, and promote-to-subsequence
+
+  /** Utterance ids of blocks intersecting the current PM selection, in document order. */
+  function _selectedUttIds(): ID[] {
+    const view = editorRef?.getView()
+    if (!view) return []
+    const { from, to } = view.state.selection
+    if (from === to) return []
+    const ids: ID[] = []
+    view.state.doc.forEach((node, offset) => {
+      if (node.type.name !== 'utterance') return
+      if (offset < to && offset + node.nodeSize > from) {
+        const id = node.attrs['id'] as ID | null
+        if (id) ids.push(id)
+      }
+    })
+    return ids
+  }
+
+  /** Alt+S: create a pattern from the selected turns — uses the first schema with a
+   *  variadic utterance slot (no built-in schema is assumed). The selection is the
+   *  transcript text selection (edit mode) or the timeline drag range (annotate mode). */
+  function createSequenceFromSelection() {
+    let uttIds = _selectedUttIds()
+    if (uttIds.length === 0 && tlSelection) uttIds = _blockIdsForTimeRange(tlSelection.start, tlSelection.end)
+    if (uttIds.length === 0) return
+    const schemaDef = store.allPatternSchemas().find(sc =>
+      sc.slots.some(sl => sl.variadic && (sl.anchorKind === 'utterance' || sl.anchorKind === 'any')))
+    const slotDef = schemaDef?.slots.find(sl => sl.variadic && (sl.anchorKind === 'utterance' || sl.anchorKind === 'any'))
+    if (!schemaDef || !slotDef) return
+    let newPatternId: ID | null = null
+    store.ydoc.transact(() => {
+      const p = store.addPattern(schemaDef.id)
+      newPatternId = p.id
+      const slots: SlotInstance[] = uttIds.map(uttId => {
+        const ann = store.addAnnotation('utterance', [], { utteranceId: uttId })
+        return { id: newId(), schemaSlotId: slotDef.id, annotationId: ann.id, metrics: [] }
+      })
+      store.updatePattern(p.id, { slots })
+    }, USER_ORIGIN)
+    if (newPatternId) {
+      selectedPatternId = newPatternId
+      _broadcastFrameId(newPatternId)
+      updateSlotRefStyles(newPatternId)
+      const p = store.getPattern(newPatternId)
+      const first = p?.slots[0]
+      if (first) lastFilledInstance = { patternId: newPatternId, instanceId: first.id }
+      showInspector = true
+    }
+  }
+
+  /** Move the given fills into a new nested pattern of the same schema, referenced from
+   *  the chosen pattern-anchor slot. Fills keep their own slot ids (same schema, so they
+   *  stay valid). One transact = one undo step. */
+  function handlePromoteToSubsequence(parentPatternId: ID, instanceIds: ID[], targetSlotId: ID) {
+    const parent = store.getPattern(parentPatternId)
+    if (!parent || instanceIds.length === 0) return
+    let childId: ID | null = null
+    store.ydoc.transact(() => {
+      const child = store.addPattern(parent.schemaId)
+      childId = child.id
+      const moved = parent.slots.filter(s => instanceIds.includes(s.id))
+      store.updatePattern(child.id, { slots: moved })
+      const refAnn = store.addAnnotation('pattern', [], { patternId: child.id })
+      store.updatePattern(parentPatternId, {
+        slots: [
+          ...parent.slots.filter(s => !instanceIds.includes(s.id)),
+          { id: newId(), schemaSlotId: targetSlotId, annotationId: refAnn.id, metrics: [] },
+        ],
+      })
+    }, USER_ORIGIN)
+    if (childId) {
+      selectedPatternId = childId
+      _broadcastFrameId(childId)
+      updateSlotRefStyles(childId)
+    }
+  }
+
+  // Create a new pattern and immediately fill the armed pattern-anchored slot with a
+  // reference to it ("new Sequence here"), then select the child for coding.
+  function handleCreateNestedPattern(schemaId: ID) {
+    if (!slotFillMode) return
+    const { patternId, slotSchemaId } = slotFillMode
+    let childId: ID | null = null
+    store.ydoc.transact(() => {
+      const child = store.addPattern(schemaId)
+      childId = child.id
+      const ann = store.addAnnotation('pattern', [], { patternId: child.id })
+      const pattern = store.getPattern(patternId)
+      if (!pattern) return
+      store.updatePattern(patternId, {
+        slots: [...pattern.slots, { id: newId(), schemaSlotId: slotSchemaId, annotationId: ann.id, metrics: [] }],
+      })
+    }, USER_ORIGIN)
+    slotFillMode = null
+    if (childId) selectedPatternId = childId
   }
 
   function fillSlotFromHoverItem(item: HoverMenuItem) {
@@ -5203,6 +5333,9 @@ function ctxEditUttTier() {
     }
   }
   if (matchKey(e, 'create_textlet')) { e.preventDefault(); createTextletFromSelection() }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 's' && !inNativeInput) {
+    e.preventDefault(); createSequenceFromSelection()
+  }
   const inText = _target.isContentEditable || inNativeInput
   if (matchKey(e, 'mode_edit') && editorMode === 'annotate' && (!inText || inPMEditor)) {
     e.preventDefault(); setEditorMode('edit')
@@ -5768,11 +5901,11 @@ function ctxEditUttTier() {
           ontokenhover={handleTokenHover}
           ontokenclick={handleTokenClick}
           awareness={_awareness ?? undefined}
-          onOverlapChange={() => { overlapOverlayPlugin.redraw(); patternOverlayPlugin.redraw() }}
+          onOverlapChange={() => { overlapOverlayPlugin.redraw() }}
           invalidGapIds={() => invalidGapIds}
           {imageRegistry}
           {onImageActivate}
-          onImageLoad={() => { overlapOverlayPlugin.redraw(); patternOverlayPlugin.redraw() }}
+          onImageLoad={() => { overlapOverlayPlugin.redraw() }}
           {onVizContextMenu}
           {transcriptFont}
           onUpdate={(fmt: FormattingState) => {
@@ -5885,6 +6018,9 @@ function ctxEditUttTier() {
         onRequestSlotFill={handleRequestSlotFill}
         onCancelSlotFill={handleCancelSlotFill}
         onFillWithPattern={handleFillWithPattern}
+        onCreateNestedPattern={handleCreateNestedPattern}
+        onPromoteToSubsequence={handlePromoteToSubsequence}
+        lastFilledInstanceId={lastFilledInstance?.patternId === selectedPatternId ? lastFilledInstance.instanceId : null}
         onDeleteTextlet={handleDeleteTextlet}
         onHoverTextletMark={(id) => setHoveredMarkId(id)}
         onHoverSlot={handleHoverSlot}

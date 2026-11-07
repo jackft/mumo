@@ -64,6 +64,9 @@ export interface VocabEntryJSON {
   value: string
   description?: string
   langRef?: string
+  /** Optional short glyph (1–2 chars) shown in the gutter next to pattern members
+   *  whose slot carries a categorical metric set to this entry (e.g. fpp → "F"). */
+  abbrev?: string
 }
 
 export interface VocabularyJSON {

@@ -40,8 +40,8 @@
     onHoverNoteItem?: (type: 'pattern' | 'textlet', sourceId: string | null) => void
   } = $props()
 
-  const COLUMN_WIDTH = 16
-  const COLUMN_GAP   = 4
+  const COLUMN_WIDTH = 20   // the bracket; position marks sit inside it
+  const COLUMN_GAP   = 3
   const GUTTER_PAD   = 10
   const MIN_GUTTER   = 80
 
@@ -82,8 +82,54 @@
   const NOTE_COL_W   = 16  // reserved column width (icon + badge overflow)
   const NOTE_COL_GAP = 6   // gap between bracket columns and note column
 
-  let stripes   = $state<Stripe[]>([])
-  let lineNotes = $state<LineNote[]>([])
+  // Per-turn position mark: a main glyph (e.g. "F" from the role vocab abbrev) with an
+  // optional subscript phase (e.g. "b"/"ins" — the sequence-expansion this turn is in).
+  // Rendered inside its own pattern's bracket column, so marks indent with nesting depth.
+  interface RoleLabel {
+    top: number     // vertical center of the member utterance row
+    right: number   // this turn's pattern bracket column
+    main: string    // main glyph(s)
+    sub: string     // subscript (may be '')
+    color: string
+  }
+
+  let stripes    = $state<Stripe[]>([])
+  let lineNotes  = $state<LineNote[]>([])
+  let roleLabels = $state<RoleLabel[]>([])
+
+  // A position mark for a turn, split for display: the leading uppercase run is the main
+  // glyph and the trailing lowercase is a subscript, e.g. "Fb" → F·b, "Fpursuit" → F·pursuit.
+  function splitCode(code: string): { main: string; sub: string } {
+    const m = /^[A-Z]+/.exec(code)
+    const lead = m ? m[0] : ''
+    return { main: lead || code, sub: lead ? code.slice(lead.length) : '' }
+  }
+
+  // Position marks for a pattern's DIRECT utterance members: the abbrev of each turn's
+  // categorical metric value (opt-in per vocabulary — see VocabEntry.abbrev).
+  function directMemberMains(pattern: Pattern): { uttId: string; main: string; sub: string }[] {
+    const schema = patternSchemas.find(s => s.id === pattern.schemaId)
+    if (!schema) return []
+    const out: { uttId: string; main: string; sub: string }[] = []
+    for (const slot of pattern.slots) {
+      const ann = store.getAnnotation(slot.annotationId)
+      if (!ann) continue
+      const uttId = (ann.features.utteranceId ?? ann.features.blockNodeId) as string | undefined
+      if (!uttId) continue  // pattern-ref fills belong to the child's column
+      const slotSchema = schema.slots.find(ss => ss.id === slot.schemaSlotId)
+      if (!slotSchema) continue
+      const glyphs: string[] = []
+      for (const mv of slot.metrics) {
+        const metricSchema = slotSchema.metrics.find(m => m.id === mv.schemaId)
+        if (metricSchema?.type !== 'categorical' || !metricSchema.vocabularyId) continue
+        const vocab = store.getVocabulary(metricSchema.vocabularyId)
+        const entry = vocab?.entries.find(e => e.value === mv.value)
+        if (entry?.abbrev) glyphs.push(entry.abbrev)
+      }
+      if (glyphs.length) { const { main, sub } = splitCode(glyphs.join('')); out.push({ uttId, main, sub }) }
+    }
+    return out
+  }
 
   // Position helpers
 
@@ -127,8 +173,10 @@
     return tokenStore.getToken(tokenId)?.uttId ?? (features?.uttId as string | undefined) ?? null
   }
 
-  function uttIdsForPattern(pattern: Pattern): Set<string> {
+  function uttIdsForPattern(pattern: Pattern, visited: Set<string> = new Set()): Set<string> {
     const ids = new SvelteSet<string>()
+    if (visited.has(pattern.id)) return ids
+    visited.add(pattern.id)
     for (const slot of pattern.slots) {
       const ann = store.getAnnotation(slot.annotationId)
       if (!ann) continue
@@ -149,7 +197,7 @@
       const refPatternId = ann.features.patternId as string | undefined
       if (refPatternId) {
         const refFrame = patterns.find(f => f.id === refPatternId)
-        if (refFrame) for (const id of uttIdsForPattern(refFrame)) ids.add(id)
+        if (refFrame) for (const id of uttIdsForPattern(refFrame, visited)) ids.add(id)
       }
     }
     return ids
@@ -180,8 +228,47 @@
   // Stripe computation
 
   function computeStripes() {
-    if (!editorPane) { stripes = []; lineNotes = []; return }
+    if (!editorPane) { stripes = []; lineNotes = []; roleLabels = []; return }
     const raw: Omit<RawItem, 'col'>[] = []
+
+    function midOf(uttId: string): number | null {
+      const el = editorPane!.querySelector(`[data-id="${CSS.escape(uttId)}"]`) as HTMLElement | null
+      if (!el) return null
+      return (relTop(el) + relBottom(el)) / 2
+    }
+    function boxOf(uttId: string): { top: number; bottom: number } | null {
+      const el = editorPane!.querySelector(`[data-id="${CSS.escape(uttId)}"]`) as HTMLElement | null
+      if (!el) return null
+      return { top: relTop(el), bottom: relBottom(el) }
+    }
+
+    // Nested patterns are labeled by WHERE they hang: the parent slot's label/name
+    // (e.g. pre/ins/post) plus any set categorical metric on the referencing fill
+    // (resolved to its vocab abbrev, e.g. "repair"). Roots keep the schema name.
+    // All data-driven — slot names and vocabularies come from the schema.
+    const refLabelOf = new Map<ID, string>()
+    for (const q of patterns) {
+      const qSchema = patternSchemas.find(s => s.id === q.schemaId)
+      if (!qSchema) continue
+      for (const slot of q.slots) {
+        const childId = store.getAnnotation(slot.annotationId)?.features.patternId as string | undefined
+        if (!childId) continue
+        const ss = qSchema.slots.find(x => x.id === slot.schemaSlotId)
+        if (!ss) continue
+        const parts: string[] = [(ss.label ?? ss.name ?? '').trim()].filter(Boolean)
+        for (const mv of slot.metrics) {
+          const metricSchema = ss.metrics.find(m => m.id === mv.schemaId)
+          if (metricSchema?.type !== 'categorical' || mv.value == null || mv.value === '') continue
+          const vocab = metricSchema.vocabularyId ? store.getVocabulary(metricSchema.vocabularyId) : undefined
+          const entry = vocab?.entries.find(en => en.value === mv.value)
+          parts.push(entry?.abbrev ?? String(mv.value))
+        }
+        if (parts.length) refLabelOf.set(childId, parts.join(' '))
+      }
+    }
+
+    // Per-pattern direct-member position marks with resolved vertical position.
+    const labelsByPattern = new Map<ID, { top: number; main: string; sub: string }[]>()
 
     for (const pattern of patterns) {
       const schema = patternSchemas.find(s => s.id === pattern.schemaId)
@@ -190,51 +277,71 @@
       const uttIds = uttIdsForPattern(pattern)
       if (uttIds.size === 0) continue
 
-      const mids: number[] = []
+      // Bracket spans from the top of the first member turn to the bottom of the last.
+      const tops: number[] = []
+      const bottoms: number[] = []
       for (const uttId of uttIds) {
-        const el = editorPane.querySelector(`[data-id="${CSS.escape(uttId)}"]`) as HTMLElement | null
-        if (!el) continue
-        mids.push((relTop(el) + relBottom(el)) / 2)
+        const b = boxOf(uttId)
+        if (b) { tops.push(b.top); bottoms.push(b.bottom) }
       }
-      if (mids.length === 0) continue
+      if (tops.length === 0) continue
 
-      const top    = Math.min(...mids)
-      const bottom = Math.max(...mids)
+      const top    = Math.min(...tops)
+      const bottom = Math.max(...bottoms)
       const height = Math.max(bottom - top, 2)
 
       const complete = schema.slots
         .filter(s => s.required)
         .every(s => pattern.slots.some(fi => fi.schemaSlotId === s.id))
 
-      raw.push({ patternId: pattern.id, label: schema.name, top, height, complete, color: schema.color })
+      raw.push({ patternId: pattern.id, label: refLabelOf.get(pattern.id) ?? schema.name, top, height, complete, color: schema.color })
+
+      // The mark comes straight from the turn's position code (abbrev), split into a
+      // main glyph + subscript. No structural phase derivation.
+      const labels = directMemberMains(pattern)
+        .map(m => { const t = midOf(m.uttId); return t !== null ? { top: t, main: m.main, sub: m.sub } : null })
+        .filter((l): l is { top: number; main: string; sub: string } => l !== null)
+      if (labels.length) labelsByPattern.set(pattern.id, labels)
     }
 
     const withCols = assignColumns(raw)
     const maxCol   = withCols.reduce((m, s) => Math.max(m, s.col), -1)
 
-    // Gutter width: bracket columns + dedicated note column when notes exist.
+    // Columns pack tightly; nested sequences step out by one column each. Position marks
+    // render inside their own column (no separate lane), so columns stay narrow.
     const hasNotes = patterns.some(f => Object.values(f.notes ?? {}).some(a => a.length > 0)) ||
                      annotations.some(a => Object.values((a.features.notes as Record<string, {text:string}[]> | undefined) ?? {}).some(e => e.length > 0))
-    const bracketWidth = maxCol >= 0
-      ? (maxCol + 1) * COLUMN_WIDTH + maxCol * COLUMN_GAP
-      : 0
+    const pitch = COLUMN_WIDTH + COLUMN_GAP
+    const numCols = maxCol + 1
+    const bracketsTotal = numCols > 0 ? numCols * COLUMN_WIDTH + (numCols - 1) * COLUMN_GAP : 0
     const noteExtra = hasNotes ? NOTE_COL_GAP + NOTE_COL_W : 0
-    const gw = Math.max(MIN_GUTTER, 2 * GUTTER_PAD + bracketWidth + noteExtra)
+    const gw = Math.max(MIN_GUTTER, 2 * GUTTER_PAD + bracketsTotal + noteExtra)
 
-    // Left-aligned: col 0 is closest to the text, higher cols toward the scrollbar.
-    const rightBase = gw - GUTTER_PAD - COLUMN_WIDTH
+    // col 0 is closest to the text; higher columns step toward the scrollbar.
+    const bracketRight = (col: number) => gw - GUTTER_PAD - COLUMN_WIDTH - col * pitch
 
-    const computed: Stripe[] = withCols.map(item => ({
-      patternId:  item.patternId,
-      label:    item.label,
-      top:      item.top,
-      height:   item.height,
-      complete: item.complete,
-      right:    rightBase - item.col * (COLUMN_WIDTH + COLUMN_GAP),
-      color:    item.color,
+    stripes = withCols.map(item => ({
+      patternId: item.patternId,
+      label:     item.label,
+      top:       item.top,
+      height:    item.height,
+      complete:  item.complete,
+      right:     bracketRight(item.col),
+      color:     item.color,
     }))
 
-    stripes = computed
+    // Position marks — right edge pinned just text-ward of the spine name, so a wide mark
+    // (e.g. Fpost) grows LEFT into the bracket mouth rather than overlapping the name.
+    const SPINE_CLEAR = 7
+    const rl: RoleLabel[] = []
+    for (const item of withCols) {
+      const pls = labelsByPattern.get(item.patternId)
+      if (!pls) continue
+      const right = bracketRight(item.col) + SPINE_CLEAR
+      const color = item.color !== undefined ? '#' + item.color.toString(16).padStart(6, '0') : 'black'
+      for (const l of pls) rl.push({ top: l.top, right, main: l.main, sub: l.sub, color })
+    }
+    roleLabels = rl
 
     // Aggregate notes by utterance line
     const byUtt = new SvelteMap<string, { top: number; notes: NoteItem[] }>()
@@ -357,12 +464,23 @@
       }
     }}
   >
-    <span class="label">{stripe.label}</span>
-
     {#each peerSels as ps, i (ps.color)}
       <span class="peer-dot" style="background:{ps.color}; top:{4 + i * 9}px"></span>
     {/each}
   </button>
+{/each}
+
+<!-- Schema name written along the bracket spine, breaking the line (…—Sequence—…) -->
+{#each stripes as stripe (stripe.patternId)}
+  {@const nameColor = stripe.color !== undefined ? '#' + stripe.color.toString(16).padStart(6, '0') : 'black'}
+  <span class="spine-name-wrap" style="top:{stripe.top}px; height:{stripe.height}px; right:{stripe.right - 4}px">
+    <span class="spine-name" style="color:{nameColor}">{stripe.label}</span>
+  </span>
+{/each}
+
+{#each roleLabels as r (r.top + ':' + r.right)}
+  <span class="role-label" style="top:{r.top}px; right:{r.right}px; color:{r.color}"
+  >{r.main}{#if r.sub}<sub>{r.sub}</sub>{/if}</span>
 {/each}
 
 {#each lineNotes as ln (ln.top)}
@@ -451,18 +569,47 @@
   .bracket.pattern-fill-target { opacity: 0.35; border-color: #2e7d32 !important; }
   .bracket.pattern-fill-target:hover { opacity: 1 !important; background: #e8f5e9; }
 
-  /* Vertical label, bottom of text faces left (reads upward) */
-  .label {
+  /* Per-turn position mark (e.g. F with subscript "b" → Fb), centered on the member
+     utterance row, in the text-ward part of its bracket column (clear of the spine name). */
+  .role-label {
+    position: absolute;
+    transform: translateY(-50%);
+    text-align: center;
+    box-sizing: border-box;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+    z-index: 6;  /* above the spine name, so a mark is never hidden by it */
+    white-space: nowrap;
+  }
+  .role-label sub {
+    font-size: 6px;
+    font-weight: 600;
+  }
+
+  /* Schema name written along the bracket spine. The wrapper is full bracket height and
+     vertically centers the name; the name's background breaks the spine line around it. */
+  .spine-name-wrap {
+    position: absolute;
+    width: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 5;  /* above the bracket bar (z 4), below the marks (z 6) */
+  }
+  .spine-name {
     writing-mode: vertical-rl;
     font-size: 8px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    color: black;
+    letter-spacing: 0.02em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-height: calc(100% - 8px);
-    pointer-events: none;
+    max-height: 100%;
+    padding: 1px 0;
+    background: var(--color-bg-0, #fff);
   }
 
   .line-note {

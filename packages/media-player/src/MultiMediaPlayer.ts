@@ -172,9 +172,11 @@ export class MultiMediaPlayer {
     }
     cancelAnimationFrame(this._rafId)
     this._callbacks.onPrimaryPlayingChange?.(false)
-    // Pre-decode frames around the paused position so scrubbing is instant
+    // Pre-decode frames around the paused position so scrubbing is instant. Best-effort: on
+    // failure (e.g. unsupported codec) there's no caller to report to — the real error already
+    // surfaced via the primary load()/startDisplay() path, so just swallow it here.
     const t = this._playbackTimeAtStart
-    for (const p of this._players) void p._getVideoRenderer()?.startScrubBuffer(t)
+    for (const p of this._players) void p._getVideoRenderer()?.startScrubBuffer(t).catch(() => {})
   }
 
   async seek(t: number): Promise<void> {
@@ -215,7 +217,8 @@ export class MultiMediaPlayer {
       await this.play()
     } else if (!allHit) {
       // On a buffer miss when landing paused, fill the buffer for future seeks at this location.
-      for (const p of this._players) void p._getVideoRenderer()?.startScrubBuffer(target)
+      // Best-effort — see pause() for why failures are swallowed here.
+      for (const p of this._players) void p._getVideoRenderer()?.startScrubBuffer(target).catch(() => {})
     }
   }
 
@@ -281,9 +284,10 @@ export class MultiMediaPlayer {
           if (!vr) continue
           if (!vr.seekScrubBuffer(target)) {
             const fillId = vr.scrubFillId
+            // Best-effort — see pause() for why failures are swallowed here.
             void vr.startDisplay(target).then(() => {
-              if (vr.scrubFillId === fillId) void vr.startScrubBuffer(target)
-            })
+              if (vr.scrubFillId === fillId) void vr.startScrubBuffer(target).catch(() => {})
+            }).catch(() => {})
           }
         }
       })

@@ -169,7 +169,7 @@ export class MediaPlayer {
           if (this.state && this._videoRenderer) {
             this._setState({ ...this.state, duration: this._videoRenderer.duration })
           }
-          void this._videoRenderer?.startDisplay(this._clockFn())
+          return this._videoRenderer?.startDisplay(this._clockFn())
         })
         .catch((err: unknown) => this._callbacks.onError?.(`Video renderer: ${String(err)}`))
     }
@@ -201,7 +201,7 @@ export class MediaPlayer {
           if (this.state && this._videoRenderer) {
             this._setState({ ...this.state, duration: this._videoRenderer.duration })
           }
-          void this._videoRenderer?.startDisplay(this._clockFn())
+          return this._videoRenderer?.startDisplay(this._clockFn())
         })
         .catch((err: unknown) => this._callbacks.onError?.(`Video renderer: ${String(err)}`))
     }

@@ -4,12 +4,7 @@
 import { PlayerController } from '../../media-player/src/PlayerController.js'
 import { DecodeDebugPlugin } from '../../media-player/src/plugins/video/DecodeDebugPlugin.js'
 import type { LongTaskEntry, ProfileResult } from './types.js'
-
-function percentile(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 0
-  const idx = Math.min(sorted.length - 1, Math.floor(p * sorted.length))
-  return sorted[idx]!
-}
+import { summarizeFrameStats } from './stats.js'
 
 async function main(): Promise<void> {
   const params   = new URLSearchParams(location.search)
@@ -41,22 +36,16 @@ async function main(): Promise<void> {
   const actualDurationSec = (performance.now() - t0) / 1000
 
   const stats = debugPlugin.getStats()
-  const interFrames = stats.map(s => s.interFrameMs).filter(ms => ms > 0)
-  const sortedInterFrames = [...interFrames].sort((a, b) => a - b)
   const audio = controller.renderer.getAudioDebugStats()
 
   const result: ProfileResult = {
+    kind: 'single',
     summary: {
       src,
       requestedDurationSec: duration,
       actualDurationSec,
       framerate:       controller.framerate,
-      framesRendered:  stats.length,
-      starveCount:     stats.filter(s => s.queueDepth === 0).length,
-      starvePct:       stats.length ? (100 * stats.filter(s => s.queueDepth === 0).length) / stats.length : 0,
-      avgInterFrameMs: interFrames.length ? interFrames.reduce((a, b) => a + b, 0) / interFrames.length : 0,
-      p95InterFrameMs: percentile(sortedInterFrames, 0.95),
-      maxInterFrameMs: interFrames.length ? Math.max(...interFrames) : 0,
+      ...summarizeFrameStats(stats),
       audioSkipCount:  audio.skipCount,
       audioMaxLateMs:  audio.maxLateMs,
       longTaskCount:   longTasks.length,

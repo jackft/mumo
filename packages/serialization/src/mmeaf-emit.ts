@@ -805,6 +805,18 @@ export function emitMMEAF(
     }
   }
 
+  // mm:vocab_meta — per-vocab-entry extras not expressible in EAF CV (e.g. abbrev
+  // glyphs). Keyed by CVE_ID, which already round-trips via CV_ENTRY_ML.
+  {
+    const cveElems: Record<string, unknown>[] = []
+    for (const vocab of store.allVocabularies()) {
+      for (const entry of vocab.entries) {
+        if (entry.abbrev) cveElems.push({ '@_id': entry.id, '@_abbrev': entry.abbrev })
+      }
+    }
+    if (cveElems.length > 0) mumoData['mm:vocab_meta'] = { 'mm:cve': cveElems }
+  }
+
   // Attach mm:mumo_data and build
 
   docObj.ANNOTATION_DOCUMENT['mm:mumo_data'] = mumoData

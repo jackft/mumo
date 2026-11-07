@@ -6,6 +6,7 @@
   import type { SlotFillMode } from '../patternTypes.js'
   import { patternLabel, patternLineNums, getMarkText, getTokenText, getUttLabel } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
+  import NestedPattern from './NestedPattern.svelte'
 
   const {
     store,
@@ -22,6 +23,9 @@
     onRequestSlotFill,
     onCancelSlotFill,
     onFillWithPattern,
+    onCreateNestedPattern,
+    onPromoteToSubsequence,
+    lastFilledInstanceId = null,
     onHoverSlot,
     onHoverPattern,
     editorMode = 'annotate',
@@ -41,6 +45,9 @@
     onRequestSlotFill: (patternId: ID, slotSchemaId: ID, anchorKind: 'textlet' | 'utterance' | 'tier' | 'pattern' | 'any', tierId?: ID) => void
     onCancelSlotFill: () => void
     onFillWithPattern?: (patternId: ID) => void
+    onCreateNestedPattern?: (schemaId: ID) => void
+    onPromoteToSubsequence?: (patternId: ID, instanceIds: ID[], targetSlotId: ID) => void
+    lastFilledInstanceId?: ID | null
     onHoverSlot?: (slotSchemaId: ID | null) => void
     onHoverPattern?: (patternId: ID | null) => void
     editorMode?: 'edit' | 'annotate'
@@ -128,12 +135,125 @@
     selectedPattern ? (patternSchemas.find(s => s.id === selectedPattern.schemaId) ?? null) : null
   )
 
-  // Sort patterns by first anchor line, then filter by schema type
+  // Pattern ids referenced by another pattern's fill (nested) — hidden from the top-level list.
+  const childPatternIds = $derived.by(() => {
+    const ids = new Set<ID>()
+    for (const p of patterns) {
+      for (const s of p.slots) {
+        const refId = store.getAnnotation(s.annotationId)?.features.patternId as ID | undefined
+        if (refId && refId !== p.id) ids.add(refId)
+      }
+    }
+    return ids
+  })
+
+  /** The pattern + slot that references the given pattern, or null for roots. */
+  function parentRefOf(patternId: ID): { pattern: Pattern; slotName: string } | null {
+    for (const p of patterns) {
+      if (p.id === patternId) continue
+      for (const s of p.slots) {
+        const refId = store.getAnnotation(s.annotationId)?.features.patternId as ID | undefined
+        if (refId === patternId) {
+          const schema = patternSchemas.find(x => x.id === p.schemaId)
+          const slotName = schema?.slots.find(ss => ss.id === s.schemaSlotId)?.name ?? '?'
+          return { pattern: p, slotName }
+        }
+      }
+    }
+    return null
+  }
+
+  // Nested-pattern helpers
+
+  function patternById(id: ID): Pattern | null { return patterns.find(p => p.id === id) ?? null }
+
+  function refIdOf(inst: SlotInstance): ID | null {
+    return (store.getAnnotation(inst.annotationId)?.features.patternId as ID | undefined) ?? null
+  }
+
+  let collapsedNested = $state<Set<ID>>(new Set())
+  function toggleNested(id: ID) {
+    const next = new Set(collapsedNested)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    collapsedNested = next
+  }
+
+  // Promote-to-subsequence: click variadic turn rows to mark them, then pick pre/insert/post.
+  let promoteSelection = $state<Set<ID>>(new Set())
+  const canPromote = $derived(!!onPromoteToSubsequence && !suggestMode)
+
+  function togglePromoteSelection(instanceId: ID) {
+    const next = new Set(promoteSelection)
+    if (next.has(instanceId)) next.delete(instanceId)
+    else next.add(instanceId)
+    promoteSelection = next
+  }
+
+  // The promote targets are simply the selected schema's pattern-anchor slots — generic.
+  const promoteTargets = $derived(
+    (selectedSchema?.slots ?? []).filter(s => s.anchorKind === 'pattern' || s.anchorKind === 'any')
+  )
+
+  function doPromote(targetSlotId: ID) {
+    if (!selectedPatternId || promoteSelection.size === 0) return
+    onPromoteToSubsequence?.(selectedPatternId, [...promoteSelection], targetSlotId)
+    promoteSelection = new Set()
+  }
+
+  // Clear promote selection whenever the selected pattern changes.
+  $effect(() => {
+    void selectedPatternId
+    promoteSelection = new Set()
+  })
+
+  // Utterance start times from the doc, for chronological ordering of variadic fills.
+  const uttStartTimes = $derived.by(() => {
+    const m = new Map<ID, number>()
+    doc.forEach(node => {
+      const id = node.attrs['id'] as ID | null
+      const t  = node.attrs['startTimeSeconds'] as number | null
+      if (id && t !== null && t !== undefined) m.set(id, t)
+    })
+    return m
+  })
+
+  function instStartTime(inst: SlotInstance, visited: Set<ID> = new Set()): number {
+    const ann = resolveAnnotation(inst.annotationId)
+    if (!ann) return Number.MAX_SAFE_INTEGER
+    const uttId = (ann.features.utteranceId ?? ann.features.blockNodeId) as ID | undefined
+    if (uttId !== undefined) return uttStartTimes.get(uttId) ?? Number.MAX_SAFE_INTEGER
+    const timeAnchor = ann.anchors.find(a => a.type === 'time')
+    if (timeAnchor && timeAnchor.type === 'time') return timeAnchor.start
+    // pattern refs: earliest turn of the nested pattern (cycle-guarded)
+    const refId = ann.features.patternId as ID | undefined
+    if (refId && !visited.has(refId)) {
+      visited.add(refId)
+      const ref = patterns.find(p => p.id === refId)
+      if (ref) {
+        let min = Number.MAX_SAFE_INTEGER
+        for (const s of ref.slots) min = Math.min(min, instStartTime(s, visited))
+        return min
+      }
+    }
+    return Number.MAX_SAFE_INTEGER
+  }
+
+  function sortedInstances(slotSchemaId: ID): SlotInstance[] {
+    return [...getSlotInstances(slotSchemaId)].sort((a, b) => instStartTime(a) - instStartTime(b))
+  }
+
+  // Optional list filter: show only patterns not referenced by another pattern.
+  let rootsOnly = $state(false)
+
+  // Sort patterns by first anchor line, then filter by schema type / roots-only.
   const sortedPatterns = $derived.by(() => {
-    const withNums = patterns.map(f => ({
-      pattern: f,
-      lines: patternLineNums(f, doc, store, tokenStore),
-    }))
+    const withNums = patterns
+      .filter(f => !rootsOnly || !childPatternIds.has(f.id) || f.id === selectedPatternId)
+      .map(f => ({
+        pattern: f,
+        lines: patternLineNums(f, doc, store, tokenStore),
+      }))
     withNums.sort((a, b) => {
       const af = a.lines?.first ?? Number.MAX_SAFE_INTEGER
       const bf = b.lines?.first ?? Number.MAX_SAFE_INTEGER
@@ -143,10 +263,16 @@
     return withNums.filter(x => x.pattern.schemaId === filterSchemaId)
   })
 
+  // Schema picker entries — the document's own schemas, nothing baked in.
+  type PickerEntry = { id: ID; name: string; hotkey?: string }
+  const pickerEntries = $derived.by<PickerEntry[]>(() =>
+    patternSchemas.map(s => ({ id: s.id, name: s.name, ...(s.hotkey ? { hotkey: s.hotkey } : {}) }))
+  )
+
   function enterAddMode() {
-    if (!patternSchemas.length) return
-    if (patternSchemas.length === 1) {
-      _addFrame(patternSchemas[0]!.id)
+    if (!pickerEntries.length) return
+    if (pickerEntries.length === 1) {
+      confirmPick(0)
       return
     }
     addMode     = true
@@ -169,9 +295,9 @@
   }
 
   function confirmPick(index: number = pickerIndex) {
-    const schema = patternSchemas[index]
-    if (!schema) return
-    _addFrame(schema.id)
+    const entry = pickerEntries[index]
+    if (!entry) return
+    _addFrame(entry.id)
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {
@@ -185,13 +311,13 @@
     if (addMode) {
       if (e.key === 'Escape') { exitAddMode(); e.preventDefault(); return }
       if (!isTyping) {
-        if (e.key === 'ArrowDown') { pickerIndex = (pickerIndex + 1) % patternSchemas.length; e.preventDefault(); return }
-        if (e.key === 'ArrowUp')   { pickerIndex = (pickerIndex - 1 + patternSchemas.length) % patternSchemas.length; e.preventDefault(); return }
+        if (e.key === 'ArrowDown') { pickerIndex = (pickerIndex + 1) % pickerEntries.length; e.preventDefault(); return }
+        if (e.key === 'ArrowUp')   { pickerIndex = (pickerIndex - 1 + pickerEntries.length) % pickerEntries.length; e.preventDefault(); return }
         if (e.key === 'Enter')     { confirmPick(); e.preventDefault(); return }
         const n = parseInt(e.key)
-        if (!isNaN(n) && n >= 1 && n <= patternSchemas.length) { confirmPick(n - 1); e.preventDefault(); return }
+        if (!isNaN(n) && n >= 1 && n <= pickerEntries.length) { confirmPick(n - 1); e.preventDefault(); return }
         // Schema hotkey letter (bare, not in editor)
-        const hi = patternSchemas.findIndex(s => s.hotkey && s.hotkey === e.key)
+        const hi = pickerEntries.findIndex(s => s.hotkey && s.hotkey === e.key)
         if (hi !== -1) { confirmPick(hi); e.preventDefault(); return }
       }
       return
@@ -201,11 +327,27 @@
     if (e.altKey && !e.ctrlKey && !e.metaKey && !isFormInput) {
       if (e.key.toLowerCase() === 'f') { enterAddMode(); e.preventDefault(); return }
       // alt+<schema hotkey> creates that pattern type directly
-      const hi = patternSchemas.findIndex(s => s.hotkey && s.hotkey === e.key)
+      const hi = pickerEntries.findIndex(s => s.hotkey && s.hotkey === e.key)
       if (hi !== -1) { confirmPick(hi); e.preventDefault(); return }
     }
 
     if (isTyping) return
+
+    // Quick metric hotkeys: with a just-filled instance whose slot has a vocabulary-backed
+    // categorical metric, a letter key selects the first vocab entry starting with that
+    // letter (vocab order decides ties). Generic — the vocabulary defines the shortcuts.
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && selectedPattern && lastFilledInstanceId && /^[a-z]$/i.test(e.key)) {
+      const inst = selectedPattern.slots.find(s => s.id === lastFilledInstanceId)
+      const slotSchema = inst ? selectedSchema?.slots.find(ss => ss.id === inst.schemaSlotId) : undefined
+      const catMetric = slotSchema?.metrics.find(m => m.type === 'categorical' && m.vocabularyId)
+      const vocab = catMetric?.vocabularyId ? vocabs.find(v => v.id === catMetric.vocabularyId) : undefined
+      const entry = vocab?.entries.find(en => en.value.toLowerCase().startsWith(e.key.toLowerCase()))
+      if (inst && catMetric && entry) {
+        setInstMetricValue(inst.id, catMetric.id, entry.value)
+        e.preventDefault()
+        return
+      }
+    }
 
     if (!e.altKey && !e.ctrlKey && !e.metaKey && selectedPatternId && selectedSchema) {
       const n = parseInt(e.key)
@@ -316,6 +458,24 @@
     store.updatePattern(selectedPattern.id, { slots: newSlots })
   }
 
+  // Instance-scoped metric access for variadic slots (each fill has its own metrics).
+  function getInstMetricValue(inst: SlotInstance, metricSchemaId: ID): string | boolean | number | null {
+    return inst.metrics.find(m => m.schemaId === metricSchemaId)?.value ?? null
+  }
+
+  function setInstMetricValue(instanceId: ID, metricSchemaId: ID, value: string | boolean | null) {
+    if (!selectedPattern || suggestMode) return
+    const newSlots = selectedPattern.slots.map(s => {
+      if (s.id !== instanceId) return s
+      const newMetrics = [
+        ...s.metrics.filter(m => m.schemaId !== metricSchemaId),
+        ...(value !== null ? [{ schemaId: metricSchemaId, value }] : []),
+      ]
+      return { ...s, metrics: newMetrics }
+    })
+    store.updatePattern(selectedPattern.id, { slots: newSlots })
+  }
+
   /** Authors whose notes the current user can edit/delete. */
   function editableAuthors(): string[] {
     const authors = new Set([myAuthorId, 'Anonymous'])
@@ -385,6 +545,45 @@
   }
 </script>
 
+{#snippet instMetricInput(inst: SlotInstance, metricSchema: PatternSchema['slots'][number]['metrics'][number])}
+  <div class="metric-row inst-metric-row">
+    <span class="metric-label">{metricSchema.name}</span>
+    {#if metricSchema.type === 'boolean'}
+      <input type="checkbox"
+        checked={getInstMetricValue(inst, metricSchema.id) === true}
+        onchange={(e) => setInstMetricValue(inst.id, metricSchema.id, (e.currentTarget as HTMLInputElement).checked)}
+      />
+    {:else if metricSchema.type === 'categorical' && metricSchema.vocabularyId}
+      {@const vocab = vocabs.find(v => v.id === metricSchema.vocabularyId)}
+      <select
+        value={getInstMetricValue(inst, metricSchema.id) as string ?? ''}
+        onchange={(e) => setInstMetricValue(inst.id, metricSchema.id, (e.currentTarget as HTMLSelectElement).value || null)}
+      >
+        <option value="">—</option>
+        {#each vocab?.entries ?? [] as entry (entry.id)}
+          <option value={entry.value}>{entry.value}{entry.description ? ` — ${entry.description}` : ''}</option>
+        {/each}
+      </select>
+    {:else if metricSchema.type === 'participant'}
+      <select
+        value={getInstMetricValue(inst, metricSchema.id) as string ?? ''}
+        onchange={(e) => setInstMetricValue(inst.id, metricSchema.id, (e.currentTarget as HTMLSelectElement).value || null)}
+      >
+        <option value="">—</option>
+        {#each participants as p (p.id)}
+          <option value={p.id}>{p.label}</option>
+        {/each}
+      </select>
+    {:else}
+      <input type="text"
+        value={getInstMetricValue(inst, metricSchema.id) as string ?? ''}
+        oninput={(e) => setInstMetricValue(inst.id, metricSchema.id, (e.currentTarget as HTMLInputElement).value || null)}
+      />
+    {/if}
+  </div>
+{/snippet}
+
+
 <div class="inspector-header">
   <div class="new-pattern-row">
     <button
@@ -398,7 +597,7 @@
 
   {#if addMode}
     <div class="picker-list">
-      {#each patternSchemas as schema, i (schema.id)}
+      {#each pickerEntries as entry, i (entry.id)}
         <button
           class="picker-item"
           class:picker-active={pickerIndex === i}
@@ -406,8 +605,8 @@
           onpointermove={() => pickerIndex = i}
         >
           <span class="picker-num">{i + 1}</span>
-          <span class="picker-name">{schema.name}</span>
-          {#if schema.hotkey}<span class="picker-hotkey">alt+{schema.hotkey}</span>{/if}
+          <span class="picker-name">{entry.name}</span>
+          {#if entry.hotkey}<span class="picker-hotkey">alt+{entry.hotkey}</span>{/if}
         </button>
       {/each}
     </div>
@@ -419,6 +618,12 @@
           <option value={s.id}>{s.name}</option>
         {/each}
       </select>
+      {#if childPatternIds.size > 0}
+        <label class="roots-only-label">
+          <input type="checkbox" bind:checked={rootsOnly} />
+          roots only
+        </label>
+      {/if}
     </div>
   {/if}
 </div>
@@ -475,7 +680,15 @@
         {/if}
 
         {#if isSelected && schema}
+          {@const parentRef = parentRefOf(pattern.id)}
           <div class="pattern-body">
+            {#if parentRef}
+              <div class="nested-breadcrumb">
+                nested in:
+                <button class="breadcrumb-btn" onclick={() => onSelectPattern?.(parentRef.pattern.id)}>{label(parentRef.pattern)}</button>
+                <span class="breadcrumb-slot">/ {parentRef.slotName}</span>
+              </div>
+            {/if}
             {#each schema.slots as slotSchema, i (slotSchema.id)}
               {@const filling = isFillingSlot(slotSchema.id)}
               {#if i > 0}<hr class="slot-sep" />{/if}
@@ -488,6 +701,10 @@
                   <div class="slot-btns">
                     {#if filling}
                       <button class="slot-btn active" onclick={() => onCancelSlotFill()}>cancel</button>
+                      {#if (slotSchema.anchorKind === 'pattern' || slotSchema.anchorKind === 'any') && onCreateNestedPattern && schema && !suggestMode}
+                        <button class="slot-btn fill" title="Create a new {schema.name} and nest it here"
+                          onclick={() => onCreateNestedPattern(schema.id)}>new {schema.name} here</button>
+                      {/if}
                     {:else if slotSchema.variadic}
                       <button class="slot-btn fill" onclick={() => onRequestSlotFill(pattern.id, slotSchema.id, slotSchema.anchorKind, slotSchema.tierId)}>+ add</button>
                     {:else}
@@ -509,7 +726,7 @@
                 </div>
 
                 {#if slotSchema.variadic}
-                  {@const instances = getSlotInstances(slotSchema.id)}
+                  {@const instances = sortedInstances(slotSchema.id)}
                   {#if instances.length === 0}
                     <div class="slot-value">
                       <span class="slot-empty">{slotSchema.required ? '— required —' : '— empty —'}</span>
@@ -517,12 +734,71 @@
                   {:else}
                     <div class="variadic-list">
                       {#each instances as vInst (vInst.id)}
-                        <div class="variadic-row">
-                          <span class="slot-text">{annDisplayText(vInst.annotationId)}</span>
-                          <button class="icon-btn danger" onclick={() => removeSlotInstance(vInst.id)} title="Remove">×</button>
-                        </div>
+                        {@const vRefId = refIdOf(vInst)}
+                        {@const vRef = vRefId ? patternById(vRefId) : null}
+                        {#if vRef}
+                          <div class="variadic-row nested-head" class:last-filled={vInst.id === lastFilledInstanceId}>
+                            <button class="caret-btn" onclick={() => toggleNested(vRef.id)} title={collapsedNested.has(vRef.id) ? 'Expand' : 'Collapse'}>
+                              {collapsedNested.has(vRef.id) ? '▸' : '▾'}
+                            </button>
+                            <span class="slot-text pattern-ref">⧉ {label(vRef)}</span>
+                            <button class="goto-btn" aria-label="Select nested pattern" title="Select" onclick={() => onSelectPattern?.(vRef.id)}>→</button>
+                            <button class="icon-btn danger" onclick={() => removeSlotInstance(vInst.id)} title="Remove">×</button>
+                          </div>
+                          {#if slotSchema.metrics.length > 0}
+                            <div class="inst-metrics">
+                              {#each slotSchema.metrics as metricSchema (metricSchema.id)}
+                                {@render instMetricInput(vInst, metricSchema)}
+                              {/each}
+                            </div>
+                          {/if}
+                          {#if !collapsedNested.has(vRef.id)}
+                            <NestedPattern
+                              {store} {patternSchemas} {patterns} {vocabs} {participants}
+                              patternId={vRef.id}
+                              depth={1}
+                              visited={[pattern.id]}
+                              {slotFillMode} {suggestMode}
+                              {annDisplayText}
+                              patternLabelFor={label}
+                              {instStartTime}
+                              onSelectPattern={(id) => onSelectPattern?.(id)}
+                              {onRequestSlotFill} {onCancelSlotFill}
+                              {...(onCreateNestedPattern ? { onCreateNestedPattern } : {})}
+                            />
+                          {/if}
+                        {:else}
+                          <div class="variadic-row"
+                            class:last-filled={vInst.id === lastFilledInstanceId}
+                            class:promote-selected={promoteSelection.has(vInst.id)}
+                          >
+                            {#if canPromote}
+                              <input type="checkbox" class="promote-check" title="Select for promote-to-subsequence"
+                                checked={promoteSelection.has(vInst.id)}
+                                onchange={() => togglePromoteSelection(vInst.id)}
+                              />
+                            {/if}
+                            <span class="slot-text">{annDisplayText(vInst.annotationId)}</span>
+                            <button class="icon-btn danger" onclick={() => removeSlotInstance(vInst.id)} title="Remove">×</button>
+                          </div>
+                          {#if slotSchema.metrics.length > 0}
+                            <div class="inst-metrics">
+                              {#each slotSchema.metrics as metricSchema (metricSchema.id)}
+                                {@render instMetricInput(vInst, metricSchema)}
+                              {/each}
+                            </div>
+                          {/if}
+                        {/if}
                       {/each}
                     </div>
+                    {#if canPromote && promoteSelection.size > 0 && promoteTargets.length > 0}
+                      <div class="promote-bar">
+                        <span class="promote-label">{promoteSelection.size} fill{promoteSelection.size > 1 ? 's' : ''} → nested in:</span>
+                        {#each promoteTargets as t (t.id)}
+                          <button class="slot-btn fill" onclick={() => doPromote(t.id)}>{t.label ?? t.name}</button>
+                        {/each}
+                      </div>
+                    {/if}
                   {/if}
                 {:else}
                   {@const inst     = getSlotInstance(slotSchema.id)}
@@ -581,6 +857,24 @@
                         <span class="slot-empty">{slotSchema.required ? '— required —' : '— empty —'}</span>
                       {/if}
                     </div>
+                    {#if inst}
+                      {@const nestedRef = refPatternFor(inst.annotationId)}
+                      {#if nestedRef}
+                        <NestedPattern
+                          {store} {patternSchemas} {patterns} {vocabs} {participants}
+                          patternId={nestedRef.patternId}
+                          depth={1}
+                          visited={[pattern.id]}
+                          {slotFillMode} {suggestMode}
+                          {annDisplayText}
+                          patternLabelFor={label}
+                          {instStartTime}
+                          onSelectPattern={(id) => onSelectPattern?.(id)}
+                          {onRequestSlotFill} {onCancelSlotFill}
+                          {...(onCreateNestedPattern ? { onCreateNestedPattern } : {})}
+                        />
+                      {/if}
+                    {/if}
                   {/if}
                   {#if inst && slotSchema.metrics.length > 0}
                     <div class="slot-metrics">
@@ -1386,4 +1680,67 @@
     text-align: center;
     line-height: 1.5;
   }
+
+  /* Nested patterns / CA sequences */
+
+  .roots-only-label {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.72rem;
+    color: var(--color-text-muted, #888);
+  }
+
+  .nested-breadcrumb {
+    font-size: 0.72rem;
+    color: var(--color-text-muted, #888);
+    padding: 0.2rem 0.4rem 0.35rem;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .breadcrumb-btn {
+    border: none;
+    background: none;
+    padding: 0;
+    font-size: 0.72rem;
+    color: var(--color-primary);
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .breadcrumb-slot { color: var(--color-text-faint, #aaa); }
+
+  .caret-btn {
+    border: none;
+    background: none;
+    padding: 0 0.15rem;
+    font-size: 0.7rem;
+    color: var(--color-text-muted, #888);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .variadic-row.last-filled { outline: 1px solid var(--color-primary); outline-offset: -1px; }
+
+  .inst-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.6rem;
+    padding: 0.1rem 0.4rem 0.25rem 1.3rem;
+  }
+  .inst-metric-row { display: flex; align-items: center; gap: 0.3rem; }
+  .inst-metric-row .metric-label { font-size: 0.68rem; color: var(--color-text-muted, #888); }
+  .inst-metric-row select, .inst-metric-row input[type="text"] { font-size: 0.72rem; max-width: 9rem; }
+
+  .promote-check { flex-shrink: 0; margin: 0 0.1rem 0 0; }
+  .variadic-row.promote-selected { background: var(--color-bg-4, #e8e8e8); }
+  .promote-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.4rem;
+    margin-top: 0.15rem;
+    border-top: 1px dashed var(--color-bg-5, #ddd);
+  }
+  .promote-label { font-size: 0.7rem; color: var(--color-text-muted, #888); }
 </style>

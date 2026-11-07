@@ -28,6 +28,9 @@
     onRequestSlotFill,
     onCancelSlotFill,
     onFillWithPattern,
+    onCreateNestedPattern,
+    onPromoteToSubsequence,
+    lastFilledInstanceId = null,
     onDeleteTextlet,
     onHoverTextletMark,
     onHoverSlot,
@@ -59,6 +62,9 @@
     onRequestSlotFill: (patternId: ID, slotSchemaId: ID, anchorKind: 'textlet' | 'utterance' | 'tier' | 'pattern' | 'any', tierId?: ID) => void
     onCancelSlotFill: () => void
     onFillWithPattern?: (patternId: ID) => void
+    onCreateNestedPattern?: (schemaId: ID) => void
+    onPromoteToSubsequence?: (patternId: ID, instanceIds: ID[], targetSlotId: ID) => void
+    lastFilledInstanceId?: ID | null
     onDeleteTextlet: (annId: string, markId: string) => void
     onHoverTextletMark: (markId: string | null) => void
     onHoverSlot?: (slotSchemaId: ID | null) => void
@@ -109,6 +115,9 @@
         onSelectPattern={onSelectPattern ?? (() => {})}
         {onRequestSlotFill} {onCancelSlotFill}
         {...(onFillWithPattern ? { onFillWithPattern } : {})}
+        {...(onCreateNestedPattern ? { onCreateNestedPattern } : {})}
+        {...(onPromoteToSubsequence ? { onPromoteToSubsequence } : {})}
+        {lastFilledInstanceId}
         onHoverSlot={(id) => { onHoverSlot?.(id) }}
         onHoverPattern={(id) => { onHoverPattern?.(id) }}
       />

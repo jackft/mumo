@@ -17,6 +17,7 @@
   import {
     schema,
     createControllerPlugin,
+    controllerKey,
     createUttSyncPlugin,
     TokenStore,
     TimeKeeper,
@@ -401,7 +402,7 @@
           }),
         })] : []),
         yUndoPlugin({ undoManager }),
-        createControllerPlugin(tokenStore, ySyncPluginKey),
+        createControllerPlugin(tokenStore, ySyncPluginKey, () => _resetting),
         createUttSyncPlugin(store, ySyncPluginKey),
         ...buildKeymapPlugin(tokenStore, getTokenTime, onEscapeKey),
         buildTokenHoverPlugin(tokenStore, () => tokenClickMode, tok => ontokenclick?.(tok), (tok, x, y) => ontokenhover?.(tok, x, y)),
@@ -1115,11 +1116,14 @@
     } finally {
       _resetting = false
     }
-    // replaceYXmlFragment triggers two intermediate buildFromDoc calls (delete + apply)
-    // that generate new token IDs because the pool is cleared by the delete transaction.
-    // Restore the correct pool here so the final buildFromDoc produces the original IDs.
+    // The controller plugin skips its full-doc token rebuilds while _resetting
+    // (the delete+apply intermediate scans are wasted work whose token IDs would
+    // be thrown away) — so restore the correct pool and run the one real rebuild
+    // here. Clear the plugin's (now stale) meta so post-reset doc-change handlers
+    // don't apply insertion heuristics based on pre-reset token ids.
     if (tokens) tokenStore.loadTokens(tokens)
     tokenStore.buildFromDoc(view.state.doc)
+    view.dispatch(view.state.tr.setMeta(controllerKey, { newIds: new Set(), shrunkBlocks: new Set(), removedIds: new Set() }).setMeta('allowWhenReadonly', true))
     onDocChange?.(view.state.doc, view.state)
     _updateColumnWidths(view.state.doc)
   }

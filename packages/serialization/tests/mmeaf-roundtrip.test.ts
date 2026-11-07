@@ -421,6 +421,75 @@ describe('patterns round-trip', () => {
     const xml = emitMMEAF(emptyDoc(), new AnnotationStore())
     expect(xml).not.toContain('<mm:patterns>')
   })
+
+  it('round-trips a nested recursive schema (pattern-ref fills + metrics + abbrevs)', () => {
+    // Inline recursive schema — plain data over the generic engine.
+    const SEQ_ID = 'ps-seq', SLOT_TURNS = 'slot-turns', SLOT_INSERT = 'slot-insert'
+    const METRIC_POSITION = 'metric-position', METRIC_TYPE = 'metric-type'
+    const store = new AnnotationStore()
+    store.addVocabulary('position', [
+      { id: 'cve-fb', value: 'Fb', abbrev: 'Fb' },
+      { id: 'cve-sb', value: 'Sb', abbrev: 'Sb' },
+      { id: 'cve-fpursuit', value: 'Fpursuit', abbrev: 'Fpursuit' },
+    ], 'cv-position')
+    store.addPatternSchema({
+      name: 'Sequence',
+      slots: [
+        { id: SLOT_TURNS, name: 'turns', anchorKind: 'utterance', variadic: true,
+          metrics: [{ id: METRIC_POSITION, name: 'position', type: 'categorical', vocabularyId: 'cv-position' }] },
+        { id: SLOT_INSERT, name: 'insert', anchorKind: 'pattern', variadic: true,
+          metrics: [{ id: METRIC_TYPE, name: 'type', type: 'categorical' }] },
+      ],
+    }, SEQ_ID)
+
+    const doc: PMNodeJSON = { type: 'doc', content: ['u1', 'u2', 'u3', 'u4'].map((id, i) => ({
+      type: 'utterance',
+      attrs: { id, participant: 'A', startTimeSeconds: i, endTimeSeconds: i + 0.9 },
+      content: [{ type: 'text', text: `turn ${i}` }],
+    })) }
+
+    const turn = (uttId: string, position: string) => {
+      const ann = store.addAnnotation('utterance', [], { utteranceId: uttId })
+      return { id: newId(), schemaSlotId: SLOT_TURNS, annotationId: ann.id, metrics: [{ schemaId: METRIC_POSITION, value: position }] }
+    }
+    const child = store.addPattern(SEQ_ID, [turn('u2', 'Fb'), turn('u3', 'Sb')])
+    const refAnn = store.addAnnotation('pattern', [], { patternId: child.id })
+    const root = store.addPattern(SEQ_ID, [
+      turn('u1', 'Fb'), turn('u4', 'Sb'),
+      { id: newId(), schemaSlotId: SLOT_INSERT, annotationId: refAnn.id, metrics: [{ schemaId: METRIC_TYPE, value: 'repair' }] },
+    ])
+
+    const result = parseMMEAF(emitMMEAF(doc, store))
+
+    // schemas and vocabularies survive
+    expect(result.patternSchemas.some(s => s.id === SEQ_ID)).toBe(true)
+    expect(result.vocabularies.some(v => v.name === 'position')).toBe(true)
+
+    // vocab-entry abbrev glyphs round-trip via mm:vocab_meta
+    const posCv = result.vocabularies.find(v => v.name === 'position')!
+    expect(posCv.entries.find(e => e.value === 'Fb')?.abbrev).toBe('Fb')
+    expect(posCv.entries.find(e => e.value === 'Fpursuit')?.abbrev).toBe('Fpursuit')
+
+    // both patterns survive with their fills
+    const rtRoot  = result.patterns.find(p => p.id === root.id)!
+    const rtChild = result.patterns.find(p => p.id === child.id)!
+    expect(rtChild.slots).toHaveLength(2)
+    expect(rtRoot.slots).toHaveLength(3)
+
+    // the pattern-ref annotation survives with its patternId feature
+    const rtRefAnn = result.annotations.find(a => a.id === refAnn.id)!
+    expect(rtRefAnn.features['patternId']).toBe(child.id)
+
+    // metrics survive on both turn fills and the pattern-ref fill
+    const insertFill = rtRoot.slots.find(s => s.schemaSlotId === SLOT_INSERT)!
+    expect(insertFill.metrics).toEqual([{ schemaId: METRIC_TYPE, value: 'repair' }])
+    const turnPositions = rtChild.slots.map(s => s.metrics[0]?.value)
+    expect(turnPositions).toEqual(['Fb', 'Sb'])
+
+    // turn-fill annotations keep their utterance refs
+    const uttRefs = rtChild.slots.map(s => result.annotations.find(a => a.id === s.annotationId)?.features['utteranceId'])
+    expect(uttRefs).toEqual(['u2', 'u3'])
+  })
 })
 
 // Fallback: plain EAF input

@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ProfileResult } from './types.js'
+import type { AnyProfileResult } from './types.js'
 
 const ROOT          = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const SAMPLE_MP4     = path.join(ROOT, 'public', 'sample.mp4')
@@ -47,16 +47,18 @@ interface CliArgs {
   duration: number
   speed:    number
   src:      string | null
+  tracks:   string | null // "a.mp4@0,b.mp4@2.5" — files already under public/
   mode:     'electron' | 'standalone'
 }
 
 function parseArgs(argv: string[]): CliArgs {
-  const args: CliArgs = { duration: 20, speed: 1, src: null, mode: 'electron' }
+  const args: CliArgs = { duration: 20, speed: 1, src: null, tracks: null, mode: 'electron' }
   for (const arg of argv) {
     const [key, value] = arg.replace(/^--/, '').split('=')
     if (key === 'duration' && value) args.duration = Number(value)
     else if (key === 'speed' && value) args.speed = Number(value)
     else if (key === 'src' && value) args.src = value
+    else if (key === 'tracks' && value) args.tracks = value
     else if (key === 'mode' && (value === 'electron' || value === 'standalone')) args.mode = value
   }
   return args
@@ -70,18 +72,73 @@ function ensureSampleClip(): string {
   return SAMPLE_MP4
 }
 
-function printSummary(result: ProfileResult): void {
-  const s = result.summary
+function ensureSyntheticTrack(name: string, durationSec: number, freqHz: number): void {
+  const dest = path.join(ROOT, 'public', name)
+  if (existsSync(dest)) return
+  console.log(`[profile] generating synthetic track ${name} (${freqHz}Hz tone) with ffmpeg...`)
+  execFileSync(path.join(ROOT, 'fixtures', 'make-test-clip.sh'), [String(durationSec), name, String(freqHz)], { stdio: 'inherit' })
+}
+
+interface TrackArgSpec {
+  file:      string
+  offsetSec: number
+}
+
+// "2" or "3" -> auto-generate N synthetic tracks staggered by 2s (quick multi-track smoke test).
+// "a.mp4@0,b.mp4@2.5" -> explicit files already under public/, each with an optional offset.
+function resolveTracks(tracksArg: string, durationSec: number): TrackArgSpec[] {
+  if (/^\d+$/.test(tracksArg)) {
+    const n = Number(tracksArg)
+    const specs: TrackArgSpec[] = []
+    for (let i = 0; i < n; i++) {
+      const file = `multi-track-${i}.mp4`
+      ensureSyntheticTrack(file, durationSec + i * 2, 330 + i * 110)
+      specs.push({ file, offsetSec: i * 2 })
+    }
+    return specs
+  }
+  return tracksArg.split(',').map(entry => {
+    const [file, offsetStr] = entry.split('@')
+    if (!file) throw new Error(`malformed --tracks entry: "${entry}"`)
+    if (!existsSync(path.join(ROOT, 'public', file))) {
+      throw new Error(`--tracks file "${file}" must already exist under ${path.join(ROOT, 'public')}`)
+    }
+    return { file, offsetSec: offsetStr ? Number(offsetStr) : 0 }
+  })
+}
+
+function printSummary(result: AnyProfileResult): void {
   console.log('')
-  console.log('=== playback profile summary ===')
-  console.log(`source:              ${s.src}`)
-  console.log(`requested duration:  ${s.requestedDurationSec}s (actual ${s.actualDurationSec.toFixed(2)}s)`)
-  console.log(`framerate:           ${s.framerate.toFixed(2)} fps`)
-  console.log(`frames rendered:     ${s.framesRendered}`)
-  console.log(`queue starved:       ${s.starveCount} (${s.starvePct.toFixed(1)}%)`)
-  console.log(`inter-frame ms:      avg ${s.avgInterFrameMs.toFixed(1)}  p95 ${s.p95InterFrameMs.toFixed(1)}  max ${s.maxInterFrameMs.toFixed(1)}`)
-  console.log(`audio:               skipped ${s.audioSkipCount}  max late ${s.audioMaxLateMs.toFixed(1)}ms`)
-  console.log(`long tasks (>=50ms): ${s.longTaskCount}  total ${s.totalLongTaskMs.toFixed(0)}ms  max ${s.maxLongTaskMs.toFixed(0)}ms`)
+  if (result.kind === 'single') {
+    const s = result.summary
+    console.log('=== playback profile summary ===')
+    console.log(`source:              ${s.src}`)
+    console.log(`requested duration:  ${s.requestedDurationSec}s (actual ${s.actualDurationSec.toFixed(2)}s)`)
+    console.log(`framerate:           ${s.framerate.toFixed(2)} fps`)
+    console.log(`frames rendered:     ${s.framesRendered}`)
+    console.log(`queue starved:       ${s.starveCount} (${s.starvePct.toFixed(1)}%)`)
+    console.log(`inter-frame ms:      avg ${s.avgInterFrameMs.toFixed(1)}  p95 ${s.p95InterFrameMs.toFixed(1)}  max ${s.maxInterFrameMs.toFixed(1)}`)
+    console.log(`audio:               skipped ${s.audioSkipCount}  max late ${s.audioMaxLateMs.toFixed(1)}ms`)
+    console.log(`long tasks (>=50ms): ${s.longTaskCount}  total ${s.totalLongTaskMs.toFixed(0)}ms  max ${s.maxLongTaskMs.toFixed(0)}ms`)
+  } else {
+    console.log('=== multi-track playback profile summary ===')
+    console.log(`requested duration:  ${result.requestedDurationSec}s (actual ${result.actualDurationSec.toFixed(2)}s)`)
+    for (const t of result.tracks) {
+      console.log('')
+      console.log(`track: ${t.src}  offset=${t.offsetSec}s  ${t.framerate.toFixed(2)}fps`)
+      console.log(`  frames rendered:  ${t.framesRendered}`)
+      console.log(`  queue starved:    ${t.starveCount} (${t.starvePct.toFixed(1)}%)`)
+      console.log(`  inter-frame ms:   avg ${t.avgInterFrameMs.toFixed(1)}  p95 ${t.p95InterFrameMs.toFixed(1)}  max ${t.maxInterFrameMs.toFixed(1)}`)
+      console.log(`  audio:            skipped ${t.audioSkipCount}  max late ${t.audioMaxLateMs.toFixed(1)}ms`)
+    }
+    console.log('')
+    console.log(`long tasks (>=50ms, shared main thread): ${result.longTaskCount}  total ${result.totalLongTaskMs.toFixed(0)}ms  max ${result.maxLongTaskMs.toFixed(0)}ms`)
+    if (result.playerErrors.length > 0) {
+      console.log('')
+      console.log('player errors:')
+      for (const err of result.playerErrors) console.log(`  ${err}`)
+    }
+  }
   console.log('')
 }
 
@@ -194,7 +251,6 @@ async function killElectron(child: ChildProcess, exited: Promise<void>): Promise
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
-  if (!args.src) ensureSampleClip()
   mkdirSync(OUT_DIR, { recursive: true })
 
   const server = await createServer({ root: ROOT, configFile: path.join(ROOT, 'vite.config.ts') })
@@ -203,14 +259,21 @@ async function main(): Promise<void> {
   const vitePort = typeof address === 'object' && address ? address.port : null
   if (!vitePort) throw new Error('vite dev server did not report a port')
 
-  // Serve the clip under the harness's own origin so `new UrlSource(url)` inside mediabunny
-  // can fetch it without CORS friction.
-  const clipName = args.src ? path.basename(args.src) : 'sample.mp4'
-  if (args.src && !existsSync(path.join(ROOT, 'public', clipName))) {
-    throw new Error(`--src must point at a file already under ${path.join(ROOT, 'public')} (vite only serves from its root)`)
+  let url: string
+  if (args.tracks) {
+    const specs = resolveTracks(args.tracks, args.duration)
+    const tracksQuery = specs.map(s => `${s.file}@${s.offsetSec}`).join(',')
+    url = `http://localhost:${vitePort}/multi.html?tracks=${encodeURIComponent(tracksQuery)}&duration=${args.duration}&speed=${args.speed}`
+  } else {
+    if (!args.src) ensureSampleClip()
+    // Serve the clip under the harness's own origin so `new UrlSource(url)` inside mediabunny
+    // can fetch it without CORS friction.
+    const clipName = args.src ? path.basename(args.src) : 'sample.mp4'
+    if (args.src && !existsSync(path.join(ROOT, 'public', clipName))) {
+      throw new Error(`--src must point at a file already under ${path.join(ROOT, 'public')} (vite only serves from its root)`)
+    }
+    url = `http://localhost:${vitePort}/?src=/${clipName}&duration=${args.duration}&speed=${args.speed}`
   }
-
-  const url = `http://localhost:${vitePort}/?src=/${clipName}&duration=${args.duration}&speed=${args.speed}`
   console.log(`[profile] mode=${args.mode} url=${url}`)
 
   const traceFile = path.join(OUT_DIR, `trace-${Date.now()}.json`)
@@ -222,7 +285,7 @@ async function main(): Promise<void> {
     const error = await session.page.evaluate(() => window.__PROFILE_ERROR__)
     if (error) throw new Error(`harness failed: ${error}`)
 
-    const result = await session.page.evaluate(() => window.__PROFILE_RESULT__) as ProfileResult
+    const result = await session.page.evaluate(() => window.__PROFILE_RESULT__) as AnyProfileResult
     await session.browser.stopTracing()
 
     const resultFile = path.join(OUT_DIR, `profile-${Date.now()}.json`)

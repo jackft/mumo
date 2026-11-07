@@ -74,6 +74,8 @@ export interface VocabEntry {
   value: string
   description?: string
   langRef?: string
+  /** Optional short glyph (1–2 chars) shown in the gutter for pattern members. */
+  abbrev?: string
 }
 
 export interface ControlledVocabulary {

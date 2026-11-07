@@ -34,7 +34,7 @@ const MM_ARRAY_TAGS = new Set([
   'mm:participant', 'mm:attr',
   'mm:annotation',
   'mm:bookmark',
-  'mm:id', 'mm:vocab_id',
+  'mm:id', 'mm:vocab_id', 'mm:cve',
   'mm:pitch_channel',
 ])
 
@@ -321,6 +321,24 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
       for (const lt of base.linguisticTypes) {
         const orig = lt.vocabularyId ? vocabIdByEaf.get(lt.vocabularyId) : undefined
         if (orig) lt.vocabularyId = orig
+      }
+    }
+  }
+
+  // mm:vocab_meta — restore per-entry abbrev glyphs (keyed by CVE_ID)
+  const vocabMetaEl = mmDataEl['mm:vocab_meta'] as Rec | undefined
+  if (vocabMetaEl) {
+    const abbrevById = new Map<string, string>()
+    for (const el of ((vocabMetaEl['mm:cve'] ?? []) as Rec[])) {
+      const id = ga(el, 'id'); const abbrev = ga(el, 'abbrev')
+      if (id && abbrev) abbrevById.set(id, abbrev)
+    }
+    if (abbrevById.size > 0) {
+      for (const v of base.vocabularies) {
+        for (const entry of v.entries) {
+          const a = abbrevById.get(entry.id)
+          if (a) entry.abbrev = a
+        }
       }
     }
   }
