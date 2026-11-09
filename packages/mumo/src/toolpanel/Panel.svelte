@@ -8,6 +8,8 @@
   import TablePanel from './TablePanel.svelte'
   import SuggestionsPanel from './SuggestionsPanel.svelte'
   import BookmarksPanel from './BookmarksPanel.svelte'
+  import StatePanel from './StatePanel.svelte'
+  import type { PluginHost } from '../plugins/host.js'
 
   const {
     store,
@@ -33,6 +35,7 @@
     lastFilledInstanceId = null,
     onDeleteTextlet,
     onHoverTextletMark,
+    onScrollToTextletMark,
     onHoverSlot,
     onHoverPattern,
     onSeek,
@@ -43,6 +46,7 @@
     activeCollectionName = null,
     editorMode = 'annotate',
     suggestMode = false,
+    pluginHost = null,
   }: {
     store: AnnotationStore
     tokenStore: TokenStore
@@ -67,6 +71,7 @@
     lastFilledInstanceId?: ID | null
     onDeleteTextlet: (annId: string, markId: string) => void
     onHoverTextletMark: (markId: string | null) => void
+    onScrollToTextletMark?: (markId: string) => void
     onHoverSlot?: (slotSchemaId: ID | null) => void
     onHoverPattern?: (patternId: ID | null) => void
     editorMode?: 'edit' | 'annotate'
@@ -77,10 +82,23 @@
     onAddToCollection?: (bm: Bookmark) => void
     activeCollectionName?: string | null
     suggestMode?: boolean
+    pluginHost?: PluginHost | null
   } = $props()
 
-  type Tab = 'patterns' | 'textlets' | 'table' | 'suggestions' | 'bookmarks'
+  type Tab = 'patterns' | 'textlets' | 'table' | 'suggestions' | 'bookmarks' | 'state'
   let activeTab = $state<Tab>('patterns')
+
+  // The 'state' tab appears only when a plugin contributes a panel or diagnostics.
+  let hasPluginState = $state(false)
+  $effect(() => {
+    if (!pluginHost) { hasPluginState = false; return }
+    const update = () => {
+      hasPluginState = pluginHost.panels().length > 0 || pluginHost.allDiagnostics().length > 0
+    }
+    update()
+    const unsub = pluginHost.onSurfacesChanged(update)
+    return unsub
+  })
 
   let suggestionCount = $state(0)
   $effect(() => {
@@ -93,11 +111,11 @@
     return () => store.off('suggestions:changed', update)
   })
 
-  const tabs = $derived<Tab[]>(
-    suggestionCount > 0
-      ? ['patterns', 'textlets', 'table', 'bookmarks', 'suggestions']
-      : ['patterns', 'textlets', 'table', 'bookmarks']
-  )
+  const tabs = $derived<Tab[]>([
+    'patterns', 'textlets', 'table', 'bookmarks',
+    ...(suggestionCount > 0 ? ['suggestions' as const] : []),
+    ...(hasPluginState ? ['state' as const] : []),
+  ])
 </script>
 
 <div class="panel">
@@ -122,7 +140,7 @@
         onHoverPattern={(id) => { onHoverPattern?.(id) }}
       />
     {:else if activeTab === 'textlets'}
-      <TextletsPanel {store} {annotations} {patterns} {vocabs} {doc} {tokenStore} {suggestMode} {myAuthorId} onDelete={onDeleteTextlet} onHoverMark={onHoverTextletMark} />
+      <TextletsPanel {store} {annotations} {patterns} {vocabs} {doc} {tokenStore} {suggestMode} {myAuthorId} onDelete={onDeleteTextlet} onHoverMark={onHoverTextletMark} onScrollToMark={onScrollToTextletMark ?? (() => {})} />
     {:else if activeTab === 'table'}
       <TablePanel {store} {tokenStore} {doc} {...(onSeek ? { onSeek } : {})} />
     {:else if activeTab === 'suggestions'}
@@ -138,6 +156,8 @@
         {...(onSeek ? { onSeek } : {})}
         {...(onAddToCollection ? { onAddToCollection, activeCollectionName } : {})}
       />
+    {:else if activeTab === 'state' && pluginHost}
+      <StatePanel host={pluginHost} {playhead} {...(onSeek ? { onSeek } : {})} />
     {/if}
   </div>
 </div>

@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
-  import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry } from '@mumo/core'
-  import { getMarkText, getWordRangeText } from '@mumo/core'
+  import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
+  import { getMarkText, getWordRangeText, REL_MENTIONS } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
+  import { entityColor } from '../plugins/mentionStyles.js'
+  import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
 
-  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
+  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
     store: AnnotationStore
     annotations: Annotation[]
     patterns: Pattern[]
@@ -14,9 +16,42 @@
     tokenStore: TokenStore
     onDelete: (annId: string, markId: string) => void
     onHoverMark: (markId: string | null) => void
+    onScrollToMark: (markId: string) => void
     suggestMode?: boolean
     myAuthorId?: string
   } = $props()
+
+  // Entities linked to textlets — kept fresh via the store's own events, same idiom
+  // as the suggestions subscription below, since relation/entity changes don't
+  // otherwise touch the `annotations` prop this component already reacts to.
+  let _entities = $state<EntityJSON[]>([])
+  let _relVersion = $state(0)
+  onMount(() => {
+    _entities = store.allEntities()
+    const bump = () => { _entities = store.allEntities(); _relVersion++ }
+    store.on('entities:changed', bump)
+    store.on('relation:add', bump)
+    store.on('relation:remove', bump)
+    return () => {
+      store.off('entities:changed', bump)
+      store.off('relation:add', bump)
+      store.off('relation:remove', bump)
+    }
+  })
+  function entitiesForTextlet(annId: string): EntityJSON[] {
+    void _relVersion  // reactivity dependency
+    return store.entitiesFor(annId)
+  }
+  function linkEntity(t: Annotation, entityId: string) {
+    store.addRelation(REL_MENTIONS, t.id, entityId)
+  }
+  function createAndLinkEntity(t: Annotation, type: string, name: string) {
+    const ent = store.addEntity(type, name)
+    linkEntity(t, ent.id)
+  }
+  function unlinkEntity(t: Annotation, entityId: string) {
+    store.unlinkEntity(t.id, entityId)
+  }
 
   let _suggestions = $state<Suggestion[]>([])
   onMount(() => {
@@ -359,6 +394,7 @@
       {@const expanded = expandedId === t.id}
       {@const comment = hasAnyNotes(t) ? notesSummaryText(t) : undefined}
       {@const tcodes = codes(t)}
+      {@const tEntities = entitiesForTextlet(t.id)}
       {@const dSugs = deleteSugs(t.id)}
       {@const acSugs = addCodeSugs(t.id)}
       {@const rcSugs = removeCodeSugs(t.id)}
@@ -367,11 +403,14 @@
         <!-- Summary row -->
         <div class="textlet-row">
           <button class="textlet-select"
-            onclick={() => toggle(t.id)}
+            onclick={() => { toggle(t.id); if (markAnchor && markAnchor.type === 'mark') onScrollToMark(markAnchor.markId) }}
             onmouseenter={() => markAnchor && markAnchor.type === 'mark' && onHoverMark(markAnchor.markId)}
             onmouseleave={() => onHoverMark(null)}
           >
             <span class="textlet-text">{text}</span>
+            {#each tEntities as ent (ent.id)}
+              <span class="entity-chip" style="--chip-color: #{entityColor(ent).toString(16).padStart(6,'0')}" title="{ent.type}: {ent.name}">{ent.name}</span>
+            {/each}
             {#if tcodes.length > 0}
               <span class="code-count" title={tcodes.map(c => c.value).join(', ')}>{tcodes.length} code{tcodes.length > 1 ? 's' : ''}</span>
             {/if}
@@ -515,6 +554,29 @@
               {/each}
             </div>
 
+            <!-- Entities -->
+            <div class="body-section">
+              <span class="section-label">Entities</span>
+              {#if tEntities.length > 0}
+                <div class="codes-row">
+                  {#each tEntities as ent (ent.id)}
+                    <span class="code-tag entity-tag" style="--chip-color: #{entityColor(ent).toString(16).padStart(6,'0')}">
+                      {ent.type}: {ent.name}
+                      <button class="code-remove" onclick={() => unlinkEntity(t, ent.id)} title="Unlink">×</button>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              <EntityInlinePicker
+                entities={_entities}
+                value={null}
+                placeholder="Link entity…"
+                onpick={(id) => linkEntity(t, id)}
+                oncreate={(type, name) => createAndLinkEntity(t, type, name)}
+                onclear={() => {}}
+              />
+            </div>
+
             <!-- Codes -->
             <div class="body-section">
               <span class="section-label">Codes</span>
@@ -634,6 +696,28 @@
     padding: 0 5px;
     flex-shrink: 0;
   }
+
+  .entity-chip {
+    font-size: var(--font-xs);
+    color: var(--color-text-1);
+    background: color-mix(in srgb, var(--chip-color) 22%, var(--color-bg-0));
+    border: 1px solid color-mix(in srgb, var(--chip-color) 55%, var(--color-border));
+    border-radius: var(--radius-xs);
+    padding: 0 5px;
+    flex-shrink: 0;
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .code-tag.entity-tag {
+    background: color-mix(in srgb, var(--chip-color) 22%, var(--color-bg-0));
+    color: var(--color-text-1);
+    border-color: color-mix(in srgb, var(--chip-color) 55%, var(--color-border));
+  }
+  .code-tag.entity-tag .code-remove { color: var(--color-text-1); }
+  .code-tag.entity-tag .code-remove:hover { color: var(--color-danger); }
 
   .note-popup-backdrop {
     position: fixed;

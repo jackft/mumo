@@ -1,5 +1,5 @@
 import { unzipSync, strFromU8 } from 'fflate'
-import type { MumoManifest, MumoCVEntry } from './mumo-types.js'
+import type { MumoManifest, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
 
 export interface MumoUnpackResult {
   manifest: MumoManifest
@@ -15,6 +15,8 @@ export interface MumoUnpackResult {
   cvEntries: MumoCVEntry[]
   /** CV artifact bytes keyed by archive path. */
   cvFiles: Map<string, Uint8Array>
+  /** Entities / relations / pluginData sidecar, or null when the file predates it. */
+  storeExtra: MumoStoreExtra | null
 }
 
 /**
@@ -83,5 +85,11 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
     if (raw) cvFiles.set(entry.path, raw)
   }
 
-  return { manifest, mmeaf, images, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles }
+  let storeExtra: MumoStoreExtra | null = null
+  if (manifest.storeExtra) {
+    const raw = files[manifest.storeExtra]
+    if (raw) storeExtra = JSON.parse(strFromU8(raw)) as MumoStoreExtra
+  }
+
+  return { manifest, mmeaf, images, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles, storeExtra }
 }

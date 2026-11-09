@@ -70,6 +70,7 @@
     getIntonation?: GetIntonation
     getAudioChannels?: () => Array<{ index: number; label: string }>
     getParticipantChannel?: (participant: string) => number | null
+    onLinkEntity?: (clientX: number, clientY: number) => void
     editable?: boolean
     tokenClickMode?: boolean
     ontokenclick?: (token: TokenRecord) => void
@@ -114,6 +115,7 @@
     getIntonation,
     getAudioChannels,
     getParticipantChannel,
+    onLinkEntity,
     editable = true,
     tokenClickMode = false,
     ontokenclick,
@@ -484,7 +486,7 @@
       },
       nodeViews: {
         utterance: (node, editorView, getPos) =>
-          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel),
+          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity),
         visualization: (node, editorView, getPos) =>
           new VisualizationNodeView(node, editorView, getPos, onSeek, onVizContextMenu),
         image: (node, editorView, getPos) =>
@@ -669,6 +671,31 @@
     const { from, to } = view.state.selection
     if (from === to) return null
     return { from, to }
+  }
+
+  /** IDs of existing annotation marks overlapping [from, to) — lets a caller reuse
+   *  an already-annotated span instead of always stamping a fresh mark over it. */
+  export function markIdsInRange(from: number, to: number): string[] {
+    if (!view) return []
+    const markType = view.state.schema.marks['annotation']!
+    const ids = new Set<string>()
+    view.state.doc.nodesBetween(from, to, (node) => {
+      if (!node.isText) return true
+      for (const mk of node.marks) {
+        if (mk.type === markType && mk.attrs['id']) ids.add(mk.attrs['id'] as string)
+      }
+      return true
+    })
+    return [...ids]
+  }
+
+  /** Doc position under a screen point, clamped into range — e.g. to then check
+   *  `markIdsInRange(pos, pos)` for an annotation mark under a right-click. */
+  export function posAtCoords(clientX: number, clientY: number): number | null {
+    if (!view) return null
+    const res = view.posAtCoords({ left: clientX, top: clientY })
+    if (!res) return null
+    return Math.max(0, Math.min(res.pos, view.state.doc.content.size))
   }
 
   export function getBlockIds(): ReadonlySet<string> {
@@ -1644,7 +1671,16 @@
 
   :global(.ann-span) {
     background: rgba(255, 220, 50, 0.35);
-    border-radius: var(--radius-2xs, 2px);
+  }
+
+  /* Brief highlight when a mark is scrolled into view (e.g. clicked from the
+     Textlets panel) — layers on top of whatever background the span already has. */
+  :global(.ann-span.mark-flash) {
+    animation: ann-span-flash 1.2s ease;
+  }
+  @keyframes ann-span-flash {
+    0% { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+    100% { outline: 2px solid transparent; outline-offset: 1px; }
   }
 
   /* gap cursor before/after atom nodes (images) */

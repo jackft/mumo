@@ -23,7 +23,9 @@
     "tabulator-tables": "^6.5.2",
     "y-webrtc": "^10.3.0",
     "y-websocket": "^3.0.0",
-    "yjs": "^13.6.31"
+    "yjs": "^13.6.31",
+    "@mumo/plugin-api": "workspace:*",
+    "@mumo/plugin-machines": "workspace:*"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.1.2",

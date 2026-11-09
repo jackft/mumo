@@ -5,11 +5,13 @@ import type {
   ID, AnnotationJSON, AnchorJSON, AnnotationFeatures,
   TierDefJSON, VocabularyJSON, LinguisticTypeJSON,
   MetricType, PatternSchemaJSON, PatternJSON,
-  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry,
+  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry, EntityJSON,
 } from './types.js'
+import { REL_MENTIONS } from './symbolic.js'
 export type { AnnotationFeatures }
 export type { SymbolDef }
 export type { ParticipantJSON }
+export type { EntityJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
 import type { TokenizeOpts } from './tokenize.js'
@@ -254,6 +256,11 @@ type StoreEvents = {
   'bookmark:remove': [id: ID]
   'bookmarks:changed': []
   'participant:changed': []
+  'entity:add': [entity: EntityJSON]
+  'entity:update': [entity: EntityJSON]
+  'entity:remove': [id: ID]
+  'entities:changed': []
+  'plugin-data:changed': [pluginId: string]
   'doc:change': [doc: PMNode]
   'token-times:changed': [ids: Set<ID>]
   'reset': []
@@ -304,6 +311,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   // Ordered annotation lists: key = "${tierId}:${parentAnnId ?? ''}", value = Y.Array<annId>
   private yAnnotationLists: Y.Map<Y.Array<ID>>
   private yParticipants:    Y.Map<ParticipantJSON>
+  private yEntities:        Y.Map<EntityJSON>
+  // Opaque plugin config blobs: key = pluginId, value = arbitrary JSON.
+  private yPluginData:      Y.Map<unknown>
   private yConfig:          Y.Map<unknown>
 
   private timeIndex              = new TimeIntervalTree<ID>()
@@ -315,6 +325,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private _annsByMark            = new Map<ID, Set<ID>>()            // markId -> ann IDs
   private _slotsByPattern        = new Map<ID, Map<ID, StoredSlot>>()   // patternId -> slotInstanceId -> slot
   private _notesByPattern        = new Map<ID, Map<string, NoteEntry[]>>() // patternId -> authorId -> notes
+  private _entitiesByType        = new Map<string, Set<ID>>()          // entity type -> entity IDs
 
   /** Optional: inject track presence bounds for annotation time validation. */
   trackPresenceProvider: ((trackSetId: ID, trackId: ID) => { startSeconds: number; endSeconds: number } | null) | null = null
@@ -337,6 +348,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this.yTokenTimes      = ydoc.getMap('tokenTimes')
     this.yAnnotationLists = ydoc.getMap('annotationLists')
     this.yParticipants    = ydoc.getMap('participants')
+    this.yEntities        = ydoc.getMap('entities')
+    this.yPluginData      = ydoc.getMap('pluginData')
     this.yConfig          = ydoc.getMap('config')
 
     this._setupObservers()
@@ -351,6 +364,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yLinguisticTypes, this.yPatternSchemas, this.yPatterns,
       this.yPatternSlots, this.yPatternNotes, this.yPatternGroups,
       this.ySuggestions, this.yBookmarks, this.yTokenTimes, this.yAnnotationLists, this.yParticipants,
+      this.yEntities, this.yPluginData,
     ]
   }
 
@@ -385,6 +399,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this._annsByMark.clear()
     this._slotsByPattern.clear()
     this._notesByPattern.clear()
+    this._entitiesByType.clear()
+    for (const ent of this.yEntities.values()) this._addToEntityIndex(ent)
     for (const tier of this.yTiers.values()) this._addToTierChildrenIndex(tier)
     for (const ann of this.yAnnotations.values()) {
       for (const a of ann.anchors) {
@@ -397,6 +413,19 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     for (const rel of this.yRelations.values()) this._addToRelationIndex(rel)
     for (const [key, slot] of this.yPatternSlots) this._addToSlotIndex(key, slot)
     for (const [key, notes] of this.yPatternNotes) this._addToNotesIndex(key, notes)
+  }
+
+  private _addToEntityIndex(ent: EntityJSON): void {
+    let set = this._entitiesByType.get(ent.type)
+    if (!set) { set = new Set(); this._entitiesByType.set(ent.type, set) }
+    set.add(ent.id)
+  }
+
+  private _removeFromEntityIndex(ent: EntityJSON): void {
+    const set = this._entitiesByType.get(ent.type)
+    if (!set) return
+    set.delete(ent.id)
+    if (set.size === 0) this._entitiesByType.delete(ent.type)
   }
 
   private _addToRelationIndex(rel: Relation): void {
@@ -683,6 +712,27 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this.yParticipants.observe((_, tr) => {
       if (tr.origin === LOAD_ORIGIN) return
       this.emit('participant:changed')
+    })
+
+    this.yEntities.observe((event, tr) => {
+      if (tr.origin === LOAD_ORIGIN) return
+      for (const [id, change] of event.keys) {
+        if (change.action === 'delete') {
+          if (change.oldValue) this._removeFromEntityIndex(change.oldValue as EntityJSON)
+          this.emit('entity:remove', id)
+        } else {
+          const ent = this.yEntities.get(id)!
+          if (change.action === 'update' && change.oldValue) this._removeFromEntityIndex(change.oldValue as EntityJSON)
+          this._addToEntityIndex(ent)
+          this.emit(change.action === 'add' ? 'entity:add' : 'entity:update', ent)
+        }
+      }
+      this.emit('entities:changed')
+    })
+
+    this.yPluginData.observe((event, tr) => {
+      if (tr.origin === LOAD_ORIGIN) return
+      for (const pluginId of event.keysChanged) this.emit('plugin-data:changed', pluginId)
     })
 
     this.yTokenTimes.observe((event, tr) => {
@@ -1198,6 +1248,100 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return Array.from(this.yParticipants.values())
   }
 
+  // --- Entities ---
+
+  addEntity(type: string, name: string, opts: Partial<Omit<EntityJSON, 'id' | 'type' | 'name'>> = {}, id: ID = newId()): EntityJSON {
+    const ent: EntityJSON = { id, type, name, props: {}, ...opts }
+    this.ydoc.transact(() => { this.yEntities.set(id, ent) }, USER_ORIGIN)
+    return ent
+  }
+
+  updateEntity(id: ID, patch: Partial<Omit<EntityJSON, 'id'>>): void {
+    const ent = this.yEntities.get(id)
+    if (!ent) return
+    this.ydoc.transact(() => { this.yEntities.set(id, { ...ent, ...patch }) }, USER_ORIGIN)
+  }
+
+  /** Remove an entity and any relations that reference it (e.g. its mentions). */
+  removeEntity(id: ID): void {
+    if (!this.yEntities.has(id)) return
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      this.yEntities.delete(id)
+    }, USER_ORIGIN)
+  }
+
+  getEntity(id: ID): EntityJSON | undefined {
+    return this.yEntities.get(id)
+  }
+
+  allEntities(): EntityJSON[] {
+    return Array.from(this.yEntities.values())
+  }
+
+  entitiesByType(type: string): EntityJSON[] {
+    const ids = this._entitiesByType.get(type)
+    if (!ids) return []
+    const out: EntityJSON[] = []
+    for (const id of ids) { const e = this.yEntities.get(id); if (e) out.push(e) }
+    return out
+  }
+
+  /** Entity referenced by a mention annotation (via a 'mentions' relation), if any. */
+  entityFor(annId: ID): EntityJSON | undefined {
+    for (const rel of this.relationsFor(annId)) {
+      if (rel.type !== REL_MENTIONS) continue
+      const other = rel.source === annId ? rel.target : rel.source
+      const ent = this.yEntities.get(other)
+      if (ent) return ent
+    }
+    return undefined
+  }
+
+  /** Annotation IDs that mention the given entity (via 'mentions' relations). */
+  mentionsOf(entityId: ID): ID[] {
+    return this.relationsFor(entityId)
+      .filter(r => r.type === REL_MENTIONS)
+      .map(r => (r.source === entityId ? r.target : r.source))
+  }
+
+  /** Every entity referenced by a mention annotation — entityFor's plural form,
+   *  for annotations that mention more than one entity. */
+  entitiesFor(annId: ID): EntityJSON[] {
+    const out: EntityJSON[] = []
+    for (const rel of this.relationsFor(annId)) {
+      if (rel.type !== REL_MENTIONS) continue
+      const other = rel.source === annId ? rel.target : rel.source
+      const ent = this.yEntities.get(other)
+      if (ent) out.push(ent)
+    }
+    return out
+  }
+
+  /** Remove the 'mentions' relation (if any) linking an annotation to one specific entity. */
+  unlinkEntity(annId: ID, entityId: ID): void {
+    const rel = this.relationsFor(annId).find(r =>
+      r.type === REL_MENTIONS && (r.source === entityId || r.target === entityId))
+    if (rel) this.removeRelation(rel.id)
+  }
+
+  // --- Plugin data (opaque, namespaced config blobs) ---
+
+  getPluginData(pluginId: string): unknown {
+    return this.yPluginData.get(pluginId)
+  }
+
+  setPluginData(pluginId: string, value: unknown): void {
+    this.ydoc.transact(() => { this.yPluginData.set(pluginId, value) }, USER_ORIGIN)
+  }
+
+  allPluginData(): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of this.yPluginData) out[k] = v
+    return out
+  }
+
   // --- Relations ---
 
   addRelation(type: string, source: ID, target: ID, id: ID = newId()): Relation {
@@ -1659,10 +1803,13 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   toJSON(): {
     annotations: AnnotationJSON[]
+    relations: Relation[]
     tiers: TierDefJSON[]; vocabularies: VocabularyJSON[]; linguisticTypes: LinguisticTypeJSON[]
     patternSchemas: PatternSchemaJSON[]; patterns: PatternJSON[]
     bookmarks: Bookmark[]
     participants: ParticipantJSON[]
+    entities: EntityJSON[]
+    pluginData: Record<string, unknown>
     tokenTimes: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
   } {
@@ -1693,6 +1840,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
     return {
       annotations: ordered,
+      relations: this.allRelations(),
       tiers: this.allTiers(),
       vocabularies: this.allVocabularies(),
       linguisticTypes: this.allLinguisticTypes(),
@@ -1700,6 +1848,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       patterns: this.allPatterns(),
       bookmarks: this.allBookmarks(),
       participants: this.allParticipants(),
+      entities: this.allEntities(),
+      pluginData: this.allPluginData(),
       tokenTimes,
       ...(tokenizerConfig ? { tokenizerConfig } : {}),
       ...(symbolDefs ? { symbolDefs } : {}),
@@ -1709,10 +1859,13 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   loadJSON(data: {
     annotations: AnnotationJSON[]
+    relations?: Relation[]
     tiers?: TierDefJSON[]; vocabularies?: VocabularyJSON[]; linguisticTypes?: LinguisticTypeJSON[]
     patternSchemas?: PatternSchemaJSON[]; patterns?: PatternJSON[]
     bookmarks?: Bookmark[]
     participants?: ParticipantJSON[]
+    entities?: EntityJSON[]
+    pluginData?: Record<string, unknown>
     tokenTimes?: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
     symbolDefs?: SymbolDef[]
@@ -1732,6 +1885,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yPatternGroups.clear()
       this.yBookmarks.clear()
       this.yParticipants.clear()
+      this.yEntities.clear()
+      this.yPluginData.clear()
       this.yTokenTimes.clear()
       this.yConfig.delete('tokenizerConfig')
       this.yConfig.delete('symbolDefs')
@@ -1761,6 +1916,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
         const label = typeof p.label === 'string' ? p.label : ((p.label as { label?: string } | null)?.label ?? '')
         this.yParticipants.set(p.id, label === p.label ? p : { ...p, label })
       }
+      for (const rel of data.relations ?? []) this.yRelations.set(rel.id, rel)
+      for (const ent of data.entities ?? []) this.yEntities.set(ent.id, ent)
+      for (const [pid, blob] of Object.entries(data.pluginData ?? {})) this.yPluginData.set(pid, blob)
       for (const [id, t] of Object.entries(data.tokenTimes ?? {})) this.yTokenTimes.set(id, t)
       // Load annotations in their given order and build ordered lists from that order.
       // toJSON emits annotations in list order so round-trips are stable.

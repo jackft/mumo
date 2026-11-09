@@ -1,8 +1,23 @@
+/** The one store collection not represented in the MMEAF XML: pluginData, a
+ *  whole-document config blob per plugin. Entities, relations, and
+ *  per-annotation extra features all live inside the `.mmeaf` itself
+ *  (mmeaf-emit.ts's mm:entities/mm:relations/mm:ann_feature) — pluginData
+ *  stays here because it's opaque, plugin-owned data core never
+ *  interprets, unlike entities/relations (the document's own symbol table
+ *  and relation graph, which this archive format should be able to
+ *  describe natively). `pluginData` is optional and omitted when empty;
+ *  readers tolerate the whole sidecar being absent (older files). */
+export interface MumoStoreExtra {
+  pluginData?: Record<string, unknown>
+}
+
 export interface MumoManifest {
   version: 1
   mmeaf: string
   images: MumoImageEntry[]
   spectrograms: MumoSpectrogramEntry[]
+  /** Path to store-extra.json (entities / relations / pluginData). Omitted when empty. */
+  storeExtra?: string
   /**
    * Computer-vision artifacts (homographies, detection dumps, segmentation
    * masks, …) stored under cv/ in the archive. Omitted when there are none.

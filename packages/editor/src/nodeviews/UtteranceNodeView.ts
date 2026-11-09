@@ -40,6 +40,7 @@ export class UtteranceNodeView implements NodeView {
   private getIntonation: GetIntonation | undefined
   private getAudioChannels: (() => Array<{ index: number; label: string }>) | undefined
   private getParticipantChannel: ((participant: string) => number | null) | undefined
+  private onLinkEntity: ((clientX: number, clientY: number) => void) | undefined
   private _prosody: ProsodyLayer | null = null
 
   _decimals: number
@@ -62,6 +63,7 @@ export class UtteranceNodeView implements NodeView {
     getIntonation?: GetIntonation,
     getAudioChannels?: () => Array<{ index: number; label: string }>,
     getParticipantChannel?: (participant: string) => number | null,
+    onLinkEntity?: (clientX: number, clientY: number) => void,
   ) {
     this.node = node
     this.view = view
@@ -72,6 +74,7 @@ export class UtteranceNodeView implements NodeView {
     this.getIntonation = getIntonation
     this.getAudioChannels = getAudioChannels
     this.getParticipantChannel = getParticipantChannel
+    this.onLinkEntity = onLinkEntity
     this._decimals = getCurrentDecimals()
     registerTimeView(this)
 
@@ -373,6 +376,23 @@ export class UtteranceNodeView implements NodeView {
 
   // Move-to-tier context menu
 
+  /** True when a right-click at this point could link an entity — a selection to
+   *  anchor a new mention to, or an existing textlet (annotation mark) under the
+   *  point to reuse. Checked locally since this NodeView already holds `view`. */
+  private _canLinkEntity(clientX: number, clientY: number): boolean {
+    if (!this.view.state.selection.empty) return true
+    const pos = this.view.posAtCoords({ left: clientX, top: clientY })?.pos
+    if (pos === undefined) return false
+    const markType = this.view.state.schema.marks['annotation']
+    let found = false
+    this.view.state.doc.nodesBetween(pos, pos, (node) => {
+      if (!node.isText) return true
+      if (node.marks.some(m => m.type === markType)) found = true
+      return true
+    })
+    return found
+  }
+
   private _showMoveMenu(x: number, y: number): void {
     _closeActiveContextMenu()
 
@@ -393,6 +413,22 @@ export class UtteranceNodeView implements NodeView {
     const menu = document.createElement('div')
     menu.className = 'utt-ctx-menu'
     menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:var(--z-context-menu, 9000)`
+
+    if (this.onLinkEntity && this._canLinkEntity(x, y)) {
+      const linkBtn = document.createElement('button')
+      linkBtn.className = 'utt-ctx-item'
+      linkBtn.textContent = 'Link Entity…'
+      linkBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        _closeActiveContextMenu()
+        this.onLinkEntity?.(x, y)
+      })
+      menu.appendChild(linkBtn)
+
+      const linkSep = document.createElement('div')
+      linkSep.className = 'utt-ctx-sep'
+      menu.appendChild(linkSep)
+    }
 
     const header = document.createElement('div')
     header.className = 'utt-ctx-header'

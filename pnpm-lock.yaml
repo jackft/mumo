@@ -57,17 +57,19 @@ importers:
         specifier: ^4.1.9
         version: 4.1.9(@types/node@26.6.5)(@vitest/coverage-v8@4.1.9)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
 
-  experiments/camera-calibration:
+  packages/audio-analysis-wasm: {}
+
+  packages/camera-calibration:
     dependencies:
       '@mumo/core':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../core
       '@mumo/media-player':
         specifier: workspace:*
-        version: link:../../packages/media-player
+        version: link:../media-player
       '@mumo/timeline':
         specifier: workspace:*
-        version: link:../../packages/timeline
+        version: link:../timeline
       pixi.js:
         specifier: ^8.19.0
         version: 8.19.0
@@ -80,7 +82,7 @@ importers:
         version: 7.1.2(svelte@5.57.2(@typescript-eslint/types@8.71.1))(vite@8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
       svelte-check:
         specifier: ^4.7.1
-        version: 4.7.1(picomatch@4.0.5)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3)
+        version: 4.7.1(picomatch@4.0.7)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3)
       tsx:
         specifier: ^4.23.0
         version: 4.23.0
@@ -90,8 +92,6 @@ importers:
       vite:
         specifier: ^8.1.2
         version: 8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1)
-
-  packages/audio-analysis-wasm: {}
 
   packages/core:
     dependencies:
@@ -246,6 +246,12 @@ importers:
       '@mumo/media-player':
         specifier: workspace:*
         version: link:../media-player
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@mumo/plugin-machines':
+        specifier: workspace:*
+        version: link:../plugin-machines
       '@mumo/serialization':
         specifier: workspace:*
         version: link:../serialization
@@ -304,6 +310,32 @@ importers:
       vite-plugin-wasm:
         specifier: ^3.6.0
         version: 3.6.0(vite@8.1.3(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
+
+  packages/plugin-api:
+    dependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/plugin-machines:
+    dependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@mumo/symbolic':
+        specifier: workspace:*
+        version: link:../symbolic
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
 
   packages/profiling:
     dependencies:
@@ -382,6 +414,19 @@ importers:
       tsx:
         specifier: ^4.22.4
         version: 4.23.0
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/symbolic:
+    dependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+    devDependencies:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -7661,19 +7706,6 @@ snapshots:
   supports-color@7.2.0:
     dependencies:
       has-flag: 4.0.0
-
-  svelte-check@4.7.1(picomatch@4.0.5)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3):
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      '@sveltejs/load-config': 0.2.0
-      chokidar: 4.0.3
-      fdir: 6.5.0(picomatch@4.0.5)
-      picocolors: 1.1.1
-      sade: 1.8.1
-      svelte: 5.57.2(@typescript-eslint/types@8.71.1)
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - picomatch
 
   svelte-check@4.7.1(picomatch@4.0.7)(svelte@5.57.2(@typescript-eslint/types@8.71.1))(typescript@6.0.3):
     dependencies:

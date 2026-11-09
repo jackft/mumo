@@ -712,6 +712,57 @@ export function emitMMEAF(
     }
   }
 
+  // mm:ann_feature — extra features on ordinary tier-bound annotations
+  // (events, state-assertions, anything else made with the normal timeline
+  // tools). The one annotation kind with no other mm:feature coverage —
+  // textlets, pattern-slot annotations, suggestions, and storeOnlyAnnotations
+  // above all carry their own extras already; EAF's native
+  // ALIGNABLE_ANNOTATION/REF_ANNOTATION XML has no slot for them at all.
+  // Flat, id-keyed list mirroring mm:id_map, not nested inside the EAF-native
+  // element — no existing precedent for that nesting. `tierId` is skipped:
+  // MMEAF already carries it structurally (the EAF TIER the annotation
+  // lives on).
+  {
+    const annFeatureElems = store.allAnnotations()
+      .filter(a => a.features['tierId'])
+      .map(ann => ({ id: ann.id, feats: featureElems(ann.features, new Set(['tierId'])) }))
+      .filter(x => x.feats.length > 0)
+    if (annFeatureElems.length > 0) {
+      mumoData['mm:ann_feature'] = annFeatureElems.map(x => ({ '@_ann_id': x.id, 'mm:feature': x.feats }))
+    }
+  }
+
+  // mm:entities / mm:relations — the document's symbol table and the graph
+  // connecting it to annotations (mentions, arg:<name> event arguments).
+  // Not transcript-shaped (an entity means something independent of any
+  // annotation referencing it; a relation is the edge, not a property of
+  // either endpoint) but living inside the .mmeaf anyway, not a separate
+  // sidecar: a mention's span was already self-contained here (a textlet);
+  // without its entity and relation alongside it, the span resolved to
+  // nothing on its own. `props` reuses the same feature encoding as
+  // everything else.
+  {
+    const entities = store.allEntities()
+    if (entities.length > 0) {
+      mumoData['mm:entities'] = {
+        'mm:entity': entities.map(e => {
+          const obj: Record<string, unknown> = { '@_id': e.id, '@_type': e.type, '@_name': e.name }
+          if (e.color !== undefined) obj['@_color'] = String(e.color)
+          if (e.trackRef) { obj['@_track_set_id'] = e.trackRef.trackSetId; obj['@_track_id'] = e.trackRef.trackId }
+          const propElems = featureElems(e.props)
+          if (propElems.length > 0) obj['mm:feature'] = propElems
+          return obj
+        }),
+      }
+    }
+    const relations = store.allRelations()
+    if (relations.length > 0) {
+      mumoData['mm:relations'] = {
+        'mm:relation': relations.map(r => ({ '@_id': r.id, '@_type': r.type, '@_source': r.source, '@_target': r.target })),
+      }
+    }
+  }
+
   // mm:bookmarks
 
   const bookmarks = store.allBookmarks()

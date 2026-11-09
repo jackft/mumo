@@ -19,6 +19,7 @@ export type ActionId =
   | 'speed_down'
   | 'cycle_snap'
   | 'create_textlet'
+  | 'link_entity'
   | 'mode_edit'
   | 'mode_annotate'
   | 'save'
@@ -60,6 +61,7 @@ export const ACTION_DEFS: ActionDef[] = [
   { id: 'prev_utterance',    label: 'Previous / restart utterance',       group: 'Navigation', defaultBinding: 'alt+arrowleft' },
   // Annotation
   { id: 'create_textlet',    label: 'Create textlet from selection',      group: 'Annotation', defaultBinding: 'alt+a' },
+  { id: 'link_entity',       label: 'Link selection to entity',           group: 'Annotation', defaultBinding: 'alt+e' },
   { id: 'mode_edit',         label: 'Switch to edit mode',                group: 'Annotation', defaultBinding: 'e' },
   { id: 'mode_annotate',     label: 'Switch to annotate mode',            group: 'Annotation', defaultBinding: '' },
   // Timeline

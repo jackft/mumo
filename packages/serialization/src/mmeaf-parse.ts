@@ -12,7 +12,7 @@
 
 import { XMLParser } from 'fast-xml-parser'
 import { newId } from '@mumo/core'
-import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry } from '@mumo/core'
+import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON } from '@mumo/core'
 import { parseEAF } from './eaf-parse.js'
 import type { ParseResult } from './eaf-parse.js'
 import type { PMNodeJSON } from './types.js'
@@ -36,6 +36,7 @@ const MM_ARRAY_TAGS = new Set([
   'mm:bookmark',
   'mm:id', 'mm:vocab_id', 'mm:cve',
   'mm:pitch_channel',
+  'mm:entity', 'mm:relation',
 ])
 
 const mmXmlParser = new XMLParser({
@@ -241,6 +242,11 @@ export interface MMEAFParseResult extends ParseResult {
   transcriptFont: string
   suggestions: Suggestion[]
   bookmarks: import('@mumo/core').Bookmark[]
+  /** The document's symbol table and relation graph (mm:entities/mm:relations) —
+   *  not transcript-shaped, but described natively here rather than in a
+   *  separate sidecar; see mmeaf-emit.ts's mm:entities/mm:relations. */
+  entities: EntityJSON[]
+  relations: RelationJSON[]
   /** Pitch-generation metadata from <mm:pitch_config>, if present. */
   pitchConfig?: PitchConfigMeta
 }
@@ -262,7 +268,10 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   const docEl    = (parsedMM['ANNOTATION_DOCUMENT'] ?? {}) as Rec
   const mmDataEl = docEl['mm:mumo_data'] as Rec | undefined
   if (!mmDataEl) {
-    return { ...base, patternSchemas: [], patterns: [], symbolDefs: [], transcriptFont: '', suggestions: [], bookmarks: [] }
+    return {
+      ...base, patternSchemas: [], patterns: [], symbolDefs: [], transcriptFont: '', suggestions: [], bookmarks: [],
+      entities: [], relations: [],
+    }
   }
 
   const tsEl = mmDataEl['mm:transcript_structure'] as Rec | undefined
@@ -1106,11 +1115,60 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     }
   }
 
+  // mm:ann_feature — extra features on ordinary tier-bound annotations
+  // (events, state-assertions, …), merged back by id onto the annotations
+  // already assembled above. `base.annotations`' ids were already restored
+  // to their original mumo values by the mm:id_map pass earlier in this
+  // function, and `@_ann_id` was written using those same original ids at
+  // emit time, so a plain id-keyed lookup is all this needs.
+  const allAnnotations = [...base.annotations, ...textletAnnotations, ...uttTokAnnotations]
+  const annFeaturesById = new Map<string, Record<string, unknown>>()
+  for (const el of ((mmDataEl['mm:ann_feature'] ?? []) as Rec[])) {
+    const annId = ga(el, 'ann_id')
+    if (!annId) continue
+    const feats = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
+    annFeaturesById.set(annId, feats)
+  }
+  if (annFeaturesById.size > 0) {
+    for (const ann of allAnnotations) {
+      const extra = annFeaturesById.get(ann.id)
+      if (extra) Object.assign(ann.features, extra)
+    }
+  }
+
+  // mm:entities / mm:relations — the document's symbol table and the graph
+  // connecting it to annotations. Plain id-keyed records, no cross-reference
+  // against mm:id_map needed (entities/relations aren't EAF-native, so
+  // nothing ever mints a "fresh" id for them the way parseEAF does for
+  // annotation ids).
+  const entities: EntityJSON[] = []
+  const entitiesEl = mmDataEl['mm:entities'] as Rec | undefined
+  for (const el of ((entitiesEl?.['mm:entity'] ?? []) as Rec[])) {
+    const id = ga(el, 'id'); const type = ga(el, 'type'); const name = ga(el, 'name')
+    if (!id || !type || !name) continue
+    const colorRaw = ga(el, 'color')
+    const trackSetId = ga(el, 'track_set_id'); const trackId = ga(el, 'track_id')
+    const props = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
+    entities.push({
+      id, type, name, props,
+      ...(colorRaw !== undefined ? { color: Number(colorRaw) } : {}),
+      ...(trackSetId && trackId ? { trackRef: { trackSetId, trackId } } : {}),
+    })
+  }
+
+  const relations: RelationJSON[] = []
+  const relationsEl = mmDataEl['mm:relations'] as Rec | undefined
+  for (const el of ((relationsEl?.['mm:relation'] ?? []) as Rec[])) {
+    const id = ga(el, 'id'); const type = ga(el, 'type'); const source = ga(el, 'source'); const target = ga(el, 'target')
+    if (!id || !type || !source || !target) continue
+    relations.push({ id, type, source, target })
+  }
+
   return {
     ...base,
     tiers,
     doc: baseDoc,
-    annotations: [...base.annotations, ...textletAnnotations, ...uttTokAnnotations],
+    annotations: allAnnotations,
     tokens,
     tokenTimes,
     participants: mmParticipants.length > 0 ? mmParticipants : base.participants,
@@ -1120,6 +1178,8 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     transcriptFont,
     suggestions,
     bookmarks,
+    entities,
+    relations,
     ...(pitchConfig ? { pitchConfig } : {}),
   }
 }

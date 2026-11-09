@@ -6,11 +6,11 @@
   import type { TokenRef, GlossEntry, FormattingState } from '@mumo/editor'
   import { Timeline } from '@mumo/timeline'
   import type { SnapPlugin, SnapMode, CommitEntry } from '@mumo/timeline'
-  import { AnnotationStore, TokenStore, TrackSetStore, importCoco, importMot, createEmptyDoc, schema, newId, TimeKeeper, USER_ORIGIN, parseGapDuration, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId, controllerKey } from '@mumo/core'
-  import type { DocumentJSON, ImageProvenance, PMNode, TrackSet, ControllerMeta, SymbolDef } from '@mumo/core'
+  import { AnnotationStore, TokenStore, TrackSetStore, importCoco, importMot, createEmptyDoc, schema, newId, TimeKeeper, USER_ORIGIN, parseGapDuration, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId, controllerKey, MENTION_TYPE, REL_MENTIONS } from '@mumo/core'
+  import type { DocumentJSON, ImageProvenance, PMNode, TrackSet, ControllerMeta, SymbolDef, EntityJSON } from '@mumo/core'
   import { CollabManager } from './collab.js'
   import type { CollabMode, CollabStatus, CollabIdentity, AwarenessLike, PeerPatternSel } from './collab.js'
-  import { parseXML, eafTomumo, emitEAF, emitETF, parseETF, parseMMEAF, parseMMETF, emitMMEAF, emitMMETF, emitVTT, emitTXT, emitCSV, packMumo, unpackMumo, relativeMediaUrl } from '@mumo/serialization'
+  import { parseXML, eafTomumo, emitEAF, emitETF, parseETF, parseMMEAF, parseMMETF, emitMMEAF, emitMMETF, emitVTT, emitTXT, emitCSV, packMumo, unpackMumo, relativeMediaUrl, storeExtraFromStore, applyStoreExtra } from '@mumo/serialization'
   import { MediaResolver } from './media-resolver.js'
   import appIconUrl from './assets/mumo.svg'
   import magnetIconUrl from './assets/magnet.svg'
@@ -26,6 +26,14 @@
   import type { Node, Mark } from 'prosemirror-model'
   import type { EditorState } from 'prosemirror-state'
   import { docToTimeline, uttLaneId } from './docToTimeline.js'
+  import { PluginHost, matchesHotkey } from './plugins/host.js'
+  import { pluginLanesToTimeline } from './plugins/toTimeline.js'
+  import { machinesPlugin, eventInfoForAnnotation, MACHINES_PLUGIN_ID, type MachinesConfig, type PredicateSlot } from '@mumo/plugin-machines'
+  import { collectMentions, mentionStylesCSS, chainSelector, type Mention } from './plugins/mentionStyles.js'
+  import { setEventArg as _setEventArg, currentEventArgs } from './plugins/eventArgs.js'
+  import EntityInlinePicker from './dialogs/EntityInlinePicker.svelte'
+  import EventArgsDlg from './dialogs/EventArgsDlg.svelte'
+  import EntitiesDlg from './dialogs/EntitiesDlg.svelte'
   import { TrackOverlayPlugin } from '@mumo/media-player'
   import type { VizOptions } from '@mumo/media-player'
   
@@ -580,10 +588,11 @@
     }
     const data = docToTimeline(timelineDoc, tiers, annotations, tokenStore, lingTypes, trackPresence, store)
     timelineData = data
+    const plugin = pluginLanesToTimeline(pluginHost.lanes())
     const arcs: ArcItem[] = store.allRelations().map(r => ({ id: r.id, sourceBarId: r.source, targetBarId: r.target, ...(r.type ? { label: r.type } : {}) }))
     timelineRef?.setData({
-      lanes: data.lanes.filter(l => !isLaneHidden(l.id)),
-      bars:  data.bars,
+      lanes: [...data.lanes.filter(l => !isLaneHidden(l.id)), ...plugin.lanes.filter(l => !isLaneHidden(l.id))],
+      bars:  [...data.bars, ...plugin.bars],
       ticks: _extractScreenshotTicks(timelineDoc),
       arcs,
     })
@@ -1031,6 +1040,221 @@
   })
   store.on('suggestions:changed', _afterStoreChange)
 
+  // ── Entities & mentions ─────────────────────────────────────────────────────
+  // Mentions are mark-anchored `mention` annotations linked to entities; they
+  // render as entity-tinted spans via a generated stylesheet (mentionStyles.ts).
+  let entities = $state<EntityJSON[]>(store.allEntities())
+  let entitiesDlgOpen = $state(false)
+  let entitiesDlgFocusId = $state<string | null>(null)
+  // Alt+E / "Link Entity…": a small popup anchored to the selection (same above/below
+  // flip idiom as the mention hover card), not a modal — existingAnnId is set when the
+  // selection already overlaps a textlet, so linking reuses it instead of stamping a
+  // second, overlapping mark+annotation over the same text.
+  let entityLinkPopup = $state<{ x: number; y: number; placement: 'above' | 'below'; range: { from: number; to: number }; existingAnnId: ID | null } | null>(null)
+  let _mentions: Mention[] = []
+  let mentionCounts = $state(new Map<string, number>())
+  let mentionHover = $state<{ x: number; y: number; placement: 'above' | 'below'; markId: string; entity: EntityJSON; count: number } | null>(null)
+  let mentionHoverCloseTimer: ReturnType<typeof setTimeout> | null = null
+
+  function _refreshMentions() {
+    entities = store.allEntities()
+    _mentions = collectMentions(store)
+    const counts = new Map<string, number>()
+    for (const m of _mentions) counts.set(m.entity.id, (counts.get(m.entity.id) ?? 0) + 1)
+    mentionCounts = counts
+    getOrCreateStyle('mumo-mentions').textContent = mentionStylesCSS(_mentions)
+  }
+  store.on('entities:changed', _refreshMentions)
+  store.on('relation:add', _refreshMentions)
+  store.on('relation:remove', _refreshMentions)
+  store.on('annotations:changed', () => queueMicrotask(_refreshMentions))
+  store.on('reset', _refreshMentions)
+
+  /** The existing textlet (if any) whose mark overlaps a doc range — so linking an
+   *  entity to it reuses that annotation instead of stamping a new, overlapping mark. */
+  function _existingTextletId(from: number, to: number): ID | null {
+    const markIds = editorRef?.markIdsInRange(from, to) ?? []
+    return markIds.length > 0 ? (store.byMarkId(markIds[0]!)[0]?.id ?? null) : null
+  }
+
+  function _openEntityLinkPopupAt(
+    anchorX: number, anchorTop: number, anchorBottom: number,
+    range: { from: number; to: number } | null, existingAnnId: ID | null,
+  ) {
+    const popupHeightEstimate = 60
+    const placement: 'above' | 'below' = anchorTop - popupHeightEstimate - 8 > 0 ? 'above' : 'below'
+    entityLinkPopup = {
+      x: Math.min(Math.max(anchorX, 140), window.innerWidth - 140),
+      y: placement === 'above' ? anchorTop - 6 : anchorBottom + 6,
+      placement,
+      range: range ?? { from: 0, to: 0 },  // unused when existingAnnId is set
+      existingAnnId,
+    }
+  }
+
+  /** Alt+E / "Link Entity…" from the selection — anchors the popup to the browser
+   *  selection's own bounding rect. */
+  function openEntityPicker() {
+    const range = editorRef?.getSelectionRange() ?? null
+    if (!range) return
+    const sel = window.getSelection()
+    const domRect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null
+    if (!domRect) return
+    _openEntityLinkPopupAt(
+      domRect.left + domRect.width / 2, domRect.top, domRect.bottom,
+      range, _existingTextletId(range.from, range.to),
+    )
+  }
+
+  /** Right-click → "Link Entity…" — selection if there is one (native right-click
+   *  behavior already collapses the selection to the click point otherwise), else
+   *  the textlet directly under the click, if any. Anchored at the click point. */
+  function openEntityPickerAtPoint(clientX: number, clientY: number) {
+    const range = editorRef?.getSelectionRange() ?? null
+    let existingAnnId: ID | null = null
+    if (range) {
+      existingAnnId = _existingTextletId(range.from, range.to)
+    } else {
+      const pos = editorRef?.posAtCoords(clientX, clientY) ?? null
+      if (pos === null) return
+      existingAnnId = _existingTextletId(pos, pos)
+      if (existingAnnId === null) return  // no selection and not over a textlet — nothing to link
+    }
+    _openEntityLinkPopupAt(clientX, clientY, clientY, range, existingAnnId)
+  }
+
+  /** Link the selection — or the existing textlet it already overlaps — to an entity,
+   *  as one undo step. */
+  function linkRangeToEntity(entityId: ID) {
+    const popup = entityLinkPopup
+    if (!popup) return
+    store.transact(() => {
+      let annId = popup.existingAnnId
+      if (!annId) {
+        const markId = newId()
+        annId = newId()
+        editorRef?.addAnnotationMarkToRange(markId, popup.range.from, popup.range.to, true)
+        store.addAnnotation(MENTION_TYPE, [{ type: 'mark', markId }], {}, annId)
+      }
+      store.addRelation(REL_MENTIONS, annId, entityId)
+    })
+    entityLinkPopup = null
+  }
+
+  /** Bring a mark-anchored annotation (textlet) into view in the transcript — from
+   *  e.g. clicking its row in the Textlets panel — and briefly flash it. */
+  function scrollToMark(markId: string) {
+    const el = document.querySelector(`.ann-span[data-ann-id="${CSS.escape(markId)}"]`)
+    if (!(el instanceof HTMLElement)) return
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    el.classList.add('mark-flash')
+    setTimeout(() => el.classList.remove('mark-flash'), 1200)
+  }
+
+  function createEntityAndLink(type: string, name: string) {
+    const ent = store.addEntity(type, name)
+    linkRangeToEntity(ent.id)
+  }
+
+  // Event-argument linking: a multi-slot editor (EventArgsDlg) that lists
+  // every declared argument role for the target annotation's event at once,
+  // each with its own inline entity field — filling several arguments (or
+  // an n-ary predicate) never requires closing and reopening a dialog per
+  // argument. Opened from a bar's right-click menu (see barCtxLinkEntityArg
+  // below); the target annotation already exists, so every action here is
+  // just adding/removing an arg:<name> relation on it.
+  let eventArgsDlgOpen = $state(false)
+  let _eventArgsAnnId = $state<ID | null>(null)
+  let _eventArgsPredicate = $state<string | null>(null)
+  let _eventArgsSlots = $state<PredicateSlot[]>([])
+  let _eventArgsCurrent = $state<Record<string, EntityJSON | null>>({})
+
+  function _refreshEventArgs() {
+    const annId = _eventArgsAnnId
+    if (!annId) return
+    const config = store.getPluginData(MACHINES_PLUGIN_ID) as MachinesConfig | undefined
+    const info = config
+      ? eventInfoForAnnotation(annId, store.allAnnotations(), config.predicates ?? {})
+      : null
+    _eventArgsPredicate = info?.name ?? null
+    _eventArgsSlots = info?.slots ?? []
+    _eventArgsCurrent = currentEventArgs(store, annId)
+  }
+  // Keep the dialog live if a collaborator links/unlinks an argument (or
+  // renames an entity) on the same event while it's open locally — these
+  // no-op (via the guard in _refreshEventArgs) whenever the dialog is
+  // closed, matching how mention refresh is wired above.
+  store.on('relation:add', _refreshEventArgs)
+  store.on('relation:remove', _refreshEventArgs)
+  store.on('entity:update', _refreshEventArgs)
+  store.on('entities:changed', _refreshEventArgs)
+
+  function setEventArg(role: string, entityId: ID | null) {
+    if (!_eventArgsAnnId) return
+    _setEventArg(store, _eventArgsAnnId, role, entityId)
+    _refreshEventArgs()
+  }
+
+  function createEntityAndSetEventArg(type: string, name: string, role: string) {
+    const ent = store.addEntity(type, name)
+    setEventArg(role, ent.id)
+  }
+
+  onMount(() => {
+    _refreshMentions()
+    document.addEventListener('mouseover', handleMentionOver)
+    return () => document.removeEventListener('mouseover', handleMentionOver)
+  })
+
+  // Hover: card + whole-chain highlight for mention spans (delegated; ann-span
+  // elements exist only inside the transcript editor).
+  function _mentionForMarkEl(el: Element | null): Mention | null {
+    const markId = el?.getAttribute('data-ann-id')
+    return markId ? _mentions.find(m => m.markId === markId) ?? null : null
+  }
+  function cancelMentionHoverClose() {
+    if (mentionHoverCloseTimer !== null) { clearTimeout(mentionHoverCloseTimer); mentionHoverCloseTimer = null }
+  }
+  function scheduleMentionHoverClose() {
+    cancelMentionHoverClose()
+    mentionHoverCloseTimer = setTimeout(() => {
+      mentionHover = null
+      getOrCreateStyle('mumo-mention-hover').textContent = ''
+    }, 250)
+  }
+  function openEntityFromMention(entity: EntityJSON) {
+    cancelMentionHoverClose()
+    mentionHover = null
+    getOrCreateStyle('mumo-mention-hover').textContent = ''
+    entitiesDlgFocusId = entity.id
+    entitiesDlgOpen = true
+  }
+  function handleMentionOver(e: MouseEvent) {
+    const target = e.target as Element
+    // The card itself isn't a .ann-span, so moving across its own children (button, spans)
+    // re-fires `mouseover` on each one — treat any of those as "still hovering", not a leave.
+    if (target.closest?.('.mention-hover')) { cancelMentionHoverClose(); return }
+    const span = target.closest?.('.ann-span') as HTMLElement | null
+    const mention = _mentionForMarkEl(span)
+    if (!mention) { scheduleMentionHoverClose(); return }
+    cancelMentionHoverClose()
+    if (mentionHover?.markId === mention.markId) return  // already anchored here — don't recompute/jitter
+    const rect = span!.getBoundingClientRect()
+    const cardHeightEstimate = 70  // enough for type+name+count; a props line adds more but this is just a floor
+    const placement: 'above' | 'below' = rect.top - cardHeightEstimate - 8 > 0 ? 'above' : 'below'
+    mentionHover = {
+      x: Math.min(Math.max(rect.left + rect.width / 2, 140), window.innerWidth - 140),
+      y: placement === 'above' ? rect.top - 6 : rect.bottom + 6,
+      placement,
+      markId: mention.markId,
+      entity: mention.entity,
+      count: mentionCounts.get(mention.entity.id) ?? 0,
+    }
+    const sel = chainSelector(_mentions, mention.entity.id)
+    getOrCreateStyle('mumo-mention-hover').textContent =
+      sel ? `${sel} { ${HOVER_UNDERLINE_CSS} }` : ''
+  }
+
   // Incremental coverage cache: tierId → Set of tokenIds that already have an annotation.
   // null = dirty, will be rebuilt on next access.
   let _symbolicCoverage: Map<string, Set<string>> | null = null
@@ -1416,6 +1640,32 @@
     return () => document.removeEventListener('mousedown', onDlgMouseDown)
   })
 
+  // Recover from a "zombie" drag. The dialog-move drag above, and Tabulator's own
+  // column-resize (packages/*/tabulator-tables — bound to document.body's mouseup),
+  // both only end on a real `mouseup`. If the button is released outside the browser
+  // viewport — easy to do dragging a wide table column or a dialog near the window
+  // edge — no mouseup ever reaches the page, and the drag keeps tracking the cursor
+  // forever until the user clicks again. Treat the pointer leaving the viewport, or
+  // the window losing focus, as an implicit release: dispatch a synthetic mouseup on
+  // document.body, which bubbles to both document (Tabulator's listener) and window
+  // (the dialog-move listener above) exactly like a real one would.
+  onMount(() => {
+    function forceDragEnd(e: Event) {
+      const point = e instanceof MouseEvent ? { clientX: e.clientX, clientY: e.clientY } : {}
+      document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, ...point }))
+    }
+    // mouseleave (not mouseout+relatedTarget, which also fires crossing native
+    // scrollbars — this dialog's table has one) only fires on a true exit of the
+    // element it's bound to; binding it directly to <html> is the standard,
+    // false-positive-resistant way to detect "the pointer left the page."
+    document.documentElement.addEventListener('mouseleave', forceDragEnd)
+    window.addEventListener('blur', forceDragEnd)
+    return () => {
+      document.documentElement.removeEventListener('mouseleave', forceDragEnd)
+      window.removeEventListener('blur', forceDragEnd)
+    }
+  })
+
   // Library imperative API
 
   /** Replace the current document (library API). */
@@ -1629,7 +1879,7 @@
           _flushSignals()
         }
       },
-      onPrimaryPlayheadChange(t) { _setTimecode(t); timeKeeper.seek(t) },
+      onPrimaryPlayheadChange(t) { _setTimecode(t); timeKeeper.seek(t); for (const cb of _pluginTickCbs) cb(t) },
       onPrimaryPlayingChange(playing) { _isPlaying = playing },
       onWaveform(playerId, ch, bins) {
         const player = multiPlayer.players.find(p => p.id === playerId)
@@ -1961,6 +2211,7 @@
     open: boolean; x: number; y: number
     blockPos?: number
     blockType?: 'utterance'
+    linkEntity?: { clientX: number; clientY: number }
   }
   let editorCtxMenu = $state<EditorCtxMenu>({ open: false, x: 0, y: 0 })
 
@@ -1970,7 +2221,17 @@
     const estW = 200, estH = 80
     const x = Math.max(8, Math.min(e.clientX, window.innerWidth  - estW - 8))
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - estH - 8))
-    editorCtxMenu = { open: true, x, y, ...(hit?.pos !== undefined ? { blockPos: hit.pos } : {}), ...(hit?.type !== undefined ? { blockType: hit.type } : {}) }
+    // "Link Entity…" appears when there's a selection, or the click landed on an
+    // existing textlet — same availability rule as the popup itself will apply.
+    const range = editorRef?.getSelectionRange() ?? null
+    const pos = range ? null : editorRef?.posAtCoords(e.clientX, e.clientY) ?? null
+    const canLinkEntity = range !== null || (pos !== null && _existingTextletId(pos, pos) !== null)
+    editorCtxMenu = {
+      open: true, x, y,
+      ...(hit?.pos !== undefined ? { blockPos: hit.pos } : {}),
+      ...(hit?.type !== undefined ? { blockType: hit.type } : {}),
+      ...(canLinkEntity ? { linkEntity: { clientX: e.clientX, clientY: e.clientY } } : {}),
+    }
   }
 
   function closeEditorCtxMenu() { editorCtxMenu = { ...editorCtxMenu, open: false } }
@@ -2246,6 +2507,18 @@ let patternSchemaDlgOpen = $state(false)
     const { barId, splitTime } = barCtxMenu
     closeBarCtxMenu()
     if (splitTime !== null) splitAnnotation(barId, splitTime)
+  }
+
+  /** Open the multi-slot event-arguments editor for this annotation — the
+   *  editor-native way to attach symbol-table meaning (one or several
+   *  entities) to an ordinary tier annotation. */
+  function barCtxLinkEntityArg() {
+    const { barId } = barCtxMenu
+    closeBarCtxMenu()
+    if (!store.getAnnotation(barId)) return
+    _eventArgsAnnId = barId
+    _refreshEventArgs()
+    eventArgsDlgOpen = true
   }
 
   function participantFromTierName(tierName: string): string {
@@ -2643,7 +2916,15 @@ function ctxEditUttTier() {
     }
     const parsed = parseMMEAF(unpacked.mmeaf)
     const newDoc = schema.nodeFromJSON(parsed.doc)
-    store.loadJSON({ annotations: parsed.annotations, tiers: parsed.tiers, vocabularies: parsed.vocabularies, linguisticTypes: parsed.linguisticTypes, patternSchemas: parsed.patternSchemas, patterns: parsed.patterns, participants: parsed.participants, symbolDefs: parsed.symbolDefs, transcriptFont: parsed.transcriptFont, bookmarks: parsed.bookmarks ?? [] })
+    store.loadJSON({
+      annotations: parsed.annotations, tiers: parsed.tiers, vocabularies: parsed.vocabularies,
+      linguisticTypes: parsed.linguisticTypes, patternSchemas: parsed.patternSchemas, patterns: parsed.patterns,
+      participants: parsed.participants, symbolDefs: parsed.symbolDefs, transcriptFont: parsed.transcriptFont,
+      bookmarks: parsed.bookmarks ?? [],
+      entities: parsed.entities, relations: parsed.relations, // native to the MMEAF now (mm:entities/mm:relations)
+    })
+    // pluginData is still not in the MMEAF — restore it from the archive sidecar
+    applyStoreExtra(store, unpacked.storeExtra)
     store.loadTokenTimes(parsed.tokenTimes ?? {})
     _applyNewDoc(newDoc, parsed.tokens)
     for (const sug of parsed.suggestions ?? []) store.addSuggestion(sug.change, sug.authorId, sug.note, sug.id)
@@ -3657,6 +3938,25 @@ function ctxEditUttTier() {
   }
 
   const timeKeeper = new TimeKeeper()
+
+  // ── Plugins ────────────────────────────────────────────────────────────────
+  // One host per document; plugins contribute derived surfaces (state lanes,
+  // inspector panels, diagnostics). Lanes merge into the timeline in
+  // _pushTimelineData; everything re-renders via one onSurfacesChanged signal.
+  const _pluginTickCbs = new Set<(t: number) => void>()
+  const pluginHost = new PluginHost(store, {
+    now: () => timeKeeper.getTime(),
+    seek: (t) => { handleSeek(t) },
+    onTick: (cb) => { _pluginTickCbs.add(cb); return () => { _pluginTickCbs.delete(cb) } },
+  })
+  let _pluginLanesTimer: ReturnType<typeof setTimeout> | null = null
+  pluginHost.onSurfacesChanged(() => {
+    if (_pluginLanesTimer !== null) clearTimeout(_pluginLanesTimer)
+    _pluginLanesTimer = setTimeout(() => { _pluginLanesTimer = null; _pushTimelineData() }, 0)
+  })
+  // Built-in plugins. Each is inert until its config appears in pluginData
+  // (e.g. loaded from a document or a template bundle).
+  pluginHost.use(machinesPlugin())
 
   // Populate timeKeeper from the initial doc.
   _syncTimeKeeperFromDoc(initialDoc)
@@ -4798,11 +5098,13 @@ function ctxEditUttTier() {
       })
     }
 
+    const storeExtra = storeExtraFromStore(store)
     const packed = packMumo({
       mmeaf, images: imageInputs, spectrograms: spectrogramInputs, mediaPaths,
       ...(trackSetsJSON !== undefined ? { trackSetsJSON } : {}),
       ...(trackBufferInputs.length ? { trackBuffers: trackBufferInputs } : {}),
       ...(pitchInputs.length ? { pitch: pitchInputs } : {}),
+      ...(storeExtra ? { storeExtra } : {}),
     })
     if (isElectron && filecontroller.currentFilePath) {
       type EApi = { saveFile(path: string, data: Uint8Array): Promise<void> }
@@ -4929,16 +5231,21 @@ function ctxEditUttTier() {
 
 <!-- Editor pane context menu -->
 {#if editorCtxMenu.open}
-  <button class="ctx-backdrop" onclick={closeEditorCtxMenu} aria-label="Close menu"></button>
-  <div class="ctx-menu" style="left:{editorCtxMenu.x}px; top:{editorCtxMenu.y}px">
+  <button class="ctx-backdrop" onclick={closeEditorCtxMenu} oncontextmenu={(e) => e.preventDefault()} aria-label="Close menu"></button>
+  <div class="ctx-menu" role="menu" tabindex="-1" oncontextmenu={(e) => e.preventDefault()} style="left:{editorCtxMenu.x}px; top:{editorCtxMenu.y}px">
+    {#if editorCtxMenu.linkEntity}
+      {@const le = editorCtxMenu.linkEntity}
+      <button onclick={() => { closeEditorCtxMenu(); openEntityPickerAtPoint(le.clientX, le.clientY) }}>Link Entity… <span class="mb-kbd">Alt+E</span></button>
+      <hr />
+    {/if}
     <button onclick={closeEditorCtxMenu}>Close</button>
   </div>
 {/if}
 
 <!-- Context menu -->
 {#if ctxMenu.open}
-  <button class="ctx-backdrop" onclick={closeCtxMenu} aria-label="Close menu"></button>
-  <div class="ctx-menu" use:clampToViewport style="left:{ctxMenu.x}px; top:{ctxMenu.y}px">
+  <button class="ctx-backdrop" onclick={closeCtxMenu} oncontextmenu={(e) => e.preventDefault()} aria-label="Close menu"></button>
+  <div class="ctx-menu" role="menu" tabindex="-1" oncontextmenu={(e) => e.preventDefault()} use:clampToViewport style="left:{ctxMenu.x}px; top:{ctxMenu.y}px">
     {#if ctxIsAnnotationTier}
       <button onclick={ctxAddChildTier}>Add child tier…</button>
       <button onclick={ctxEditTier}>Edit tier…</button>
@@ -4987,7 +5294,7 @@ function ctxEditUttTier() {
 
 {#if barCtxMenu.open}
   <button class="ctx-backdrop" onclick={closeBarCtxMenu} oncontextmenu={(e) => e.preventDefault()} aria-label="Close menu"></button>
-  <div class="ctx-menu" use:clampToViewport style="left:{barCtxMenu.x}px; top:{barCtxMenu.y}px">
+  <div class="ctx-menu" role="menu" tabindex="-1" oncontextmenu={(e) => e.preventDefault()} use:clampToViewport style="left:{barCtxMenu.x}px; top:{barCtxMenu.y}px">
     {#if barCtxMenu.uttParticipant !== null}
       {@const others = participants.filter(p => p.label !== barCtxMenu.uttParticipant)}
       {#if others.length > 0}
@@ -5005,6 +5312,10 @@ function ctxEditUttTier() {
     {/if}
     {#if barCtxMenu.constraint === 'time_subdivision' && !barCtxMenu.isEdgeBar}
       <button onclick={barCtxUnsetTime}>Unset time</button>
+    {/if}
+    {#if store.getAnnotation(barCtxMenu.barId)}
+      <hr />
+      <button onclick={barCtxLinkEntityArg}>Event arguments…</button>
     {/if}
   </div>
 {/if}
@@ -5049,6 +5360,67 @@ function ctxEditUttTier() {
     onconfirm={({ tierName, participant }) => confirmEditUttTier(tierName, participant)}
     onclose={() => editUttTierDlg = { ...editUttTierDlg, open: false }}
   />
+{/if}
+
+{#if entityLinkPopup}
+  <button class="dlg-backdrop entity-link-backdrop" onclick={() => entityLinkPopup = null} aria-label="Close"></button>
+  <div
+    class="entity-link-popup placement-{entityLinkPopup.placement}"
+    role="group"
+    style="left:{entityLinkPopup.x}px; top:{entityLinkPopup.y}px"
+  >
+    <EntityInlinePicker
+      {entities}
+      value={null}
+      placeholder="Link to entity…"
+      onpick={(id) => linkRangeToEntity(id)}
+      oncreate={(type, name) => createEntityAndLink(type, name)}
+      onclear={() => entityLinkPopup = null}
+    />
+  </div>
+{/if}
+
+{#if eventArgsDlgOpen}
+  <EventArgsDlg
+    predicateName={_eventArgsPredicate}
+    slots={_eventArgsSlots}
+    current={_eventArgsCurrent}
+    {entities}
+    onset={(role, entityId) => setEventArg(role, entityId)}
+    oncreate={(type, name, role) => createEntityAndSetEventArg(type, name, role)}
+    onclose={() => { eventArgsDlgOpen = false; _eventArgsAnnId = null }}
+  />
+{/if}
+
+{#if entitiesDlgOpen}
+  <EntitiesDlg
+    {entities}
+    {mentionCounts}
+    focusEntityId={entitiesDlgFocusId}
+    onadd={(type, name) => store.addEntity(type, name)}
+    onupdate={(id, patch) => store.updateEntity(id, patch)}
+    onremove={(id) => store.removeEntity(id)}
+    onclose={() => { entitiesDlgOpen = false; entitiesDlgFocusId = null }}
+  />
+{/if}
+
+{#if mentionHover}
+  <div
+    class="mention-hover placement-{mentionHover.placement}"
+    role="group"
+    style="left:{mentionHover.x}px; top:{mentionHover.y}px"
+    onmouseenter={cancelMentionHoverClose}
+    onmouseleave={scheduleMentionHoverClose}
+  >
+    <button class="mh-open" onclick={() => openEntityFromMention(mentionHover!.entity)}>
+      <span class="mh-type">{mentionHover.entity.type}</span>
+      <b>{mentionHover.entity.name}</b>
+    </button>
+    <span class="mh-count">{mentionHover.count} mention{mentionHover.count === 1 ? '' : 's'}</span>
+    {#if Object.keys(mentionHover.entity.props).length}
+      <code class="mh-props">{JSON.stringify(mentionHover.entity.props)}</code>
+    {/if}
+  </div>
 {/if}
 
 {#if participantsDlgOpen}
@@ -5333,6 +5705,13 @@ function ctxEditUttTier() {
     }
   }
   if (matchKey(e, 'create_textlet')) { e.preventDefault(); createTextletFromSelection() }
+  if (matchKey(e, 'link_entity'))    { e.preventDefault(); openEntityPicker() }
+  // Plugin commands (e.g. event stamping) — after built-ins so those win.
+  if (!inNativeInput) {
+    for (const cmd of pluginHost.commands()) {
+      if (cmd.hotkey && matchesHotkey(e, cmd.hotkey)) { e.preventDefault(); cmd.run(); break }
+    }
+  }
   if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 's' && !inNativeInput) {
     e.preventDefault(); createSequenceFromSelection()
   }
@@ -5560,6 +5939,7 @@ function ctxEditUttTier() {
       {#if openMenu === 'selection'}
         <div class="mb-drop">
           <button onclick={() => { openMenu = null; createTextletFromSelection() }}>Create Textlet <span class="mb-kbd">Alt+A</span></button>
+          <button onclick={() => { openMenu = null; openEntityPicker() }}>Link Entity… <span class="mb-kbd">Alt+E</span></button>
         </div>
       {/if}
     </div>
@@ -5663,6 +6043,7 @@ function ctxEditUttTier() {
         <div class="mb-drop">
           <button onclick={() => { openMenu = null; lingTypeDlgOpen = true }}>Linguistic types…</button>
           <button onclick={() => { openMenu = null; vocabDlgOpen = true }}>Vocabularies…</button>
+          <button onclick={() => { openMenu = null; entitiesDlgFocusId = null; entitiesDlgOpen = true }}>Entities…</button>
           <hr class="mb-sep" />
           <button onclick={() => { openMenu = null; patternSchemaDlgOpen = true }}>Pattern schemas…</button>
           <hr class="mb-sep" />
@@ -5896,6 +6277,7 @@ function ctxEditUttTier() {
           {getIntonation}
           {getAudioChannels}
           {getParticipantChannel}
+          onLinkEntity={openEntityPickerAtPoint}
           onEscapeKey={() => setEditorMode('annotate')}
           tokenClickMode={!!slotFillMode}
           ontokenhover={handleTokenHover}
@@ -6014,6 +6396,7 @@ function ctxEditUttTier() {
         playhead={playhead}
         {tlSelection}
         {myAuthorId}
+        {pluginHost}
         onSelectPattern={(id) => { selectedPatternId = id; _broadcastFrameId(id); updateSlotRefStyles(id) }}
         onRequestSlotFill={handleRequestSlotFill}
         onCancelSlotFill={handleCancelSlotFill}
@@ -6023,6 +6406,7 @@ function ctxEditUttTier() {
         lastFilledInstanceId={lastFilledInstance?.patternId === selectedPatternId ? lastFilledInstance.instanceId : null}
         onDeleteTextlet={handleDeleteTextlet}
         onHoverTextletMark={(id) => setHoveredMarkId(id)}
+        onScrollToTextletMark={scrollToMark}
         onHoverSlot={handleHoverSlot}
         onHoverPattern={handleHoverFrame}
         onSeek={handleSeek}
@@ -7390,7 +7774,6 @@ function ctxEditUttTier() {
     z-index: 300;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
     box-shadow: var(--shadow-menu);
     padding: 4px 0;
     min-width: 120px;
@@ -7756,7 +8139,6 @@ function ctxEditUttTier() {
     z-index: 101;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-md);
     box-shadow: var(--shadow-menu);
     min-width: 160px;
     padding: 4px 0;
@@ -7805,12 +8187,45 @@ function ctxEditUttTier() {
   }
 
   /* ── Slot-fill hover menu ──────────────────────────────────────────────── */
+  .mention-hover {
+    position: fixed; z-index: 1000;
+    display: flex; flex-direction: column; gap: 1px; max-width: 260px;
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-menu-sm);
+    padding: 4px 8px; font-size: 12px;
+    transform: translateX(-50%);
+  }
+  .mention-hover.placement-above { transform: translateX(-50%) translateY(-100%); }
+  .mention-hover .mh-open {
+    all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 1px; box-sizing: border-box; width: 100%;
+  }
+  .mention-hover .mh-open:hover .mh-type,
+  .mention-hover .mh-open:hover b { color: var(--color-primary); }
+  .mention-hover .mh-type { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #999; }
+  .mention-hover .mh-count { color: var(--color-text-muted); font-size: 11px; }
+  .mention-hover .mh-props { font-size: 10.5px; color: var(--color-text-muted); word-break: break-all; }
+
+  /* ── Entity-link popup (Alt+E / "Link Entity…") — anchored to the selection, same
+     above/below flip as the mention hover card, not a modal. ── */
+  .entity-link-backdrop {
+    position: fixed; inset: 0; z-index: 999; background: transparent; border: none; padding: 0; cursor: default;
+  }
+  .entity-link-popup {
+    position: fixed; z-index: 1000; min-width: 220px;
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-menu-sm);
+    padding: 6px 8px;
+    transform: translateX(-50%);
+  }
+  .entity-link-popup.placement-above { transform: translateX(-50%) translateY(-100%); }
+
   .hover-menu {
     position: fixed;
     z-index: 500;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
     box-shadow: var(--shadow-menu-sm);
     padding: 3px 0;
     min-width: 160px;
