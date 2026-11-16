@@ -8,7 +8,7 @@
   // annotation kind. "+ add argument" covers undeclared / ad hoc roles.
   // Each row applies immediately on pick/clear.
   import type { EntityJSON } from '@mumo/core'
-  import type { PredicateSlot } from '@mumo/plugin-machines'
+  import type { PredicateSlot } from '@mumo/plugin-state-machines'
   import EntityInlinePicker from './EntityInlinePicker.svelte'
 
   const {

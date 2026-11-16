@@ -4,7 +4,7 @@
   import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
   import { getMarkText, getWordRangeText, REL_MENTIONS } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
-  import { entityColor } from '../plugins/mentionStyles.js'
+  import { entityColorHex } from '../mentionStyles.js'
   import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
 
   const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
@@ -409,7 +409,7 @@
           >
             <span class="textlet-text">{text}</span>
             {#each tEntities as ent (ent.id)}
-              <span class="entity-chip" style="--chip-color: #{entityColor(ent).toString(16).padStart(6,'0')}" title="{ent.type}: {ent.name}">{ent.name}</span>
+              <span class="entity-chip" style="--chip-color: {entityColorHex(ent)}" title="{ent.type}: {ent.name}">{ent.name}</span>
             {/each}
             {#if tcodes.length > 0}
               <span class="code-count" title={tcodes.map(c => c.value).join(', ')}>{tcodes.length} code{tcodes.length > 1 ? 's' : ''}</span>
@@ -560,7 +560,7 @@
               {#if tEntities.length > 0}
                 <div class="codes-row">
                   {#each tEntities as ent (ent.id)}
-                    <span class="code-tag entity-tag" style="--chip-color: #{entityColor(ent).toString(16).padStart(6,'0')}">
+                    <span class="code-tag entity-tag" style="--chip-color: {entityColorHex(ent)}">
                       {ent.type}: {ent.name}
                       <button class="code-remove" onclick={() => unlinkEntity(t, ent.id)} title="Unlink">×</button>
                     </span>

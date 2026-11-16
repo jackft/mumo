@@ -19,6 +19,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('read-prefs'),
   writePrefs: (prefs: unknown) =>
     ipcRenderer.invoke('write-prefs', prefs),
+  // User plugins (environment level): scan a project directory's
+  // mumo.plugins.json; allowlist its files after the user trusts the folder.
+  pluginsScanEnv: (dirPath: string) =>
+    ipcRenderer.invoke('plugins:scan-env', dirPath),
+  pluginsAllowEnv: (paths: string[]) =>
+    ipcRenderer.invoke('plugins:allow-env', paths),
   newWindow: () =>
     ipcRenderer.invoke('new-window'),
   onMenuAction: (callback: (action: string) => void) => {

@@ -45,6 +45,7 @@
   import { buildImageInputRulePlugin } from './plugins/image-command.js'
   import { buildSpectInputRulePlugin } from './commands/viz-commands.js'
   import type { GetIntonation } from './nodeviews/ProsodyLayer.js'
+  import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './nodeviews/RepresentationLayer.js'
   import { buildSymbolInputRulePlugin } from './plugins/symbol-input.js'
   import type { SymbolDef } from '@mumo/core'
   import type { VizContextMenuCallback } from './nodeviews/VisualizationNodeView.js'
@@ -71,6 +72,10 @@
     getAudioChannels?: () => Array<{ index: number; label: string }>
     getParticipantChannel?: (participant: string) => number | null
     onLinkEntity?: (clientX: number, clientY: number) => void
+    resolveMention?: ResolveMention
+    renderEntityWidget?: RenderEntityWidget
+    onRepresentationCreated?: (markId: string) => void
+    renderTermPreview?: RenderTermPreview
     editable?: boolean
     tokenClickMode?: boolean
     ontokenclick?: (token: TokenRecord) => void
@@ -116,6 +121,10 @@
     getAudioChannels,
     getParticipantChannel,
     onLinkEntity,
+    resolveMention,
+    renderEntityWidget,
+    onRepresentationCreated,
+    renderTermPreview,
     editable = true,
     tokenClickMode = false,
     ontokenclick,
@@ -486,7 +495,7 @@
       },
       nodeViews: {
         utterance: (node, editorView, getPos) =>
-          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity),
+          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity, resolveMention, renderEntityWidget, onRepresentationCreated, renderTermPreview),
         visualization: (node, editorView, getPos) =>
           new VisualizationNodeView(node, editorView, getPos, onSeek, onVizContextMenu),
         image: (node, editorView, getPos) =>
@@ -875,7 +884,12 @@
     doc.descendants((node, pos) => {
       if (!node.isText) return true
       const m = node.marks.find((mk: Mark) => mk.type === markType && mk.attrs.id === markId)
-      if (m) tr.removeMark(pos, pos + node.nodeSize, markType)
+      // Remove the specific MARK INSTANCE, not the mark TYPE — annotation
+      // marks deliberately overlap (schema: excludes ''), so removing by
+      // type here would silently strip every co-located grounding/mention/
+      // textlet mark off the same text, leaving their annotations' anchors
+      // dangling for every collaborator.
+      if (m) tr.removeMark(pos, pos + node.nodeSize, m)
       return true
     })
     view.dispatch(tr.setMeta('allowWhenReadonly', true))
@@ -1573,6 +1587,64 @@
     stroke-width: 1.5;
     stroke-linejoin: round;
     stroke-linecap: round;
+  }
+
+  /* Entity mentions float directly above the word they're about (a gloss
+     on that one word), kept visually and structurally separate from the
+     interpretation row below — not interleaved into one line, so it's
+     always obvious at a glance which is which. Extra leading + top padding
+     makes room, same idiom as intonation; keyed on -has-content (set by
+     RepresentationLayer after drawing), not the raw toggle, so an utterance
+     with only bare mentions reserves no space for a badge that never
+     appears. */
+  :global(.utt--mentions-has-content .utt-content) {
+    line-height: 2.6;
+  }
+  :global(.utt--mentions-has-content) {
+    padding-top: 20px;
+  }
+  :global(.utt-mention-overlay) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+  /* Entity mention badges only now — interpretations/notebook cells have no
+     display in the transcript at all (removed; too noisy alongside
+     mentions), only the grounding mark itself, resolved entirely in the
+     Notebook panel. Every badge RepresentationLayer draws carries both
+     classes together (there is no other producer), so this is one rule
+     set, not two layered to win a specificity fight that no longer exists. */
+  :global(.utt-mention-badge) {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    font-family: ui-monospace, monospace;
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 0;
+    background: none;
+    border: 1px dashed var(--color-border-strong, #999);
+    color: var(--color-text-1, #222);
+    max-width: 160px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A mention chip with a grounded (trackRef) referent, vs. conceptual-only. */
+  :global(.utt-mention-badge.grounded) {
+    font-weight: 600;
+  }
+  /* A plugin claimed this entity chip (e.g. drew an actual mini keypad key)
+     — drop the generic chip chrome so its own widget styling shows cleanly;
+     the label moves to the title tooltip instead of visible text. */
+  :global(.utt-mention-badge.utt-representation-chip--widget) {
+    background: none;
+    border: none;
+    padding: 0;
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
   }
 
   /* --utt-meta-w is defined on .transcript-editor using --ln-w */

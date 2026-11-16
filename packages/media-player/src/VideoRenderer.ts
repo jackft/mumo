@@ -255,7 +255,7 @@ export class VideoRenderer {
       autoDensity: true,
     })
     this._app.ticker.stop()
-    this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._drawCanvas }) })
+    this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._drawCanvas, scaleMode: 'nearest' }) })
     this._sprite  = new PIXI.Sprite(this._texture)
     this._sprite.scale.set(1 / this._dpr)
     this._app.stage.addChild(this._sprite)
@@ -377,7 +377,7 @@ export class VideoRenderer {
       this._drawCanvas.height = physH
       if (this._sprite && this._texture) {
         this._texture.destroy(true)
-        this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._drawCanvas }) })
+        this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._drawCanvas, scaleMode: 'nearest' }) })
         this._sprite.texture = this._texture
       }
     }

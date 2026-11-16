@@ -5,16 +5,15 @@
   // diagnostics appear here with no per-plugin code. The CSS below styles
   // only the generic default-renderer shapes (heading, key→value table,
   // transition log, diagnostics strip) every machine gets for free — a
-  // plugin-specific VIEW (the keypad carriage, say) sets its own inline
-  // styles on the DOM it builds (plugin-machines/src/panel.ts) rather than
-  // relying on a matching class here, so this file never needs to know a
-  // new view exists.
-  import type { PluginHost } from '../plugins/host.js'
+  // plugin-specific VIEW (the keypad carriage, say) renders separately, in
+  // the display panel next to the video (VideoTileLayout.svelte), not here.
+  import type { PluginHost } from '@mumo/plugin-host'
 
-  const { host, playhead = 0, onSeek }: {
+  const { host, playhead = 0, onSeek, onNavigateAnnotation }: {
     host: PluginHost
     playhead?: number
     onSeek?: (t: number) => void
+    onNavigateAnnotation?: (id: string, atSeconds?: number) => void
   } = $props()
 
   // bump on any surface change so $effect re-pulls panels/diagnostics
@@ -26,6 +25,7 @@
 
   const panels = $derived.by(() => { void version; return host.panels() })
   const diagnostics = $derived.by(() => { void version; return host.allDiagnostics() })
+  let statePanelEl: HTMLDivElement
 
   // Imperatively (re)render each panel into its mount point on playhead/version change.
   const mounts = new Map<string, HTMLElement>()
@@ -43,9 +43,32 @@
     if (panel) panel.render(el, playhead)
     return { destroy() { mounts.delete(panelId) } }
   }
+
+  function focusConfigPath(path: string[]): boolean {
+    for (let length = path.length; length > 0; length--) {
+      const key = JSON.stringify(path.slice(0, length))
+      const target = [...statePanelEl.querySelectorAll<HTMLElement>('[data-config-path]')]
+        .find(element => element.dataset.configPath === key)
+      if (!target) continue
+      for (const details of [target, ...target.querySelectorAll<HTMLElement>('details')]) {
+        if (details instanceof HTMLDetailsElement) details.open = true
+      }
+      let parent = target.parentElement
+      while (parent) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true
+        parent = parent.parentElement
+      }
+      target.scrollIntoView({ block: 'center' })
+      ;(target.matches('input,select,button') ? target : target.querySelector<HTMLElement>('input,select,button'))?.focus()
+      target.classList.add('diagnostic-target')
+      setTimeout(() => target.classList.remove('diagnostic-target'), 1600)
+      return true
+    }
+    return false
+  }
 </script>
 
-<div class="state-panel">
+<div class="state-panel" bind:this={statePanelEl}>
   {#if panels.length === 0 && diagnostics.length === 0}
     <p class="empty">No active plugins contribute state. Load a document with a
       machine definition, or configure one, to see derived state here.</p>
@@ -66,7 +89,11 @@
           <button
             class="diag {d.severity}"
             title={d.annId ? `annotation ${d.annId}` : ''}
-            onclick={() => { if (d.atSeconds !== undefined) onSeek?.(d.atSeconds) }}
+            onclick={() => {
+              if (d.configPath && focusConfigPath(d.configPath)) return
+              if (d.annId) onNavigateAnnotation?.(d.annId, d.atSeconds)
+              else if (d.atSeconds !== undefined) onSeek?.(d.atSeconds)
+            }}
           >
             <span class="sev">{d.severity === 'error' ? '✕' : d.severity === 'warning' ? '⚠' : 'ℹ'}</span>
             {#if d.atSeconds !== undefined}<span class="t">{d.atSeconds.toFixed(1)}s</span>{/if}
@@ -102,6 +129,28 @@
   .panel-body :global(td.k) { color: var(--color-text-muted); width: 45%; }
   .panel-body :global(.machines-empty) { color: var(--color-text-muted); font-size: 12px; }
 
+  /* Schema-shaped StateMachine editor contributed by the plugin. */
+  .panel-body :global(.machines-author-toolbar) { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--color-text-muted); }
+  .panel-body :global(.machines-author-toolbar span) { flex: 1; }
+  .panel-body :global(.machines-author-machine) { margin-top: 7px; border: 1px solid var(--color-border, #ccc); padding: 5px; }
+  .panel-body :global(.machines-author-machine > summary) { cursor: pointer; font-weight: 600; }
+  .panel-body :global(.machines-author-row) { display: flex; align-items: center; gap: 5px; margin: 5px 0; }
+  .panel-body :global(.machines-author-row input) { flex: 1; min-width: 0; }
+  .panel-body :global(.machines-author-machine fieldset) { margin: 6px 0; padding: 5px; border: 1px solid var(--color-border, #ddd); }
+  .panel-body :global(.machines-author-machine legend) { font-size: 10.5px; color: var(--color-text-muted); }
+  .panel-body :global(.machines-author-machine input),
+  .panel-body :global(.machines-author-machine select),
+  .panel-body :global(.machines-author-machine button),
+  .panel-body :global(.machines-author-toolbar button) { font: inherit; font-size: 10.5px; }
+  .panel-body :global(.machines-author-checks) { display: flex; flex-wrap: wrap; gap: 3px 8px; margin-top: 4px; }
+  .panel-body :global(.machines-author-grid.variables) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; margin-bottom: 3px; }
+  .panel-body :global(.machines-author-transition) { margin: 5px 0; padding: 3px; border-left: 2px solid var(--color-border-strong, #999); }
+  .panel-body :global(.machines-author-transition > summary) { cursor: pointer; font-family: ui-monospace, monospace; font-size: 11px; }
+  .panel-body :global(.machines-author-transition-grid) { display: grid; grid-template-columns: minmax(55px, auto) auto minmax(0, 1fr) auto auto minmax(0, 1fr); gap: 3px; align-items: center; font-size: 10.5px; }
+  .panel-body :global(.machines-author-transition-grid input[type='text']) { min-width: 0; }
+  .panel-body :global(button.danger) { color: var(--color-danger, #c0392b); }
+  .panel-body :global(.diagnostic-target) { outline: 2px solid #d99000; outline-offset: 2px; }
+
   /* transition log */
   .panel-body :global(table.machines-log) { width: 100%; border-collapse: collapse; }
   .panel-body :global(table.machines-log td) {
@@ -109,10 +158,19 @@
     border-bottom: 1px solid var(--color-border, rgba(128,128,128,.15));
   }
   .panel-body :global(table.machines-log td.t) { width: 3.5em; text-align: right; color: var(--color-text-muted); }
+  .panel-body :global(table.machines-log td.who) { width: 3.5em; font-weight: 600; color: var(--color-primary, #3060c0); }
   .panel-body :global(table.machines-log td.k) { width: auto; }
   .panel-body :global(tr.future) { opacity: .45; }
   .panel-body :global(tr.seekable) { cursor: pointer; }
   .panel-body :global(tr.seekable:hover) { background: var(--color-bg-menu-hover); }
+
+  /* Collapsible "current state" section toggle. */
+  .panel-body :global(.machines-section-toggle) {
+    background: none; border: none; padding: 2px 0; margin: 0; cursor: pointer;
+    font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--color-text-muted); display: block; width: 100%; text-align: left;
+  }
+  .panel-body :global(.machines-section-toggle:hover) { color: var(--color-text-1, #222); }
 
   .diag {
     display: flex; gap: 6px; align-items: baseline; width: 100%; text-align: left;

@@ -6,15 +6,28 @@ import type { TokenStore } from './token-store.js'
 import type { TokenRecord, ID, UtteranceAttrs, AnchorJSON } from './types.js'
 import type { PMNode } from './utils.js'
 
-// Resolve which utterance an annotation belongs to across all historical field names.
-export function utteranceRefOf(ann: Annotation): ID | undefined {
-  if (ann.features.blockNodeId)  return ann.features.blockNodeId
-  if (ann.features.utteranceId)  return ann.features.utteranceId
-  for (const a of ann.anchors) {
-    if (a.type === 'utterance') return a.uttId
-    if (a.type === 'block')     return a.blockId
-  }
-  return undefined
+// Re-exported from utils.ts (its real home — frameBlockIndices there needs
+// it too, and utils can't import query without a cycle).
+import { utteranceRefOf } from './utils.js'
+export { utteranceRefOf }
+
+/** Is this annotation referenced by anything besides itself — a pattern
+ *  slot, a relation (mentions/realizes/etc., either endpoint), or another
+ *  annotation's parentAnnId (ELAN-style child tiers)? Callers use this
+ *  before deleting an annotation that's been displaced from whatever used
+ *  to point at it (e.g. a pattern slot refilled with something else) — an
+ *  annotation can be legitimately shared (the same textlet filling two
+ *  slots, or picked from a tier), so it's only safe to delete once NOTHING
+ *  else still depends on it. This covers every CORE reference shape; an
+ *  app layer with its own feature-key conventions (e.g. the notebook's
+ *  insertNear ordering chain) must OR in its own check — core doesn't know
+ *  app-private keys. */
+export function isAnnotationReferenced(store: AnnotationStore, annId: ID): boolean {
+  return (
+    store.allPatterns().some(p => p.slots.some(s => s.annotationId === annId)) ||
+    store.relationsFor(annId).length > 0 ||
+    store.allAnnotations().some(a => a.id !== annId && a.features.parentAnnId === annId)
+  )
 }
 
 // TokenView

@@ -39,17 +39,28 @@ describe('mm:ann_feature round-trip', () => {
     expect(ann!.features['tierId']).toBeTruthy()
   })
 
-  it('a tier-bound annotation with no extra features emits no mm:ann_feature entry, and still round-trips cleanly', () => {
+  it('a tier-bound annotation with no extra features emits no mm:ann_features block, and still round-trips cleanly', () => {
     const store = new AnnotationStore()
     const tier = store.addTier('coded-events')
     store.addAnnotation('report', [{ type: 'time', start: 1, end: 1 }], { tierId: tier.id }, 'ev1')
 
     const xml = emitMMEAF(emptyDoc(), store)
+    expect(xml).not.toContain('mm:ann_features')
     expect(xml).not.toContain('mm:ann_feature')
 
     const parsed = parseMMEAF(xml)
     const ann = parsed.annotations.find(a => a.id === 'ev1')
     expect(ann!.type).toBe('report')
+  })
+
+  it('wraps per-annotation feature sets in a plural mm:ann_features container', () => {
+    const store = new AnnotationStore()
+    const tier = store.addTier('coded-events')
+    store.addAnnotation('report', [{ type: 'time', start: 1, end: 1 }],
+      { tierId: tier.id, participant: 'ACT', predicate: 'announce' }, 'ev1')
+    const xml = emitMMEAF(emptyDoc(), store)
+    expect(xml).toContain('<mm:ann_features>')
+    expect(xml).toMatch(/<mm:ann_feature\s+ann_id="ev1">/)
   })
 
   it('preserves a JSON-valued feature (a state-assertion\'s `set`) through round-trip', () => {

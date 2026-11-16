@@ -12,7 +12,7 @@
 
 import { XMLParser } from 'fast-xml-parser'
 import { newId } from '@mumo/core'
-import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON } from '@mumo/core'
+import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON } from '@mumo/core'
 import { parseEAF } from './eaf-parse.js'
 import type { ParseResult } from './eaf-parse.js'
 import type { PMNodeJSON } from './types.js'
@@ -36,7 +36,7 @@ const MM_ARRAY_TAGS = new Set([
   'mm:bookmark',
   'mm:id', 'mm:vocab_id', 'mm:cve',
   'mm:pitch_channel',
-  'mm:entity', 'mm:relation',
+  'mm:entity', 'mm:relation', 'mm:artifact',
 ])
 
 const mmXmlParser = new XMLParser({
@@ -82,6 +82,51 @@ function parseFeatureElems(els: Rec[]): Record<string, unknown> {
     } else {
       out[name] = raw
     }
+  }
+  return out
+}
+
+function parseArtifactSelector(raw: string | undefined): ArtifactSelectorJSON | undefined {
+  if (!raw) return undefined
+  try {
+    const value = JSON.parse(raw) as Partial<ArtifactSelectorJSON> | null
+    return value && (value.type === 'region' || value.type === 'text')
+      ? value as ArtifactSelectorJSON
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function anchorFromMM(a: Rec, utteranceIds?: ReadonlyMap<string, string>): AnchorJSON | null {
+  const type = ga(a, 'type') ?? ''
+  if (type === 'utterance') {
+    const id = ga(a, 'utt_id') ?? ''
+    return { type: 'utterance', uttId: utteranceIds?.get(id) ?? id }
+  }
+  if (type === 'token')      return { type: 'token', tokenId: ga(a, 'token_id') ?? '' }
+  if (type === 'time')       return { type: 'time', start: Number(ga(a, 'start_ms') ?? '0') / 1000, end: Number(ga(a, 'end_ms') ?? '0') / 1000 }
+  if (type === 'mark')       return { type: 'mark', markId: ga(a, 'mark_id') ?? '' }
+  if (type === 'word_range') return { type: 'word-range', fromWordId: ga(a, 'from_word_id') ?? '', toWordId: ga(a, 'to_word_id') ?? '' }
+  if (type === 'artifact') {
+    const artifactId = ga(a, 'artifact_id')
+    if (!artifactId) return null
+    const pageRaw = ga(a, 'page_index')
+    const selector = parseArtifactSelector(ga(a, 'selector_json'))
+    return {
+      type: 'artifact', artifactId,
+      ...(pageRaw !== undefined && Number.isInteger(Number(pageRaw)) ? { pageIndex: Number(pageRaw) } : {}),
+      ...(selector ? { selector } : {}),
+    }
+  }
+  return null
+}
+
+function anchorsFromMM(value: unknown, utteranceIds?: ReadonlyMap<string, string>): AnchorJSON[] {
+  const out: AnchorJSON[] = []
+  for (const raw of (value ?? []) as Rec[]) {
+    const anchor = anchorFromMM(raw, utteranceIds)
+    if (anchor) out.push(anchor)
   }
   return out
 }
@@ -246,6 +291,7 @@ export interface MMEAFParseResult extends ParseResult {
    *  not transcript-shaped, but described natively here rather than in a
    *  separate sidecar; see mmeaf-emit.ts's mm:entities/mm:relations. */
   entities: EntityJSON[]
+  artifacts: ArtifactJSON[]
   relations: RelationJSON[]
   /** Pitch-generation metadata from <mm:pitch_config>, if present. */
   pitchConfig?: PitchConfigMeta
@@ -270,7 +316,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   if (!mmDataEl) {
     return {
       ...base, patternSchemas: [], patterns: [], symbolDefs: [], transcriptFont: '', suggestions: [], bookmarks: [],
-      entities: [], relations: [],
+      entities: [], artifacts: [], relations: [],
     }
   }
 
@@ -783,7 +829,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     Object.assign(features, parseFeatureElems(featureEls))
     textletAnnotations.push({
       id, type,
-      anchors: [{ type: 'mark', markId }],
+      anchors: [{ type: 'mark', markId }, ...anchorsFromMM(el['mm:anchor'])],
       features,
     })
   }
@@ -795,17 +841,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     const id   = ga(el, 'id') ?? newId()
     const type = ga(el, 'type') ?? 'annotation'
     const features = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
-    const anchors: AnchorJSON[] = ((el['mm:anchor'] ?? []) as Rec[]).flatMap((a): AnchorJSON[] => {
-      const aType = ga(a, 'type') ?? ''
-      if (aType === 'utterance') {
-        const uttId = ga(a, 'utt_id') ?? ''
-        return [{ type: 'utterance', uttId: blockIdToFreshId.get(uttId) ?? uttId }]
-      }
-      if (aType === 'token')      return [{ type: 'token', tokenId: ga(a, 'token_id') ?? '' }]
-      if (aType === 'time')       return [{ type: 'time', start: Number(ga(a, 'start_ms') ?? '0') / 1000, end: Number(ga(a, 'end_ms') ?? '0') / 1000 }]
-      if (aType === 'word_range') return [{ type: 'word-range', fromWordId: ga(a, 'from_word_id') ?? '', toWordId: ga(a, 'to_word_id') ?? '' }]
-      return []
-    })
+    const anchors = anchorsFromMM(el['mm:anchor'], blockIdToFreshId)
     // Legacy files carry anchors as annotation_ref attrs on mm:utt / mm:t instead
     if (anchors.length === 0) {
       const pending = annRefAnchors.get(id)
@@ -948,9 +984,10 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
           const endMsStr   = ga(annEl, 'end_ms')
           const features = parseFeatureElems((annEl['mm:feature'] ?? []) as Rec[])
           if (tierId) features['tierId'] = tierId
-          const anchors = (startMsStr != null && endMsStr != null)
+          const anchors: AnchorJSON[] = (startMsStr != null && endMsStr != null)
             ? [{ type: 'time' as const, start: Number(startMsStr) / 1000, end: Number(endMsStr) / 1000 }]
             : []
+          anchors.push(...anchorsFromMM(annEl['mm:anchor']))
           const change: SuggestedChange = { type: 'annotation:add', annotation: { id: annId, type: annType, anchors, features } }
           suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
         }
@@ -986,9 +1023,10 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
           const toWordId   = ga(tlEl, 'to_word_id')
           const markId     = ga(tlEl, 'mark_id')
           const features = parseFeatureElems((tlEl['mm:feature'] ?? []) as Rec[])
-          const anchors = (fromWordId && toWordId)
+          const anchors: AnchorJSON[] = (fromWordId && toWordId)
             ? [{ type: 'word-range' as const, fromWordId, toWordId }]
             : markId ? [{ type: 'mark' as const, markId }] : []
+          anchors.push(...anchorsFromMM(tlEl['mm:anchor']))
           const change: SuggestedChange = { type: 'textlet:add', annotation: { id: annId, type: annType, anchors, features } }
           suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
         }
@@ -1038,15 +1076,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
           if (paEl) {
             const paId      = ga(paEl, 'id') ?? newId()
             const paType    = ga(paEl, 'ann_type') ?? ''
-            const anchors: AnchorJSON[] = ((paEl['mm:anchor'] ?? []) as Rec[]).flatMap((a): AnchorJSON[] => {
-              const aType = ga(a, 'type') ?? ''
-              if (aType === 'utterance')  return [{ type: 'utterance' as const, uttId: ga(a, 'utt_id') ?? '' }]
-              if (aType === 'token')      return [{ type: 'token' as const, tokenId: ga(a, 'token_id') ?? '' }]
-              if (aType === 'time')       return [{ type: 'time' as const, start: Number(ga(a, 'start_ms') ?? '0') / 1000, end: Number(ga(a, 'end_ms') ?? '0') / 1000 }]
-              if (aType === 'mark')       return [{ type: 'mark' as const, markId: ga(a, 'mark_id') ?? '' }]
-              if (aType === 'word_range') return [{ type: 'word-range' as const, fromWordId: ga(a, 'from_word_id') ?? '', toWordId: ga(a, 'to_word_id') ?? '' }]
-              return []
-            })
+            const anchors = anchorsFromMM(paEl['mm:anchor'])
             const features = parseFeatureElems((paEl['mm:feature'] ?? []) as Rec[])
             pendingAnnotation = { id: paId, type: paType, anchors, features }
           }
@@ -1115,25 +1145,47 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     }
   }
 
-  // mm:ann_feature — extra features on ordinary tier-bound annotations
-  // (events, state-assertions, …), merged back by id onto the annotations
-  // already assembled above. `base.annotations`' ids were already restored
+  // mm:ann_features > mm:ann_feature — the feature-overflow table for
+  // tier-bound annotations (events, state-assertions, …), merged back by id
+  // onto the annotations already assembled above. `base.annotations`' ids were already restored
   // to their original mumo values by the mm:id_map pass earlier in this
   // function, and `@_ann_id` was written using those same original ids at
   // emit time, so a plain id-keyed lookup is all this needs.
   const allAnnotations = [...base.annotations, ...textletAnnotations, ...uttTokAnnotations]
   const annFeaturesById = new Map<string, Record<string, unknown>>()
-  for (const el of ((mmDataEl['mm:ann_feature'] ?? []) as Rec[])) {
+  const annAnchorsById = new Map<string, AnchorJSON[]>()
+  const annFeaturesEl = mmDataEl['mm:ann_features'] as Rec | undefined
+  for (const el of ((annFeaturesEl?.['mm:ann_feature'] ?? []) as Rec[])) {
     const annId = ga(el, 'ann_id')
     if (!annId) continue
     const feats = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
     annFeaturesById.set(annId, feats)
+    const anchors = anchorsFromMM(el['mm:anchor'], blockIdToFreshId)
+    if (anchors.length > 0) annAnchorsById.set(annId, anchors)
   }
-  if (annFeaturesById.size > 0) {
+  if (annFeaturesById.size > 0 || annAnchorsById.size > 0) {
     for (const ann of allAnnotations) {
       const extra = annFeaturesById.get(ann.id)
       if (extra) Object.assign(ann.features, extra)
+      const extraAnchors = annAnchorsById.get(ann.id)
+      if (extraAnchors) ann.anchors.push(...extraAnchors)
     }
+  }
+
+  const artifacts: ArtifactJSON[] = []
+  const artifactsEl = mmDataEl['mm:artifacts'] as Rec | undefined
+  for (const el of ((artifactsEl?.['mm:artifact'] ?? []) as Rec[])) {
+    const id = ga(el, 'id'); const name = ga(el, 'name'); const mimeType = ga(el, 'mime_type')
+    if (!id || !name || !mimeType) continue
+    const sourceType = ga(el, 'source_type')
+    const uri = ga(el, 'uri')
+    const hash = ga(el, 'hash')
+    artifacts.push({
+      id, name, mimeType,
+      source: sourceType === 'linked' && uri
+        ? { type: 'linked', uri, ...(hash ? { hash } : {}) }
+        : { type: 'embedded' },
+    })
   }
 
   // mm:entities / mm:relations — the document's symbol table and the graph
@@ -1179,6 +1231,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     suggestions,
     bookmarks,
     entities,
+    artifacts,
     relations,
     ...(pitchConfig ? { pitchConfig } : {}),
   }

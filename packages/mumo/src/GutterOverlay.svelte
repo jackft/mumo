@@ -3,6 +3,7 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import type { AnnotationStore, Pattern, PatternSchema, TokenStore, Annotation } from '@mumo/core'
   import type { ID } from '@mumo/core'
+  import { utteranceRefOf } from '@mumo/core'
   import type { SlotFillMode } from './patternTypes.js'
   import type { PMNode } from '@mumo/core'
 
@@ -114,7 +115,7 @@
     for (const slot of pattern.slots) {
       const ann = store.getAnnotation(slot.annotationId)
       if (!ann) continue
-      const uttId = (ann.features.utteranceId ?? ann.features.blockNodeId) as string | undefined
+      const uttId = utteranceRefOf(ann)
       if (!uttId) continue  // pattern-ref fills belong to the child's column
       const slotSchema = schema.slots.find(ss => ss.id === slot.schemaSlotId)
       if (!slotSchema) continue
@@ -180,7 +181,7 @@
     for (const slot of pattern.slots) {
       const ann = store.getAnnotation(slot.annotationId)
       if (!ann) continue
-      const uttId = ann.features.utteranceId as string | undefined
+      const uttId = utteranceRefOf(ann)
       if (uttId) { ids.add(uttId); continue }
       const markAnchor = ann.anchors.find(a => a.type === 'mark')
       if (markAnchor?.type === 'mark') {

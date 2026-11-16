@@ -80,7 +80,12 @@ export interface EmbedConfig {
    * Called on mount instead of showing an empty doc.
    * Return value is applied immediately.
    */
-  onLoad?: () => Promise<{ doc: DocumentJSON; mediaUrl?: string }>
+  onLoad?: () => Promise<{
+    doc: DocumentJSON
+    mediaUrl?: string
+    /** Embedded artifact payloads accompanying doc.artifacts. */
+    artifactFiles?: Array<{ id: string; filename: string; data: Uint8Array }>
+  }>
 
   /**
    * Called after the document is loaded. Receives the live annotation store, token store,

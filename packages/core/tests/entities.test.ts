@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { AnnotationStore } from '../src/store.js'
-import { REL_MENTIONS, MENTION_TYPE } from '../src/symbolic.js'
+import { REL_MENTIONS, MENTION_TYPE } from '../src/mentions.js'
 import { newId } from '../src/id.js'
 
 describe('entities', () => {
@@ -50,6 +50,29 @@ describe('entities', () => {
     store.removeEntity(ent.id)
     expect(store.relationsFor(annId)).toHaveLength(0)
     expect(store.entityFor(annId)).toBeUndefined()
+  })
+
+  it('inventories incoming and outgoing relations separately', () => {
+    const ent = store.addEntity('button', 'button-7')
+    store.addRelation('uses:button7', 'cell-1', ent.id, 'incoming')
+    store.addRelation('causes', ent.id, 'event-1', 'outgoing')
+    expect(store.relationsTo(ent.id).map(relation => relation.id)).toEqual(['incoming'])
+    expect(store.relationsFrom(ent.id).map(relation => relation.id)).toEqual(['outgoing'])
+  })
+})
+
+describe('participants', () => {
+  it('removes attribution relations when a participant is deleted', () => {
+    const store = new AnnotationStore()
+    const participant = store.addParticipant('Director')
+    store.addRelation('performed-by', 'cell-1', participant.id)
+    store.addRelation('expressed-by', 'cell-2', participant.id)
+
+    store.removeParticipant(participant.id)
+
+    expect(store.getParticipant(participant.id)).toBeUndefined()
+    expect(store.relationsTo(participant.id)).toHaveLength(0)
+    expect(store.allRelations()).toHaveLength(0)
   })
 })
 

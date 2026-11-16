@@ -11,7 +11,11 @@ import { registerUttTierView, unregisterUttTierView, isUttTiersVisible } from '.
 import { registerProsodyView, unregisterProsodyView } from '../prosody.js'
 import { ProsodyLayer } from './ProsodyLayer.js'
 import type { GetIntonation, GetTokenTime } from './ProsodyLayer.js'
+import { registerRepresentationView, unregisterRepresentationView } from '../representation.js'
+import { RepresentationLayer } from './RepresentationLayer.js'
+import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './RepresentationLayer.js'
 import type { TokenStore } from '@mumo/core'
+import { newId } from '@mumo/core'
 
 // Module-level singleton so at most one context menu is open at a time.
 let _activeContextMenu: HTMLElement | null = null
@@ -41,7 +45,12 @@ export class UtteranceNodeView implements NodeView {
   private getAudioChannels: (() => Array<{ index: number; label: string }>) | undefined
   private getParticipantChannel: ((participant: string) => number | null) | undefined
   private onLinkEntity: ((clientX: number, clientY: number) => void) | undefined
+  private resolveMention: ResolveMention | undefined
+  private renderEntityWidget: RenderEntityWidget | undefined
+  private onRepresentationCreated: ((markId: string) => void) | undefined
+  private renderTermPreview: RenderTermPreview | undefined
   private _prosody: ProsodyLayer | null = null
+  private _representation: RepresentationLayer | null = null
 
   _decimals: number
   _editingWhichTime: 'start' | 'end' | null = null
@@ -64,6 +73,10 @@ export class UtteranceNodeView implements NodeView {
     getAudioChannels?: () => Array<{ index: number; label: string }>,
     getParticipantChannel?: (participant: string) => number | null,
     onLinkEntity?: (clientX: number, clientY: number) => void,
+    resolveMention?: ResolveMention,
+    renderEntityWidget?: RenderEntityWidget,
+    onRepresentationCreated?: (markId: string) => void,
+    renderTermPreview?: RenderTermPreview,
   ) {
     this.node = node
     this.view = view
@@ -75,6 +88,10 @@ export class UtteranceNodeView implements NodeView {
     this.getAudioChannels = getAudioChannels
     this.getParticipantChannel = getParticipantChannel
     this.onLinkEntity = onLinkEntity
+    this.onRepresentationCreated = onRepresentationCreated
+    this.resolveMention = resolveMention
+    this.renderEntityWidget = renderEntityWidget
+    this.renderTermPreview = renderTermPreview
     this._decimals = getCurrentDecimals()
     registerTimeView(this)
 
@@ -161,6 +178,15 @@ export class UtteranceNodeView implements NodeView {
       this.startEdit()
     })
 
+    // Right-click's own mousedown default action collapses whatever text
+    // selection is active (confirmed empirically — it is NOT preserved the
+    // way a left-click outside a selection would be), which would otherwise
+    // destroy the span "Add representation…" needs before 'contextmenu'
+    // (fired after mousedown+mouseup) even runs. Suppress that default.
+    this.dom.addEventListener('mousedown', (e) => {
+      if (e.button === 2) e.preventDefault()
+    })
+
     this.dom.addEventListener('contextmenu', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -192,6 +218,14 @@ export class UtteranceNodeView implements NodeView {
 
     this._syncProsody()
     registerProsodyView(this)
+
+    this._representation = new RepresentationLayer(
+      this.dom, this.contentDOM,
+      this.resolveMention, this.renderEntityWidget,
+      this.renderTermPreview,
+    )
+    registerRepresentationView(this)
+    this._scheduleRepresentationDraw()
   }
 
   // Intonation contour (prosody layer)
@@ -223,6 +257,35 @@ export class UtteranceNodeView implements NodeView {
     this._prosodyRaf = requestAnimationFrame(() => {
       this._prosodyRaf = 0
       this._prosody?.draw()
+    })
+  }
+
+  // Representational line (every entity mention with a grounded/conceptual
+  // referent, and every interpretation term, attested in this utterance —
+  // symbolic-state.md §5.3/§5.4/§5.5: both are calculus content anchored to
+  // a span, one mechanism, not two). Visibility is a personal display
+  // preference controlled by the transcript's single entity-mentions toggle;
+  // it is deliberately not collaborative annotation data.
+
+  /** Host hook (see representation.ts): redraw when mention/interpretation
+   *  data changed out-of-band — a relation added/removed, an entity's props
+   *  edited, an annotation added/removed — this node's own attrs didn't
+   *  necessarily change, so `update()` alone wouldn't catch it. */
+  redrawRepresentations(): void {
+    if (this._representation) this._scheduleRepresentationDraw()
+  }
+
+  /** Host hook (see representation.ts): the global show/hide toggle. */
+  setRepresentationVisible(visible: boolean): void {
+    this._representation?.setRepresentationVisible(visible)
+  }
+
+  private _representationRaf = 0
+  private _scheduleRepresentationDraw(): void {
+    if (this._representationRaf) cancelAnimationFrame(this._representationRaf)
+    this._representationRaf = requestAnimationFrame(() => {
+      this._representationRaf = 0
+      this._representation?.draw()
     })
   }
 
@@ -430,6 +493,25 @@ export class UtteranceNodeView implements NodeView {
       menu.appendChild(linkSep)
     }
 
+    // A representation needs an actual selected span to attest it —
+    // unlike Link Entity, no existing-textlet fallback (a calculus claim
+    // is about what was SAID, not whatever's already annotated there).
+    if (this.onRepresentationCreated && !this.view.state.selection.empty) {
+      const reprBtn = document.createElement('button')
+      reprBtn.className = 'utt-ctx-item'
+      reprBtn.textContent = 'Add representation…'
+      reprBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        _closeActiveContextMenu()
+        this._addRepresentation()
+      })
+      menu.appendChild(reprBtn)
+
+      const reprSep = document.createElement('div')
+      reprSep.className = 'utt-ctx-sep'
+      menu.appendChild(reprSep)
+    }
+
     const header = document.createElement('div')
     header.className = 'utt-ctx-header'
     header.textContent = 'Move to tier'
@@ -567,6 +649,23 @@ export class UtteranceNodeView implements NodeView {
     this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, intonation: on }))
   }
 
+  /** "Add representation…" — stamps an 'annotation' mark over the current
+   *  selection directly (no host round-trip needed to create it, unlike
+   *  Link Entity: a representation's mark carries no meaning on its own
+   *  until a term is committed, so there's nothing for the host to decide
+   *  here), then hands off to the host — authoring happens in the Notebook
+   *  panel now, not inline (RepresentationLayer is display-only), so the
+   *  host is responsible for opening/focusing that editor there. */
+  private _addRepresentation(): void {
+    const { from, to } = this.view.state.selection
+    if (from === to) return
+    const markType = this.view.state.schema.marks['annotation']
+    if (!markType) return
+    const markId = newId()
+    this.view.dispatch(this.view.state.tr.addMark(from, to, markType.create({ id: markId })))
+    this.onRepresentationCreated?.(markId)
+  }
+
   /** Pick the audio channel for this block's contour (null = participant default). Also turns it on. */
   private _setIntonationChannel(index: number | null): void {
     const pos = this.getPos()
@@ -611,6 +710,7 @@ export class UtteranceNodeView implements NodeView {
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     if (this._prosody?.contains(mutation.target)) return true
+    if (this._representation?.contains(mutation.target)) return true
     // Defense-in-depth against external code toggling classes/attributes directly
     // on our wrapper DOM. ProseMirror's DOMObserver watches attributes and, unless
     // told otherwise, treats an attribute change on a nodeview wrapper as an edit,
@@ -644,6 +744,10 @@ export class UtteranceNodeView implements NodeView {
     if (this._prosodyRaf) cancelAnimationFrame(this._prosodyRaf)
     this._prosody?.destroy()
     this._prosody = null
+    unregisterRepresentationView(this)
+    if (this._representationRaf) cancelAnimationFrame(this._representationRaf)
+    this._representation?.destroy()
+    this._representation = null
     if (_activeContextMenu) _closeActiveContextMenu()
   }
 
@@ -677,6 +781,7 @@ export class UtteranceNodeView implements NodeView {
       this.dom.removeAttribute('data-continuation')
     }
     this._syncProsody()
+    this._scheduleRepresentationDraw()
     return true
   }
 

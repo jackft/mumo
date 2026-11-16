@@ -16,6 +16,9 @@ const utteranceNode: NodeSpec = {
     continuationOfId: { default: null },
     intonation: { default: false },        // show a pitch contour above the words
     intonationChannel: { default: null },  // per-block audio channel override (number | null)
+    // Legacy file attribute. Kept round-trippable for compatibility, but the
+    // editor now treats mention visibility as a local display preference.
+    entityViz: { default: false },
   },
   toDOM(node) {
     return ['p', {
@@ -27,6 +30,7 @@ const utteranceNode: NodeSpec = {
       ...(node.attrs.continuationOfId ? { 'data-continuation-of': node.attrs.continuationOfId } : {}),
       ...(node.attrs.intonation ? { 'data-intonation': 'true' } : {}),
       ...(node.attrs.intonationChannel != null ? { 'data-intonation-channel': String(node.attrs.intonationChannel) } : {}),
+      ...(node.attrs.entityViz ? { 'data-entity-viz': 'true' } : {}),
     }, 0]
   },
   parseDOM: [{
@@ -42,6 +46,7 @@ const utteranceNode: NodeSpec = {
         continuationOfId: el.getAttribute('data-continuation-of') ?? null,
         intonation: el.getAttribute('data-intonation') === 'true',
         intonationChannel: chAttr != null ? Number(chAttr) : null,
+        entityViz: el.getAttribute('data-entity-viz') === 'true',
       }
     },
   }],

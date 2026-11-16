@@ -19,8 +19,8 @@ pnpm install
 pnpm run dev
 ```
 
-The repo requires Node `>=22.13.0`; `.nvmrc` and `.node-version` both pin
-`22.13.0` for common version managers.
+The repo requires Node `>=26.13.1 <27`; `.nvmrc` and `.node-version` both pin
+`26.13.1` for common version managers.
 
 If Corepack fails with `Cannot find matching keyid`, update Corepack first and
 activate the pinned pnpm version:

@@ -321,6 +321,51 @@ describe('pattern schemas round-trip', () => {
     expect(result.patternSchemas[0]!.slots[0]!.metrics[0]!.vocabularyId).toBe(vocabId)
   })
 
+  describe('relation endpoint names (derived, write-only, human readability)', () => {
+    const makeMentionStore = () => {
+      const store = new AnnotationStore()
+      store.addEntity('button', 'button-7', {}, 'ent7')
+      store.addAnnotation('mention', [{ type: 'mark', markId: 'mark1' }], {}, 'ann1')
+      store.addRelation('mentions', 'ann1', 'ent7')
+      const doc: PMNodeJSON = {
+        type: 'doc',
+        content: [{
+          type: 'utterance', attrs: { id: 'u1', participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 },
+          content: [
+            { type: 'text', text: 'the ' },
+            { type: 'text', text: 'seven', marks: [{ type: 'annotation', attrs: { id: 'mark1' } }] },
+          ],
+        }],
+      }
+      return { store, doc }
+    }
+
+    it('emits @_source_name (annotation → grounded text) and @_target_name (entity → name)', () => {
+      const { store, doc } = makeMentionStore()
+      const xml = emitMMEAF(doc, store)
+      expect(xml).toContain('source_name="seven"')     // the text under the annotation's mark
+      expect(xml).toContain('target_name="button-7"')  // the entity's name
+    })
+
+    it('the names are WRITE-ONLY — the parser ignores them; the live relation stays {id,type,source,target}', () => {
+      const { store, doc } = makeMentionStore()
+      const rel = parseMMEAF(emitMMEAF(doc, store)).relations[0]!
+      expect(rel).toEqual({ id: expect.any(String), type: 'mentions', source: 'ann1', target: 'ent7' })
+      expect(rel).not.toHaveProperty('source_name')
+      expect(rel).not.toHaveProperty('target_name')
+    })
+
+    it('falls back to the annotation type when an endpoint has no grounded text', () => {
+      const store = new AnnotationStore()
+      store.addEntity('rule', 'rule-x', {}, 'entX')
+      store.addAnnotation('interpretation', [], {}, 'annNoMark')  // no mark → no grounded text
+      store.addRelation('realizes', 'annNoMark', 'entX')
+      const xml = emitMMEAF(emptyDoc(), store)
+      expect(xml).toContain('source_name="interpretation"')
+      expect(xml).toContain('target_name="rule-x"')
+    })
+  })
+
   it('emits no FRAME_SCHEMAS block when store has none', () => {
     const xml = emitMMEAF(emptyDoc(), new AnnotationStore())
     expect(xml).not.toContain('<mm:pattern_schemas>')

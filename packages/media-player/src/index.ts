@@ -29,5 +29,7 @@ export * as PIXI from 'pixi.js'
 
 export { TrackOverlayPlugin, TRACK_COLORS } from './plugins/video/TrackOverlayPlugin.js'
 export type { VizOptions } from './plugins/video/TrackOverlayPlugin.js'
+export { OrientationPlugin } from './plugins/video/OrientationPlugin.js'
+export type { LevelState, OrientationGizmoData } from './plugins/video/OrientationPlugin.js'
 export { computeEnergyVad } from './plugins/signal/vad.js'
 export { smoothOctaves } from './plugins/signal/praatPitch.js'

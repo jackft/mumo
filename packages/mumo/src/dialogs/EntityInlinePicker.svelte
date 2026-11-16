@@ -5,7 +5,7 @@
   // so filling several slots never requires closing and reopening anything.
   import { untrack } from 'svelte'
   import type { EntityJSON } from '@mumo/core'
-  import { entityColor } from '../plugins/mentionStyles.js'
+  import { entityColorHex } from '../mentionStyles.js'
 
   const { entities, value, placeholder = 'Find or name an entity…', preferredType, onpick, oncreate, onclear }: {
     entities: EntityJSON[]
@@ -57,7 +57,6 @@
     if (e.key === 'Enter') { e.preventDefault(); if (filtered.length > 0) pick(filtered[0]!); else create() }
     else if (e.key === 'Escape') { if (value) { editing = false; query = '' } }
   }
-  const hex = (e: EntityJSON) => '#' + entityColor(e).toString(16).padStart(6, '0')
 </script>
 
 {#if editing}
@@ -71,7 +70,7 @@
         {/if}
         {#each filtered as e (e.id)}
           <button class="opt" onclick={() => pick(e)}>
-            <span class="swatch" style="background:{hex(e)}"></span>
+            <span class="swatch" style="background:{entityColorHex(e)}"></span>
             <span class="name">{e.name}</span>
             <span class="type">{e.type}</span>
           </button>
@@ -93,7 +92,7 @@
   </div>
 {:else if value}
   <button class="chip" onclick={() => editing = true} title="Click to change">
-    <span class="swatch" style="background:{hex(value)}"></span>
+    <span class="swatch" style="background:{entityColorHex(value)}"></span>
     <span class="name">{value.name}</span>
   </button>
   <button class="clear" onclick={onclear} title="Unlink">✕</button>

@@ -15,6 +15,8 @@ export interface MumoManifest {
   version: 1
   mmeaf: string
   images: MumoImageEntry[]
+  /** User-facing image/PDF source materials stored in the archive. */
+  artifacts?: MumoArtifactEntry[]
   spectrograms: MumoSpectrogramEntry[]
   /** Path to store-extra.json (entities / relations / pluginData). Omitted when empty. */
   storeExtra?: string
@@ -39,6 +41,13 @@ export interface MumoImageEntry {
   path: string
   mediaTimeMs?: number
   label?: string
+}
+
+export interface MumoArtifactEntry {
+  /** Stable ArtifactJSON id from Core. */
+  id: string
+  /** Location of the binary content inside the archive. */
+  path: string
 }
 
 export interface MumoSpectrogramEntry {

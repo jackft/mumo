@@ -102,14 +102,7 @@ export interface SlotTextStyle {
   strikethrough?: boolean
 }
 
-/** The two fields genuinely shared by every "named slot that may be
- *  required" concept in mumo — a Pattern's `SlotSchemaJSON` (filled by an
- *  annotation) and a machine predicate's `PredicateSlot` (filled by an
- *  entity, @mumo/plugin-machines). Deliberately minimal: `SlotSchemaJSON`'s
- *  other fields (`anchorKind`, `metrics`, pattern-editor rendering concerns)
- *  don't apply to a predicate slot, and `PredicateSlot`'s `entityType`
- *  doesn't apply to a pattern slot — extending further than this would
- *  force one concept to carry fields it has no use for. */
+/** Minimal reusable shape for a named slot that may be required. */
 export interface NamedRequiredSlot {
   name: string
   required?: boolean
@@ -195,6 +188,9 @@ export interface DocumentJSON {
   coordinateFrames?: CoordinateFrameJSON[]
   /** First-class referents (people, objects, propositions, rules, …). */
   entities?: EntityJSON[]
+  /** Inspectable source materials (images, PDFs, …). File bytes are stored
+   *  outside the collaborative document, e.g. in the surrounding .mumo archive. */
+  artifacts?: ArtifactJSON[]
   /** Opaque, namespaced config blobs owned by plugins (pluginId → JSON).
    *  Core stores/syncs/serializes these without interpreting them. */
   pluginData?: Record<string, unknown>
@@ -222,48 +218,8 @@ export interface AnnotationJSON {
   features: AnnotationFeatures
 }
 
-// ── The symbolic layer ──────────────────────────────────────────────────────
-// Ontology (see docs/design/symbolic-state.md):
-//   · ENTITIES are the document's symbol table — named constants, usually
-//     referents (a person, a button, a chart). An entity's name is the symbol;
-//     the entity records what it stands for.
-//   · TERMS are symbolic expressions — structured, compositional content
-//     (propositions, rules, transformations, senses). Core stores terms as
-//     data and assigns them no semantics; evaluation belongs to plugins.
-//   · PREDICATIONS are terms applied to arguments and asserted. Two ground
-//     cases are materialized for ergonomics/indexing rather than stored as
-//     terms: RELATIONS (binary, timeless — e.g. mentions(ann, entity), or
-//     an event's named argument via arg:<name>(eventAnn, entity)) and
-//     EVENTS (temporal — an ORDINARY tier annotation; its predicate is its
-//     own value or a fixed name from a tier binding — see symbolic.ts and
-//     @mumo/plugin-machines, there is no "event" annotation type).
-
-/** A symbolic expression as a plain JSON tree. The core calculus: constants
- *  (symbols, entity references, literals), variables, application, and
- *  abstraction, plus a list convenience. Plugins parse DSL text to this shape,
- *  evaluate it, pretty-print it; core only stores and round-trips it. */
-export type TermJSON =
-  /** A named constant from a prelude/vocabulary (e.g. "subst", "broken", "claim"). */
-  | { kind: 'sym'; name: string }
-  /** A reference to an entity in the document's symbol table. */
-  | { kind: 'ref'; entityId: ID }
-  /** A literal value. */
-  | { kind: 'lit'; value: string | number | boolean }
-  /** A bound variable (meaningful only under an enclosing 'lam'). */
-  | { kind: 'var'; name: string }
-  /** Application: fn applied to args (n-ary for ergonomics). */
-  | { kind: 'app'; fn: TermJSON; args: TermJSON[] }
-  /** Abstraction: λ params . body. */
-  | { kind: 'lam'; params: string[]; body: TermJSON }
-  /** A finite list of terms (e.g. a code [7,4,2,3]). */
-  | { kind: 'list'; items: TermJSON[] }
-
-/** An entry in the document's symbol table: a named constant, usually a
- *  referent (person, object, artifact) but also propositions/rules whose
- *  content lives in `props` as a TermJSON. General-purpose — serves NLP-style
- *  entity/coreference annotation as well as task referents. Mentions are
- *  ordinary annotations linked to an entity by a 'mentions' relation; core
- *  indexes nothing inside `props` (plugins read it). */
+/** An entry in the document's entity registry. Domain-specific properties are
+ * opaque JSON interpreted by plugins; core does not inspect them. */
 export interface EntityJSON {
   id: ID
   /** Free kind tag (e.g. "person", "button", "rule", "proposition"); may be
@@ -277,6 +233,45 @@ export interface EntityJSON {
   color?: number
 }
 
+export type ArtifactSourceJSON =
+  | { type: 'embedded' }
+  | { type: 'linked'; uri: string; hash?: string }
+
+/** A source material shown in the Media pane. Core owns its stable identity
+ *  and location metadata, but never stores the underlying binary bytes. */
+export interface ArtifactJSON {
+  id: ID
+  name: string
+  mimeType: string
+  source: ArtifactSourceJSON
+}
+
+/** Artifact coordinates are normalized to the rendered page/image (0–1), so
+ *  anchors are independent of display size, zoom, and pixel density. */
+export interface ArtifactRectangleJSON {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type ArtifactGeometryJSON =
+  | ({ type: 'rectangle' } & ArtifactRectangleJSON)
+  | { type: 'polygon'; points: [number, number][] }
+
+export type ArtifactSelectorJSON =
+  | { type: 'region'; geometry: ArtifactGeometryJSON }
+  | {
+      type: 'text'
+      /** Exact selected text, retained as a human-readable and recovery quote. */
+      exact: string
+      /** Offsets into PDF.js's normalized page text. */
+      start: number
+      end: number
+      /** Selection boxes in normalized page coordinates. */
+      regions: ArtifactRectangleJSON[]
+    }
+
 export type AnchorJSON =
   | { type: 'mark'; markId: ID }
   | { type: 'word-range'; fromWordId: ID; toWordId: ID }
@@ -284,6 +279,14 @@ export type AnchorJSON =
   | { type: 'utterance'; uttId: ID }
   | { type: 'token'; tokenId: ID; startOffset?: number; endOffset?: number }
   | { type: 'block'; blockId: ID }
+  | {
+      type: 'artifact'
+      artifactId: ID
+      /** Zero-based PDF page index; absent for ordinary images. */
+      pageIndex?: number
+      /** Absent means the whole artifact, or the whole page when pageIndex is set. */
+      selector?: ArtifactSelectorJSON
+    }
   | {
       type: 'track-segment'
       trackSetId: ID
@@ -294,11 +297,7 @@ export type AnchorJSON =
       keypointIds?: string[]
     }
 
-/** A ground binary predication: `type(source, target)` asserted of two
- *  already-named things (annotations or entities) — e.g. mentions(ann, entity),
- *  realizes(interpretation, rule). Ontologically this is the binary special
- *  case of an applied term, materialized as its own collection so the common
- *  cases (coreference, links) are indexable without a term evaluator. */
+/** A typed, directed edge between two document records. */
 export interface RelationJSON {
   id: ID
   type: string

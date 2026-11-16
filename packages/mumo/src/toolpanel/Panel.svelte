@@ -9,7 +9,10 @@
   import SuggestionsPanel from './SuggestionsPanel.svelte'
   import BookmarksPanel from './BookmarksPanel.svelte'
   import StatePanel from './StatePanel.svelte'
-  import type { PluginHost } from '../plugins/host.js'
+  import LogicPanel from '../logic/LogicPanel.svelte'
+  import type { PluginHost } from '@mumo/plugin-host'
+  import type { LogicRow, LogicRelationTarget } from '../logic/types.js'
+  import type { ComputationTime, EpistemicStatus, ExpressionGraph, SymbolicProvenanceRelation } from '@mumo/symbolic'
 
   const {
     store,
@@ -47,6 +50,25 @@
     editorMode = 'annotate',
     suggestMode = false,
     pluginHost = null,
+    logicRows = [],
+    logicGraph = { nodes: [], edges: [] },
+    logicRelationTargets = [],
+    autoFocusCellId = null,
+    pendingGroundAnnId = null,
+    onCommitCell,
+    onAddCell,
+    onGroundCell,
+    onCancelGround,
+    onDeleteCell,
+    onScrollToGrounding,
+    onAcceptCellAttribution,
+    onSetCellEpistemicStatus,
+    onAddCellRelation,
+    onAddAvailabilityEdge,
+    onRemoveCellRelation,
+    onGroundCellInArtifact,
+    onSetCellComputationTime,
+    onNavigateAnnotation,
   }: {
     store: AnnotationStore
     tokenStore: TokenStore
@@ -83,10 +105,37 @@
     activeCollectionName?: string | null
     suggestMode?: boolean
     pluginHost?: PluginHost | null
+    logicRows?: LogicRow[]
+    logicGraph?: ExpressionGraph
+    logicRelationTargets?: LogicRelationTarget[]
+    autoFocusCellId?: ID | null
+    pendingGroundAnnId?: ID | null
+    onCommitCell: (id: ID, source: string) => string | null
+    onAddCell: () => void
+    onGroundCell: (id: ID) => void
+    onCancelGround: () => void
+    onDeleteCell: (id: ID) => void
+    onScrollToGrounding: (markId: string, atSeconds: number) => void
+    onAcceptCellAttribution: (id: ID, type: 'performed-by' | 'expressed-by', targetId: ID) => void
+    onSetCellEpistemicStatus: (id: ID, status: EpistemicStatus) => void
+    onAddCellRelation: (source: ID, type: SymbolicProvenanceRelation, target: ID) => void
+    onAddAvailabilityEdge: (source: ID, type: 'transmits-to' | 'available-to', target: ID) => void
+    onRemoveCellRelation: (relationId: ID) => void
+    onGroundCellInArtifact: (id: ID, type: 'supported-by' | 'challenged-by') => void
+    onSetCellComputationTime: (id: ID, time: ComputationTime | null) => void
+    onNavigateAnnotation: (id: ID, atSeconds?: number) => void
   } = $props()
 
-  type Tab = 'patterns' | 'textlets' | 'table' | 'suggestions' | 'bookmarks' | 'state'
+  type Tab = 'patterns' | 'textlets' | 'table' | 'suggestions' | 'bookmarks' | 'state' | 'logic'
   let activeTab = $state<Tab>('patterns')
+
+  // A brand-new, not-yet-authored cell ("Add representation…" from the
+  // transcript) always wins focus — jump to the logic tab so its editor is
+  // immediately visible, same as the old inline-chip flow used to open
+  // straight into edit mode.
+  $effect(() => {
+    if (autoFocusCellId || pendingGroundAnnId) activeTab = 'logic'
+  })
 
   // The 'state' tab appears only when a plugin contributes a panel or diagnostics.
   let hasPluginState = $state(false)
@@ -112,7 +161,7 @@
   })
 
   const tabs = $derived<Tab[]>([
-    'patterns', 'textlets', 'table', 'bookmarks',
+    'patterns', 'textlets', 'table', 'bookmarks', 'logic',
     ...(suggestionCount > 0 ? ['suggestions' as const] : []),
     ...(hasPluginState ? ['state' as const] : []),
   ])
@@ -125,7 +174,7 @@
     {/each}
   </div>
 
-  <div class="panel-content">
+  <div class="panel-content" class:logic-active={activeTab === 'logic'}>
     {#if activeTab === 'patterns'}
       <PatternsPanel
         {store} {tokenStore} {patternSchemas} {patterns} {vocabs} {participants} {doc} {slotFillMode}
@@ -157,7 +206,24 @@
         {...(onAddToCollection ? { onAddToCollection, activeCollectionName } : {})}
       />
     {:else if activeTab === 'state' && pluginHost}
-      <StatePanel host={pluginHost} {playhead} {...(onSeek ? { onSeek } : {})} />
+      <StatePanel host={pluginHost} {playhead} {onNavigateAnnotation} {...(onSeek ? { onSeek } : {})} />
+    {:else if activeTab === 'logic'}
+      <LogicPanel
+        rows={logicRows} {autoFocusCellId} {pendingGroundAnnId}
+        graph={logicGraph}
+        relationTargets={logicRelationTargets}
+        onCommit={onCommitCell} onAddCell={onAddCell}
+        onGroundCell={onGroundCell} onCancelGround={onCancelGround} onDeleteCell={onDeleteCell}
+        onScrollToGrounding={onScrollToGrounding}
+        onSeekToTime={onSeek ?? (() => {})}
+        {onNavigateAnnotation}
+        onHoverMark={onHoverTextletMark}
+        onAcceptAttribution={onAcceptCellAttribution}
+        onSetEpistemicStatus={onSetCellEpistemicStatus}
+        onAddRelation={onAddCellRelation}
+        onRemoveRelation={onRemoveCellRelation}
+        {onGroundCellInArtifact}
+      />
     {/if}
   </div>
 </div>
@@ -181,6 +247,7 @@
     display: flex;
     flex-direction: column;
   }
+  .panel-content.logic-active { overflow: hidden; }
 
   .tab-bar {
     display: flex;

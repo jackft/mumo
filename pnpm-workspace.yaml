@@ -1,5 +1,11 @@
 packages:
   - 'packages/*'
-  # experiments are opted in one-by-one: audio-analysis still references the
-  # pre-rename "spectrogram-wasm" package and breaks a wildcard install.
-  - 'experiments/camera-calibration'
+  # The plugin system — contract, host+loader, and the built-in machines
+  # plugin — lives in its own top-level dir so nothing plugin-related is
+  # scattered inside the app package.
+  - 'plugins/*'
+  - 'experiments/tracking-fixer'
+  # experiments/camera-calibration graduated to packages/camera-calibration
+  # (now covered by the wildcard above). Other experiments stay opted out:
+  # audio-analysis still references the pre-rename "spectrogram-wasm"
+  # package and breaks a wildcard install.

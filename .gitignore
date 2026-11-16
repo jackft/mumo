@@ -41,6 +41,7 @@ Thumbs.db
 *.wav
 *.cha
 *.mumo
+!packages/mumo/public/symbol/game13.mumo
 /*.mmeaf
 *.json.gz
 *.csv

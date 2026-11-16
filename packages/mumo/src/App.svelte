@@ -2,19 +2,19 @@
   import { onMount, untrack } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import * as Y from 'yjs'
-  import { TranscriptEditor, TranscriptOverlay, OverlapOverlayPlugin, BlockHighlightOverlayPlugin, initYXmlFragment, ySyncPluginKey, setAllGlosses, setGlossesVisible, resolveTokenRanges, setUttTiersVisible, redrawAllProsody } from '@mumo/editor'
+  import { TranscriptEditor, TranscriptOverlay, OverlapOverlayPlugin, BlockHighlightOverlayPlugin, initYXmlFragment, ySyncPluginKey, setAllGlosses, setGlossesVisible, resolveTokenRanges, setUttTiersVisible, redrawAllProsody, redrawAllRepresentations, setRepresentationsVisible } from '@mumo/editor'
   import type { TokenRef, GlossEntry, FormattingState } from '@mumo/editor'
   import { Timeline } from '@mumo/timeline'
   import type { SnapPlugin, SnapMode, CommitEntry } from '@mumo/timeline'
-  import { AnnotationStore, TokenStore, TrackSetStore, importCoco, importMot, createEmptyDoc, schema, newId, TimeKeeper, USER_ORIGIN, parseGapDuration, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId, controllerKey, MENTION_TYPE, REL_MENTIONS } from '@mumo/core'
-  import type { DocumentJSON, ImageProvenance, PMNode, TrackSet, ControllerMeta, SymbolDef, EntityJSON } from '@mumo/core'
+  import { AnnotationStore, TokenStore, TrackSetStore, importCoco, importMot, createEmptyDoc, schema, newId, TimeKeeper, USER_ORIGIN, parseGapDuration, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId, controllerKey, MENTION_TYPE, REL_MENTIONS, markAnchorOf, getMarkRawText, isAnnotationReferenced, OrientationStore, angleAt, DEFAULT_ORIENTATION_LEVELS } from '@mumo/core'
+  import type { AnchorJSON, ArtifactJSON, DocumentJSON, ImageProvenance, PMNode, TrackSet, ControllerMeta, SymbolDef, EntityJSON } from '@mumo/core'
   import { CollabManager } from './collab.js'
   import type { CollabMode, CollabStatus, CollabIdentity, AwarenessLike, PeerPatternSel } from './collab.js'
   import { parseXML, eafTomumo, emitEAF, emitETF, parseETF, parseMMEAF, parseMMETF, emitMMEAF, emitMMETF, emitVTT, emitTXT, emitCSV, packMumo, unpackMumo, relativeMediaUrl, storeExtraFromStore, applyStoreExtra } from '@mumo/serialization'
   import { MediaResolver } from './media-resolver.js'
   import appIconUrl from './assets/mumo.svg'
   import magnetIconUrl from './assets/magnet.svg'
-  import type { EAFDocument, EAFMediaDescriptor, MumoImageInput, MumoSpectrogramInput, MumoTrackBufferInput, MumoPitchInput, PitchConfigMeta, PitchSettingsMeta } from '@mumo/serialization'
+  import type { EAFDocument, EAFMediaDescriptor, MumoImageInput, MumoArtifactInput, MumoSpectrogramInput, MumoTrackBufferInput, MumoPitchInput, PitchConfigMeta, PitchSettingsMeta } from '@mumo/serialization'
   import { FileController } from './fileController.js'
   import type { ImportResult } from './formats.js'
   import { WebPlatformIO, guessMime } from './platform.js'
@@ -23,19 +23,25 @@
   import type { FontEntry } from '@mumo/media-player'
   import type { TierDef, Annotation, TierConstraint, ControlledVocabulary, LinguisticType, PatternSchema, Pattern, SlotInstance, TokenRecord, ParticipantJSON, Bookmark } from '@mumo/core'
   import type { ID } from '@mumo/core'
-  import type { Node, Mark } from 'prosemirror-model'
+  import type { Node } from 'prosemirror-model'
   import type { EditorState } from 'prosemirror-state'
   import { docToTimeline, uttLaneId } from './docToTimeline.js'
-  import { PluginHost, matchesHotkey } from './plugins/host.js'
-  import { pluginLanesToTimeline } from './plugins/toTimeline.js'
-  import { machinesPlugin, eventInfoForAnnotation, MACHINES_PLUGIN_ID, type MachinesConfig, type PredicateSlot } from '@mumo/plugin-machines'
-  import { collectMentions, mentionStylesCSS, chainSelector, type Mention } from './plugins/mentionStyles.js'
-  import { setEventArg as _setEventArg, currentEventArgs } from './plugins/eventArgs.js'
+  import { PluginHost, matchesHotkey, pluginLanesToTimeline, UserPluginManager, buildPluginRuntime, importFromSource, pluginUrlForPath, type UserPluginEntry, type UserPluginStatus } from '@mumo/plugin-host'
+  import { stateMachinesPlugin, eventInfoForAnnotation, STATE_MACHINES_PLUGIN_ID, type StateMachinesConfig, type PredicateSlot } from '@mumo/plugin-state-machines'
+  import PluginsDlg from './dialogs/PluginsDlg.svelte'
+  import { parseCell, unparseTerm, isClosure, isTagged, buildEvalEnv, stateAtFromLanes, INTERPRETATION_TYPE, FEATURE_TERM, FEATURE_SOURCE, FEATURE_NAME, FEATURE_EPISTEMIC_STATUS, FEATURE_COMPUTATION_TIME, REL_SUPPORTED_BY, REL_CHALLENGED_BY } from '@mumo/symbolic'
+  import type { ComputationTime, EpistemicStatus, SymbolicProvenanceRelation, TermJSON } from '@mumo/symbolic'
+  import { collectMentions, mentionStylesCSS, chainSelector, type Mention } from './mentionStyles.js'
+  import { computationsByParticipant, annGroundingByAnnId, multiContributorCredit } from './logic/attribution.js'
+  import { buildLogicModel, type LogicModel } from './logic/model.js'
+  import { envWithReferenceAliases, syncEntityReferences } from './logic/references.js'
+  import { setEventArg as _setEventArg, currentEventArgs } from './eventArgs.js'
   import EntityInlinePicker from './dialogs/EntityInlinePicker.svelte'
   import EventArgsDlg from './dialogs/EventArgsDlg.svelte'
   import EntitiesDlg from './dialogs/EntitiesDlg.svelte'
-  import { TrackOverlayPlugin } from '@mumo/media-player'
-  import type { VizOptions } from '@mumo/media-player'
+  import ArtifactViewer from './ArtifactViewer.svelte'
+  import { TrackOverlayPlugin, OrientationPlugin } from '@mumo/media-player'
+  import type { VizOptions, LevelState } from '@mumo/media-player'
   
   import { applyInsertionHeuristic, healPromotedBlock, updateChildAnnotations, timeAnchor, formatGapDuration } from './docOps.js'
 
@@ -78,6 +84,7 @@
   import { SPEC_PRESETS, DEFAULT_SPEC_SETTINGS, DEFAULT_VAD_SETTINGS, DEFAULT_PITCH_SETTINGS, MultiMediaPlayer, VideoTileLayout, LinkedMediaDlg, computeEnergyVad, smoothOctaves } from '@mumo/media-player'
   import type { MediaPlayer } from '@mumo/media-player'
   import type { SignalChannel, TickMark, TierIntervalOverlay, ArcItem, MotionCurve } from '@mumo/timeline'
+  import './css/cmu-typewriter.css'
   import './css/base.css'
   import './css/dialogs.css'
 
@@ -123,9 +130,64 @@
   store.trackPresenceProvider = (trackSetId, trackId) => trackStore.presenceRange(trackSetId, trackId)
   const tokenStore = new TokenStore()
   const trackOverlay = new TrackOverlayPlugin(trackStore)
+  // Orientation keyframes are plain Yjs values (no parallel non-Yjs buffer,
+  // unlike TrackSetStore's detections) — safe to fold straight into the
+  // main undoManager below, unlike trackStore itself.
+  const orientationStore = new OrientationStore(ydoc)
+  const orientationOverlay = new OrientationPlugin()
   let _focusedTrackRef   = $state<{ trackSetId: ID; trackId: ID } | null>(null)
+  let _orientEnabled    = $state(true)
+  /** Bumped on every orientation keyframe change (store is plain Yjs, not itself reactive $state) so the gizmo-feeding $effect below re-reads it. */
+  let _orientRev        = $state(0)
+  orientationStore.onChange(() => { _orientRev++ })
   let _trackVizDlgOpen  = $state(false)
   let _trackHiddenIds   = $state(new Set<ID>())
+
+  // ── Plugins ────────────────────────────────────────────────────────────────
+  // One host per document; plugins contribute derived surfaces (state lanes,
+  // inspector panels, diagnostics). Lanes merge into the timeline in
+  // _pushTimelineData; everything re-renders via one onSurfacesChanged signal.
+  // Deliberately constructed THIS early (not down by the other media/UI
+  // state it's conceptually grouped with) because _recomputeWarnings reads
+  // pluginHost.activeIds(), and syncStore() — called unconditionally a few
+  // hundred lines down — invokes it synchronously during component
+  // construction; handleSeek/_pushTimelineData/_refreshLogic/
+  // redrawAllRepresentations are all hoisted `function` declarations (or,
+  // for the last one, imported), so referencing them here before their
+  // textual position is safe — only a `const`/`let` would TDZ.
+  const timeKeeper = new TimeKeeper()
+  const _pluginTickCbs = new Set<(t: number) => void>()
+  let _pluginDuration = 0
+  const _pluginDurationCbs = new Set<(seconds: number) => void>()
+  const pluginHost = new PluginHost(store, {
+    now: () => timeKeeper.getTime(),
+    duration: () => _pluginDuration,
+    onDurationChange: (cb) => { _pluginDurationCbs.add(cb); return () => { _pluginDurationCbs.delete(cb) } },
+    seek: (t) => { handleSeek(t) },
+    onTick: (cb) => { _pluginTickCbs.add(cb); return () => { _pluginTickCbs.delete(cb) } },
+  })
+  let _pluginLanesTimer: ReturnType<typeof setTimeout> | null = null
+  // Display panels (e.g. a machine's keypad view) render as selectable tiles
+  // in VideoTileLayout, alongside real video — same contract as the tool
+  // panel's inspector panels, different surface.
+  let displayPanels = $state(pluginHost.displayPanels())
+  pluginHost.onSurfacesChanged(() => {
+    if (_pluginLanesTimer !== null) clearTimeout(_pluginLanesTimer)
+    _pluginLanesTimer = setTimeout(() => { _pluginLanesTimer = null; _pushTimelineData() }, 0)
+    displayPanels = pluginHost.displayPanels()
+    redrawAllRepresentations()
+    // A notebook cell's state("machine.var") call depends on pluginHost's
+    // own lanes (stateMachinesPlugin's recompute is async/debounced — see
+    // _pluginLanesTimer above), not just on raw store mutations. Without
+    // this, a cell reading machine state stays stuck on whatever (possibly
+    // still-empty) lanes existed the last time an unrelated entity/
+    // relation/annotation change happened to trigger _refreshLogic.
+    _refreshLogic()
+  })
+  // Built-in plugins. Each is inert until its config appears in pluginData
+  // (e.g. loaded from a document or a template bundle).
+  pluginHost.use(stateMachinesPlugin())
+
   const yXmlFragment = ydoc.getXmlFragment('prosemirror')
   if (!_hasRoomUrl) {
     initYXmlFragment(ydoc, initialDoc)
@@ -139,7 +201,7 @@
   const DERIVED_ORIGIN = Symbol('derived')
 
   const undoManager = new Y.UndoManager(
-    [yXmlFragment, ...store.getYTypes()],
+    [yXmlFragment, ...store.getYTypes(), ...orientationStore.getYTypes()],
     { trackedOrigins: new Set<unknown>([ySyncPluginKey, USER_ORIGIN]) },
   )
 
@@ -173,6 +235,9 @@
     transcriptFont = family
   }
   const imageRegistry = new SvelteMap<string, string>()
+  /** Embedded artifact bytes, retained independently from the collaborative
+   *  Core metadata so opening and re-saving a .mumo file is lossless. */
+  const artifactRegistry = new Map<string, { filename: string; data: Uint8Array }>()
   // svelte-ignore non_reactive_update
   let gutterRef: { refresh(liveDoc?: Node): void } | undefined
   const overlapOverlayPlugin    = new OverlapOverlayPlugin()
@@ -229,6 +294,10 @@
       typeof (window as Record<string, unknown> & { electronAPI?: Record<string, unknown> }).electronAPI?.['readPrefs'] === 'function'
   }
   const isElectron = _hasElectronPrefs()
+  // User-plugin registry + per-directory trust decisions, read from prefs at
+  // startup (loaded into the plugin manager in onMount, after _loadAppPrefs).
+  let _userPluginEntries: UserPluginEntry[] = []
+  let _trustedPluginDirs: Record<string, 'always' | 'never'> = {}
   async function _loadAppPrefs(): Promise<void> {
     try {
       let stored: Record<string, unknown> = {}
@@ -240,6 +309,12 @@
       }
       if (stored.keyBindings && typeof stored.keyBindings === 'object') {
         keyBindings = mergeBindings(defaultBindings(), stored.keyBindings as Partial<Record<string, string>>)
+      }
+      if (Array.isArray(stored.plugins)) {
+        _userPluginEntries = (stored.plugins as UserPluginEntry[]).filter(e => e && typeof e.key === 'string')
+      }
+      if (stored.trustedPluginDirs && typeof stored.trustedPluginDirs === 'object') {
+        _trustedPluginDirs = stored.trustedPluginDirs as Record<string, 'always' | 'never'>
       }
       if (_hasElectronPrefs()) {
         // Persist userName / preservePitch to/from prefs.json in Electron
@@ -255,7 +330,13 @@
       }
     } catch {}
   }
-  async function _saveAppPrefs(patch: { keyBindings?: Partial<KeyBindings>; userName?: string; preservePitch?: boolean }): Promise<void> {
+  async function _saveAppPrefs(patch: {
+    keyBindings?: Partial<KeyBindings>
+    userName?: string
+    preservePitch?: boolean
+    plugins?: UserPluginEntry[]
+    trustedPluginDirs?: Record<string, 'always' | 'never'>
+  }): Promise<void> {
     try {
       if (_hasElectronPrefs()) {
         const api = (window as unknown as { electronAPI: { readPrefs(): Promise<Record<string, unknown>>; writePrefs(p: unknown): Promise<void> } }).electronAPI
@@ -453,6 +534,7 @@
   let showStartTime = $state(true)
   let showEndTime   = $state(false)
   let showGlosses      = $state(false)
+  let showRepresentations = $state(true)
   let showUttTierNames = $state(false)
   let _tierColAutoShown = false  // tracks whether we've auto-shown due to multiple block tiers
   let suggestMode      = $state(false)
@@ -482,7 +564,7 @@
   let symbolDefs        = $state<SymbolDef[]>([])
   let showWarnings = $state(false)
 
-  interface FileWarning { kind: 'pattern' | 'utterance' | 'group' | 'gap'; message: string; id?: string }
+  interface FileWarning { kind: 'pattern' | 'utterance' | 'group' | 'gap' | 'plugin'; message: string; id?: string }
 
   let fileWarnings = $state<FileWarning[]>([])
   let invalidGapIds = new Set<string>()
@@ -514,6 +596,26 @@
         warnings.push({ kind: 'utterance', message: `${label} — missing time alignment`, id: block.attrs.id })
       }
     })
+
+    // PROJECT-level plugin needs: a document declares WHICH plugins it uses
+    // by ID — implicitly via its pluginData keys (config for plugin X = the
+    // document uses X), or explicitly via the reserved 'mumo:requiredPlugins'
+    // id list. Deliberately capabilities-only: a document can make the app
+    // SAY a plugin is missing, never make it LOAD code.
+    const activePluginIds = new Set(pluginHost.activeIds())
+    const missing = new Set<string>()
+    for (const [pluginId, value] of Object.entries(store.allPluginData())) {
+      if (pluginId === 'mumo:requiredPlugins') {
+        for (const id of (Array.isArray(value) ? value : [])) {
+          if (typeof id === 'string' && !activePluginIds.has(id)) missing.add(id)
+        }
+      } else if (!activePluginIds.has(pluginId)) {
+        missing.add(pluginId)
+      }
+    }
+    for (const id of missing) {
+      warnings.push({ kind: 'plugin', message: `Document uses plugin '${id}', which is not loaded — add it via the Plugins… dialog` })
+    }
 
     fileWarnings = warnings
   }
@@ -708,11 +810,11 @@
   const pitchTracks = new Map<string, { times: Float32Array; f0: Float32Array; confidence: Float32Array }>()
   // Per-channel pitch-settings overrides (empty today; the UI edits only the global `pitchSettings`,
   // but the format/round-trip already carry per-channel overrides so a noisier channel can be tuned
-  // separately later). Keyed by `${mediaKey} ch${idx}`; falls back to the global `pitchSettings`.
+  // separately later). Keyed by `${mediaKey}:ch${idx}`; falls back to the global `pitchSettings`.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- imperative map; not rendered directly
   const pitchChannelSettings = new Map<string, { mediaKey: string; channelIndex: number; settings: PitchSettings }>()
   // Pitch tracks loaded from a .mumo, awaiting their channel's waveform signal so they can be re-keyed
-  // by the (new session) playerId. Keyed by `${mediaKey} ch${idx}`. Consumed in onWaveform.
+  // by the (new session) playerId. Keyed by `${mediaKey}:ch${idx}`. Consumed in onWaveform.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- imperative map; drained on load
   const _pendingLoadedPitch = new Map<string, { times: Float32Array; f0: Float32Array; confidence: Float32Array; enabled: boolean }>()
 
@@ -722,7 +824,7 @@
   function _mediaKey(player: { track?: { path?: string | null } | null; state?: { filename?: string } | null } | undefined): string {
     return player?.track?.path ?? player?.state?.filename ?? ''
   }
-  const _pitchKey = (mediaKey: string, ch: number): string => `${mediaKey} ch${ch}`
+  const _pitchKey = (mediaKey: string, ch: number): string => `${mediaKey}:ch${ch}`
 
   function resolvePitchSettings(mediaKey: string, ch: number): PitchSettings {
     return pitchChannelSettings.get(_pitchKey(mediaKey, ch))?.settings ?? pitchSettings
@@ -1044,6 +1146,10 @@
   // Mentions are mark-anchored `mention` annotations linked to entities; they
   // render as entity-tinted spans via a generated stylesheet (mentionStyles.ts).
   let entities = $state<EntityJSON[]>(store.allEntities())
+  let artifacts = $state<ArtifactJSON[]>(store.allArtifacts())
+  let activeArtifactId = $state<string | null>(null)
+  let artifactFocusRequest = $state<{ annotationId: string; requestId: number } | null>(null)
+  let mediaPaneMode = $state<'media' | 'artifacts'>('media')
   let entitiesDlgOpen = $state(false)
   let entitiesDlgFocusId = $state<string | null>(null)
   // Alt+E / "Link Entity…": a small popup anchored to the selection (same above/below
@@ -1056,19 +1162,96 @@
   let mentionHover = $state<{ x: number; y: number; placement: 'above' | 'below'; markId: string; entity: EntityJSON; count: number } | null>(null)
   let mentionHoverCloseTimer: ReturnType<typeof setTimeout> | null = null
 
+  // ── Logic cells (symbolic-state.md §5.3/§5.4) ────────────────────────────
+  // Every interpretation annotation is a cell — recomputed fresh on every
+  // store change, same discipline as every other derived view in this app
+  // (never persisted); the Logic panel looks up into this instead of
+  // The Logic UI is one disposable projection of ordinary annotations,
+  // relations, transcript anchors, and notebook evaluation. It is rebuilt
+  // in one place so App does not become a second symbolic engine.
+  let _logicModel = $state<LogicModel>({
+    cells: [],
+    resolution: { byCellId: new Map(), definitionByName: new Map(), dependenciesByCellId: new Map(), diagnostics: [] },
+    graph: { nodes: [], edges: [] },
+    rows: [],
+    relationTargets: [],
+  })
+  /** A just-created cell (via "+ Add cell" or "Add representation…") grabs
+   *  focus in the Logic panel the moment it mounts — set to that cell's
+   *  annotation id here, Panel.svelte switches to the logic tab and
+   *  LogicPanel focuses+selects it. Not cleared afterward; the panel's
+   *  effect only acts when this VALUE changes, so leaving it set is harmless. */
+  let autoFocusCellId = $state<ID | null>(null)
+  /** Set while "Anchor…" is armed on an unanchored cell — the next
+   *  transcript selection (mouseup, no menu — see handleEditorPaneMouseUp)
+   *  attaches to THIS cell instead of creating a new one. */
+  let pendingGroundAnnId = $state<ID | null>(null)
+  let pendingArtifactEvidence = $state<{ cellId: ID; type: typeof REL_SUPPORTED_BY | typeof REL_CHALLENGED_BY } | null>(null)
+
+  function _refreshLogic(): void {
+    const doc = editorRef?.liveDoc()
+    const annotations = store.allAnnotations()
+    const grounding = doc ? annGroundingByAnnId(doc, store) : new Map()
+    const groundingWithText = new Map([...grounding].map(([annotationId, value]) => [annotationId, {
+      ...value,
+      ...(doc && value.markId ? { text: getMarkRawText(doc, value.markId) } : {}),
+    }]))
+    const env = { ...buildEvalEnv(store), stateAt: stateAtFromLanes(pluginHost.lanes()) }
+    _logicModel = buildLogicModel({
+      annotations,
+      relations: store.allRelations(),
+      participants: store.allParticipants(),
+      entities: store.allEntities(),
+      artifacts: store.allArtifacts(),
+      groundingByAnnotationId: groundingWithText,
+      env,
+      formatValue: prettyValue,
+    })
+  }
+
+  const logicRows = $derived(_logicModel.rows)
+
   function _refreshMentions() {
     entities = store.allEntities()
-    _mentions = collectMentions(store)
+    // Unintrusiveness: with zero entities there can be no mentions — skip
+    // the full-annotation walk a plain transcription doc would otherwise
+    // pay on every edit. The notebook refresh is NOT called here: store
+    // changes already reach it once per burst via onSurfacesChanged (the
+    // host's wake), with fresh plugin lanes — calling it here too ran the
+    // whole evaluation twice per edit.
+    _mentions = entities.length === 0 ? [] : collectMentions(store)
     const counts = new Map<string, number>()
     for (const m of _mentions) counts.set(m.entity.id, (counts.get(m.entity.id) ?? 0) + 1)
     mentionCounts = counts
     getOrCreateStyle('mumo-mentions').textContent = mentionStylesCSS(_mentions)
+    redrawAllRepresentations()
+  }
+
+  function removeEntitySafely(id: ID): void {
+    const entity = store.getEntity(id)
+    if (!entity) return
+    const incoming = store.relationsTo(id)
+    if (incoming.length > 0) {
+      const byType: Record<string, number> = {}
+      for (const relation of incoming) byType[relation.type] = (byType[relation.type] ?? 0) + 1
+      const summary = Object.entries(byType).map(([type, count]) => `${type} (${count})`).join(', ')
+      if (!confirm(`Delete “${entity.name}” and remove ${incoming.length} incoming link${incoming.length === 1 ? '' : 's'}?\n\n${summary}\n\nSymbolic cells using it will become unresolved.`)) return
+    }
+    store.removeEntity(id)
   }
   store.on('entities:changed', _refreshMentions)
+  store.on('artifacts:changed', () => {
+    artifacts = store.allArtifacts()
+    if (activeArtifactId && !artifacts.some(a => a.id === activeArtifactId)) activeArtifactId = artifacts[0]?.id ?? null
+  })
   store.on('relation:add', _refreshMentions)
   store.on('relation:remove', _refreshMentions)
   store.on('annotations:changed', () => queueMicrotask(_refreshMentions))
   store.on('reset', _refreshMentions)
+  store.on('reset', () => {
+    artifacts = store.allArtifacts()
+    activeArtifactId = artifacts[0]?.id ?? null
+  })
 
   /** The existing textlet (if any) whose mark overlaps a doc range — so linking an
    *  entity to it reuses that annotation instead of stamping a new, overlapping mark. */
@@ -1141,6 +1324,187 @@
     entityLinkPopup = null
   }
 
+  // Representations are notebook cells containing one pure expression. They
+  // may be grounded in exact transcript text, artifact evidence, both, or
+  // remain explicitly unanchored. Authoring lives entirely in the Logic panel;
+  // transcript marks are optional grounding, not a second symbolic model.
+
+  /** The Logic panel's commit hook (every cell has an always-live
+   *  editor now; this fires on Mod-Enter or on blurring away from a cell).
+   *  Both creation paths below (`addCell`/`onRepresentationCreated`)
+   *  eagerly create the real annotation up front, so by the time this
+   *  runs one always already exists — the `store.addAnnotation` branch is
+   *  just a safety net, not the common case. `source` is an optional name
+   *  plus exactly one expression. Parse errors are returned, not thrown, so
+   *  half-typed input stays visible. Blank input deletes the cell and its
+   *  transcript mark, if any; there is no term-less cell state to preserve. */
+  function commitInterpretation(id: ID, source: string): string | null {
+    const trimmed = source.trim()
+    const existing = store.getAnnotation(id)
+    if (!trimmed) {
+      if (existing) deleteCell(id)
+      return null
+    }
+    const env = envWithReferenceAliases(buildEvalEnv(store), store.allRelations(), id)
+    const { name, term, references, diagnostics } = parseCell(source, env)
+    if (diagnostics.length > 0) return diagnostics[0]!.message
+    if (!term) return 'symbolic: a cell needs one expression'
+    // Source is preserved exactly for comments/formatting; the compiled term
+    // is authoritative meaning. No definition is promoted to an entity.
+    const features = { [FEATURE_TERM]: term, [FEATURE_NAME]: name ?? undefined, [FEATURE_SOURCE]: source }
+    store.transact(() => {
+      if (existing) {
+        store.updateAnnotation(id, { features })
+      } else {
+        store.addAnnotation(INTERPRETATION_TYPE, [], features, id)
+      }
+      syncEntityReferences(store, id, references)
+    })
+    return null
+  }
+
+  /** "+ Add cell" — authored straight in the Logic panel, no transcript
+   *  selection required; starts unanchored (empty anchors), sorts after
+   *  every anchored cell until "Anchor…" attaches a mark to it. */
+  function addCell(): void {
+    const id = newId()
+    store.addAnnotation(INTERPRETATION_TYPE, [], {}, id)
+    autoFocusCellId = id
+  }
+
+  /** "Anchor…" on an unanchored cell — arms anchoring mode; the very next
+   *  transcript selection (mouseup, no menu click — see
+   *  handleEditorPaneMouseUp) attaches to this cell instead of creating a
+   *  new one. */
+  function groundCell(id: ID): void {
+    pendingArtifactEvidence = null
+    pendingGroundAnnId = id
+  }
+
+  function cancelGrounding(): void {
+    pendingGroundAnnId = null
+  }
+
+  async function groundCellInArtifact(id: ID, type: typeof REL_SUPPORTED_BY | typeof REL_CHALLENGED_BY): Promise<void> {
+    if (artifacts.length === 0 && !(await addArtifactFile())) return
+    pendingGroundAnnId = null
+    pendingArtifactEvidence = { cellId: id, type }
+    mediaPaneMode = 'artifacts'
+  }
+
+  function cancelArtifactGrounding(): void {
+    pendingArtifactEvidence = null
+  }
+
+  /** Transcript anchoring may suggest attribution, but the user must accept
+   * the exact participant identity. */
+  function acceptCellAttribution(id: ID, type: 'performed-by' | 'expressed-by', targetId: ID): void {
+    if (store.allRelations().some(r => r.type === type && r.source === id && r.target === targetId)) return
+    store.addRelation(type, id, targetId)
+  }
+
+  function setCellEpistemicStatus(id: ID, status: EpistemicStatus): void {
+    store.updateAnnotation(id, { features: { [FEATURE_EPISTEMIC_STATUS]: status } })
+  }
+
+  function setCellComputationTime(id: ID, time: ComputationTime | null): void {
+    store.updateAnnotation(id, { features: { [FEATURE_COMPUTATION_TIME]: time ?? undefined } })
+  }
+
+  function addCellRelation(source: ID, type: SymbolicProvenanceRelation, target: ID): void {
+    if (store.allRelations().some(r => r.type === type && r.source === source && r.target === target)) return
+    store.addRelation(type, source, target)
+  }
+
+  function addAvailabilityEdge(source: ID, type: 'transmits-to' | 'available-to', target: ID): void {
+    if (source === target || store.allRelations().some(relation => relation.type === type && relation.source === source && relation.target === target)) return
+    store.addRelation(type, source, target)
+  }
+
+  function removeCellRelation(relationId: ID): void {
+    store.removeRelation(relationId)
+  }
+
+  const logicRelationTargets = $derived(_logicModel.relationTargets)
+
+  /** Delete a cell outright — and its transcript mark, if it had one. No
+   *  confirmation: the document-wide Y.UndoManager already covers "oops,
+   *  undo that." */
+  function deleteCell(id: ID): void {
+    const ann = store.getAnnotation(id)
+    if (!ann) return
+    const markAnchor = markAnchorOf(ann.anchors)
+    if (pendingGroundAnnId === id) pendingGroundAnnId = null
+    if (pendingArtifactEvidence?.cellId === id) pendingArtifactEvidence = null
+    store.transact(() => {
+      store.removeAnnotation(id)
+      if (markAnchor) editorRef?.removeAnnotationMark(markAnchor.markId)
+    })
+  }
+
+  /** Clicking a grounded cell's time — seeks playback AND scrolls the
+   *  actual grounded span into view in the transcript (handleSeek alone
+   *  only moves the media playhead, not the transcript scroll position). */
+  function scrollToGroundedCell(markId: string, atSeconds: number): void {
+    handleSeek(atSeconds)
+    scrollToMark(markId)
+  }
+
+  function navigateToAnnotation(id: ID, atSeconds?: number): void {
+    const annotation = store.getAnnotation(id)
+    const artifactAnchor = annotation?.anchors.find(anchor => anchor.type === 'artifact')
+    if (artifactAnchor?.type === 'artifact') {
+      activeArtifactId = artifactAnchor.artifactId
+      mediaPaneMode = 'artifacts'
+      artifactFocusRequest = { annotationId: id, requestId: (artifactFocusRequest?.requestId ?? 0) + 1 }
+    }
+    const mark = annotation ? markAnchorOf(annotation.anchors) : undefined
+    const time = atSeconds ?? annotation?.anchors.find(anchor => anchor.type === 'time')?.start
+    if (time !== undefined) handleSeek(time)
+    if (mark) scrollToMark(mark.markId)
+  }
+
+  /** Debug > "Log computation attribution" — where does computation
+   *  happen, and by whom? A derived tally (attribution.ts), not new
+   *  storage: console.table since this is a dev-inspection action, not a
+   *  shipped report view yet. Two views: the old single-anchor-utterance
+   *  tally, and (once notebook cells reference each other) which OTHER
+   *  participants' cells a given cell actually draws on. */
+  function logComputationAttribution(): void {
+    const doc = editorRef?.liveDoc()
+    if (!doc) return
+    const rows = computationsByParticipant(doc, store)
+    if (rows.length === 0) { console.log('[attribution] no interpretation annotations in this document'); return }
+    console.table(rows)
+    const credits = multiContributorCredit(doc, store, _logicModel.resolution).filter(c => c.contributors.length > 0)
+    if (credits.length > 0) console.table(credits)
+  }
+
+  /** Editor hook: a mention badge's hover tooltip for a term-valued prop
+   *  (e.g. rule-broken7's own `.term`) — real JS source, same inlined form
+   *  a notebook cell's own source shows (a bare rule isn't itself
+   *  evaluable — it's a closure, not a closed term, until applied). */
+  function renderTermPreview(term: TermJSON): string {
+    const nameById = new Map(store.allEntities().map(e => [e.id, e.name]))
+    const propsById = new Map(store.allEntities().map(e => [e.id, e.props]))
+    return unparseTerm(term, { nameById, propsById })
+  }
+
+  /** A term's evaluated value, for the Logic panel's output cells —
+   *  entity ids render by name (same as everywhere else values are shown),
+   *  a closure renders as "<function>" rather than JSON.stringify-ing its
+   *  internal Map (which would just print "{}"). */
+  function prettyValue(v: unknown, nameById: Map<string, string>): string {
+    if (isClosure(v as Parameters<typeof isClosure>[0])) return '<function>'
+    if (isTagged(v as Parameters<typeof isTagged>[0])) {
+      const tagged = v as { tag: string; args: unknown[] }
+      return tagged.args.length === 0 ? tagged.tag : `${tagged.tag}(${tagged.args.map(a => prettyValue(a, nameById)).join(',')})`
+    }
+    if (typeof v === 'string') return nameById.get(v) ?? JSON.stringify(v)
+    if (Array.isArray(v)) return `[${v.map(x => prettyValue(x, nameById)).join(', ')}]`
+    return JSON.stringify(v)
+  }
+
   /** Bring a mark-anchored annotation (textlet) into view in the transcript — from
    *  e.g. clicking its row in the Textlets panel — and briefly flash it. */
   function scrollToMark(markId: string) {
@@ -1152,8 +1516,12 @@
   }
 
   function createEntityAndLink(type: string, name: string) {
-    const ent = store.addEntity(type, name)
-    linkRangeToEntity(ent.id)
+    // One transaction: entity + its link are one undo step, never a
+    // half-created pair for a remote peer.
+    store.transact(() => {
+      const ent = store.addEntity(type, name)
+      linkRangeToEntity(ent.id)
+    })
   }
 
   // Event-argument linking: a multi-slot editor (EventArgsDlg) that lists
@@ -1172,7 +1540,7 @@
   function _refreshEventArgs() {
     const annId = _eventArgsAnnId
     if (!annId) return
-    const config = store.getPluginData(MACHINES_PLUGIN_ID) as MachinesConfig | undefined
+    const config = store.getPluginData(STATE_MACHINES_PLUGIN_ID) as StateMachinesConfig | undefined
     const info = config
       ? eventInfoForAnnotation(annId, store.allAnnotations(), config.predicates ?? {})
       : null
@@ -1196,8 +1564,10 @@
   }
 
   function createEntityAndSetEventArg(type: string, name: string, role: string) {
-    const ent = store.addEntity(type, name)
-    setEventArg(role, ent.id)
+    store.transact(() => {
+      const ent = store.addEntity(type, name)
+      setEventArg(role, ent.id)
+    })
   }
 
   onMount(() => {
@@ -1479,8 +1849,50 @@
     trackOverlay.setEnabled(_trackVizEnabled)
   }
 
+  function _toggleOrient(): void {
+    _orientEnabled = !_orientEnabled
+    orientationOverlay.setEnabled(_orientEnabled)
+  }
+
+  // Orientation gizmo anchor + per-level readout for whichever track is
+  // focused, recomputed on every playhead tick (reactive $state, updated at
+  // media frame rate — see _setTimecode) or focus change. No keypoint-guess
+  // wiring here (that's tracking-fixer-only for now — no "linked pose track"
+  // concept exists in the main app yet).
+  $effect(() => {
+    void playhead; void _focusedTrackRef; void _orientEnabled; void _orientRev
+    const ref = _focusedTrackRef
+    const ts = ref ? trackStore.getTrackSet(ref.trackSetId) : null
+    if (!ref || !ts) { orientationOverlay.setData(null); return }
+    const frame = Math.round(playhead * ts.frameRate)
+    const det = trackStore.getDetectionAt(ref.trackSetId, ref.trackId, frame)
+    const anchor: [number, number] | null =
+      !det ? null :
+      det.type === 'bbox' ? [det.cx, det.cy] :
+      det.type === 'point' ? [det.x, det.y] :
+      (det.keypoints[0] ? [det.keypoints[0].x, det.keypoints[0].y] : null)
+    if (!anchor) { orientationOverlay.setData(null); return }
+    const orientations = orientationStore.get(ref.trackSetId, ref.trackId)
+    const levels: LevelState[] = DEFAULT_ORIENTATION_LEVELS.map((level) => {
+      const kfs = orientations[level.id] ?? []
+      return {
+        id: level.id,
+        deg: angleAt(kfs, frame),
+        hasKeyframeHere: kfs.some((k) => k.frame === frame),
+        guessDeg: null,
+        ...(level.color !== undefined ? { color: level.color } : {}),
+      }
+    })
+    orientationOverlay.setData({ anchor, levels })
+  })
+
   onMount(async () => {
     await _loadAppPrefs()
+    // User plugins: machine-level registry loads once per window (the host
+    // is long-lived; document switches just recompute plugins). Each load
+    // is independently guarded — a broken plugin is a status in the
+    // Plugins… dialog, never a blocked app.
+    void userPluginManager.loadAll(_userPluginEntries)
     if ('listSystemFonts' in platform && typeof (platform as { listSystemFonts?: unknown }).listSystemFonts === 'function') {
       const fonts = await (platform as { listSystemFonts(): Promise<{ defaults: FontEntry[]; system: string[] }> }).listSystemFonts()
       _defaultFonts = fonts.defaults
@@ -1521,12 +1933,30 @@
       const ts   = tsId ? trackStore.getTrackSet(tsId) : null
       if (ts) timelineRef?.setSelection(lo / ts.frameRate, hi / ts.frameRate)
     }
-    
+
+    // Body-orientation gizmo overlay — same addPrimaryPlugin treatment as
+    // trackOverlay (plugin-api has no video-canvas surface; see
+    // orientation-store.ts). Scoped to whichever track is focused.
+    multiPlayer.addPrimaryPlugin(orientationOverlay)
+    orientationOverlay.onCommit = (levelId, deg) => {
+      const ref = _focusedTrackRef
+      if (!ref) return
+      const ts = trackStore.getTrackSet(ref.trackSetId)
+      if (!ts) return
+      const frame = Math.round(playhead * ts.frameRate)
+      orientationStore.setKeyframe(ref.trackSetId, ref.trackId, levelId, frame, deg)
+    }
+
     if (embedConfig?.mediaUrl) {
       await loadMediaUrl(embedConfig.mediaUrl)
     } else if (embedConfig?.onLoad) {
       const result = await embedConfig.onLoad()
+      artifactRegistry.clear()
+      for (const artifact of result.artifactFiles ?? []) {
+        artifactRegistry.set(artifact.id, { filename: artifact.filename, data: artifact.data })
+      }
       loadDoc(result.doc)
+      if ((result.doc.artifacts?.length ?? 0) > 0) mediaPaneMode = 'artifacts'
       if (result.mediaUrl) await loadMediaUrl(result.mediaUrl)
     }
 
@@ -1556,6 +1986,7 @@
         case 'tier:newTier':           addTier(); break
         case 'type:lingTypes':         lingTypeDlgOpen = true; break
         case 'type:vocabs':            vocabDlgOpen = true; break
+        case 'plugins:manage':         pluginsDlgOpen = true; break
         case 'type:patternSchemas':      patternSchemaDlgOpen = true; break
         case 'collaborate:start':      openCollabDlg(); break
         case 'help:shortcuts':         openMenu = 'help'; break
@@ -1769,6 +2200,82 @@
   let linkedPlayers    = $state<readonly MediaPlayer[]>([])
   let failedMedia      = $state<Array<{ mediaUrl: string; name: string; offsetSec: number }>>([])
 
+  type ArtifactAnchor = Extract<AnchorJSON, { type: 'artifact' }>
+  const artifactAnchorRefs = $derived.by(() => annotations.flatMap(ann =>
+    ann.anchors.flatMap(anchor => anchor.type === 'artifact'
+      ? [{ annotationId: ann.id, anchor }]
+      : [])))
+
+  function artifactMime(name: string, reported: string): string {
+    if (reported && reported !== 'application/octet-stream') return reported
+    const ext = name.split('.').pop()?.toLowerCase()
+    if (ext === 'pdf') return 'application/pdf'
+    if (ext === 'png') return 'image/png'
+    if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+    if (ext === 'webp') return 'image/webp'
+    if (ext === 'gif') return 'image/gif'
+    if (ext === 'html' || ext === 'htm') return 'text/html'
+    return 'application/octet-stream'
+  }
+
+  async function addArtifactFile(): Promise<ArtifactJSON | null> {
+    const result = await platform.openBinaryFile(['pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'html', 'htm'], 'Artifact files')
+    if (!result) return null
+    const data = result.path && isDesktop(platform)
+      ? await platform.readFileAsBytes(result.path)
+      : new Uint8Array(await result.file.arrayBuffer())
+    const artifact = store.addArtifact(result.file.name, artifactMime(result.file.name, result.file.type))
+    artifactRegistry.set(artifact.id, { filename: result.file.name, data })
+    activeArtifactId = artifact.id
+    mediaPaneMode = 'artifacts'
+    return artifact
+  }
+
+  function removeArtifactFile(id: string): void {
+    const artifact = store.getArtifact(id)
+    if (!artifact || !confirm(`Remove artifact “${artifact.name}” and its anchors?`)) return
+    // Retain bytes in memory so metadata/anchors can be restored with Undo.
+    store.removeArtifact(id)
+  }
+
+  function createArtifactAnchor(annotationId: string, anchor: ArtifactAnchor): void {
+    const existing = store.getAnnotation(annotationId)
+    if (existing) { updateArtifactAnchor(annotationId, anchor); return }
+    const evidence = pendingArtifactEvidence
+    store.transact(() => {
+      store.addAnnotation('artifact-grounding', [anchor], {}, annotationId)
+      if (evidence) store.addRelation(evidence.type, evidence.cellId, annotationId)
+    })
+    if (evidence) pendingArtifactEvidence = null
+  }
+
+  function updateArtifactAnchor(annotationId: string, anchor: ArtifactAnchor): void {
+    const annotation = store.getAnnotation(annotationId)
+    if (!annotation) return
+    let replaced = false
+    const anchors = annotation.anchors.map(current => {
+      if (!replaced && current.type === 'artifact' && current.artifactId === anchor.artifactId &&
+          (current.pageIndex ?? 0) === (anchor.pageIndex ?? 0)) {
+        replaced = true
+        return anchor
+      }
+      return current
+    })
+    store.updateAnnotation(annotationId, { anchors: replaced ? anchors : [...anchors, anchor] })
+  }
+
+  function deleteArtifactAnchor(annotationId: string): void {
+    const annotation = store.getAnnotation(annotationId)
+    if (!annotation || !activeArtifactId) return
+    const anchors = annotation.anchors.filter(anchor =>
+      anchor.type !== 'artifact' || anchor.artifactId !== activeArtifactId)
+    if (anchors.length === 0 && annotation.type === 'artifact-grounding' && Object.keys(annotation.features).length === 0) {
+      store.removeAnnotation(annotationId)
+    } else {
+      store.updateAnnotation(annotationId, { anchors })
+    }
+  }
+
 
   type EafPassthrough = {
     media: import('@mumo/serialization').EAFMediaDescriptor[]
@@ -1857,6 +2364,8 @@
         if (pid) mediaSignals = mediaSignals.filter(s => !s.id.startsWith(pid + ':'))
         _resetPitchForFile(state?.filename)  // drop stale pitch on file change (recomputes lazily)
         mediaState = state
+        _pluginDuration = state?.duration ?? 0
+        for (const callback of _pluginDurationCbs) callback(_pluginDuration)
         if (state) {
           timelineRef?.setMediaDuration(state.duration)
           const info = multiPlayer.primary?.getVideoInfo()
@@ -2850,6 +3359,7 @@ function ctxEditUttTier() {
     for (const p of multiPlayer.players.slice()) multiPlayer.removeTrack(p.id)
     for (const url of imageRegistry.values()) URL.revokeObjectURL(url)
     imageRegistry.clear()
+    artifactRegistry.clear()
     store.loadJSON({ annotations: [] })
     transcriptFont = store.getTranscriptFont()
     filecontroller.currentFilename = null
@@ -2893,6 +3403,10 @@ function ctxEditUttTier() {
     async onMumoBytes(bytes: Uint8Array, _filename: string, path?: string | null) {
       try {
         await _loadMumoBytes(bytes, path ?? null)
+        // Environment-level plugins: the opened document's own project
+        // directory may provide plugins (mumo.plugins.json) — sync them
+        // (with the per-directory trust gate) now that the doc is in.
+        void _syncEnvPlugins(path)
       } catch (err) {
         console.error('Failed to load .mumo:', err)
         alert('Could not load file — invalid .mumo format.')
@@ -2914,6 +3428,13 @@ function ctxEditUttTier() {
       const mime = fileExt === 'jpg' || fileExt === 'jpeg' ? 'image/jpeg' : fileExt === 'webp' ? 'image/webp' : fileExt === 'gif' ? 'image/gif' : 'image/png'
       imageRegistry.set(id, URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: mime })))
     }
+    artifactRegistry.clear()
+    for (const entry of unpacked.artifactEntries) {
+      const data = unpacked.artifacts.get(entry.id)
+      if (!data) continue
+      const filename = entry.path.split('/').pop() ?? entry.id
+      artifactRegistry.set(entry.id, { filename, data })
+    }
     const parsed = parseMMEAF(unpacked.mmeaf)
     const newDoc = schema.nodeFromJSON(parsed.doc)
     store.loadJSON({
@@ -2921,8 +3442,9 @@ function ctxEditUttTier() {
       linguisticTypes: parsed.linguisticTypes, patternSchemas: parsed.patternSchemas, patterns: parsed.patterns,
       participants: parsed.participants, symbolDefs: parsed.symbolDefs, transcriptFont: parsed.transcriptFont,
       bookmarks: parsed.bookmarks ?? [],
-      entities: parsed.entities, relations: parsed.relations, // native to the MMEAF now (mm:entities/mm:relations)
+      entities: parsed.entities, artifacts: parsed.artifacts, relations: parsed.relations,
     })
+    if (parsed.artifacts.length > 0) mediaPaneMode = 'artifacts'
     // pluginData is still not in the MMEAF — restore it from the archive sidecar
     applyStoreExtra(store, unpacked.storeExtra)
     store.loadTokenTimes(parsed.tokenTimes ?? {})
@@ -3002,14 +3524,14 @@ function ctxEditUttTier() {
       id: 'mmeaf', label: 'MMEAF', extensions: ['mmeaf'],
       import(text) {
         const p = parseMMEAF(text)
-        return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont, suggestions: p.suggestions }
+        return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs, entities: p.entities, artifacts: p.artifacts, relations: p.relations }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont, suggestions: p.suggestions }
       },
     })
     .registerImporter({
       id: 'mmetf', label: 'MMEAF template', extensions: ['mmetf'], isTemplate: true,
       import(text) {
         const p = parseMMETF(text)
-        return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont }
+        return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs, entities: p.entities, artifacts: p.artifacts, relations: p.relations }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont }
       },
     })
     .registerImporter({
@@ -3261,6 +3783,20 @@ function ctxEditUttTier() {
       block.forEach((inline: Node) => { if (inline.attrs?.id === id) kind = 'token' })
     })
     return kind
+  }
+
+  /** The PM position range covering an utterance block's own content (i.e.
+   *  excluding its own open/close tokens) — used to ground a notebook cell
+   *  to a WHOLE utterance via a single mark spanning it, the same way a
+   *  drag-selected span does (see handleEditorPaneMouseUp's grounding
+   *  branch), rather than inventing a second, mark-less anchor shape just
+   *  for this case. */
+  function utteranceContentRange(doc: Node, uttId: string): { from: number; to: number } | undefined {
+    let result: { from: number; to: number } | undefined
+    doc.forEach((block: Node, offset: number) => {
+      if (block.attrs?.id === uttId) result = { from: offset + 1, to: offset + block.nodeSize - 1 }
+    })
+    return result
   }
 
   function handleSelectBar(nodeId: string | null) {
@@ -3857,15 +4393,7 @@ function ctxEditUttTier() {
 
   /** Extract text covered by an annotation mark from the PM doc. */
   function getMarkTextFromDoc(markId: string): string {
-    const parts: string[] = []
-    ;(editorRef?.liveDoc() ?? currentDoc).descendants((node: Node) => {
-      if (!node.isText) return true
-      if (node.marks?.some((m: Mark) => m.type.name === 'annotation' && m.attrs.id === markId)) {
-        parts.push(node.text ?? '')
-      }
-      return true
-    })
-    return parts.join('').trim()
+    return getMarkRawText(editorRef?.liveDoc() ?? currentDoc, markId)
   }
 
   function _broadcastFrameId(id: ID | null) {
@@ -3937,26 +4465,110 @@ function ctxEditUttTier() {
     blockHighlightPlugin.setHighlightIds(blockId && tlSelection ? [blockId] : _timelineHighlightIds())
   }
 
-  const timeKeeper = new TimeKeeper()
+  // (pluginHost/timeKeeper construction moved to just after trackStore, near
+  // the top of this script — see "── Plugins ──" there. It used to live
+  // here, but _recomputeWarnings (way earlier in the file) reads
+  // pluginHost.activeIds(), and syncStore() calls it synchronously during
+  // component construction (line ~1847-ish), well before this point ever
+  // ran — a pre-existing TDZ bug, not something introduced by this move.)
 
-  // ── Plugins ────────────────────────────────────────────────────────────────
-  // One host per document; plugins contribute derived surfaces (state lanes,
-  // inspector panels, diagnostics). Lanes merge into the timeline in
-  // _pushTimelineData; everything re-renders via one onSurfacesChanged signal.
-  const _pluginTickCbs = new Set<(t: number) => void>()
-  const pluginHost = new PluginHost(store, {
-    now: () => timeKeeper.getTime(),
-    seek: (t) => { handleSeek(t) },
-    onTick: (cb) => { _pluginTickCbs.add(cb); return () => { _pluginTickCbs.delete(cb) } },
+  // ── User plugins (runtime-loaded, no recompile) ─────────────────────────
+  // Three configuration levels: MACHINE (the persistent registry below,
+  // managed in the Plugins… dialog), ENVIRONMENT (a trusted project
+  // directory's mumo.plugins.json, synced on document open — desktop only),
+  // and PROJECT (a document declares plugin IDS it needs — surfaced as
+  // warnings in _recomputeWarnings, never as code execution; see the safety
+  // rule in plugins/userPlugins.ts).
+  const PLUGIN_SRC_KEY = (key: string) => `mumolia:plugin-src:${key}`
+  let pluginsDlgOpen = $state(false)
+  let userPluginStatuses = $state<UserPluginStatus[]>([])
+  const userPluginManager = new UserPluginManager({
+    host: pluginHost,
+    runtime: buildPluginRuntime(),
+    importModule: (entry, bust) => {
+      // Desktop: the plugin:// privileged scheme (main process serves ONLY
+      // registered/trusted paths). Web: the source text stored at Add time,
+      // via a blob-URL import (the web build has no CSP).
+      if (isElectron && entry.path) return import(/* @vite-ignore */ pluginUrlForPath(entry.path, bust))
+      const src = localStorage.getItem(PLUGIN_SRC_KEY(entry.key))
+      if (!src) return Promise.reject(new Error('stored plugin source missing — Remove the plugin and add it again'))
+      return importFromSource(src)
+    },
+    persist: (entries) => _saveAppPrefs({ plugins: entries }),
+    onStatusChange: (s) => { userPluginStatuses = s; _recomputeWarnings() },
   })
-  let _pluginLanesTimer: ReturnType<typeof setTimeout> | null = null
-  pluginHost.onSurfacesChanged(() => {
-    if (_pluginLanesTimer !== null) clearTimeout(_pluginLanesTimer)
-    _pluginLanesTimer = setTimeout(() => { _pluginLanesTimer = null; _pushTimelineData() }, 0)
-  })
-  // Built-in plugins. Each is inert until its config appears in pluginData
-  // (e.g. loaded from a document or a template bundle).
-  pluginHost.use(machinesPlugin())
+
+  async function addUserPlugin(): Promise<void> {
+    const picked = await platform.openTextFile(['js', 'mjs'], 'mumo plugin')
+    if (!picked) return
+    const entry: UserPluginEntry = {
+      key: crypto.randomUUID(), name: picked.name, enabled: true,
+      ...(picked.path ? { path: picked.path } : {}),
+    }
+    // Web has no persistent path — the source itself is the registration,
+    // in its own key so a large plugin never rides along in the prefs blob.
+    if (!picked.path) localStorage.setItem(PLUGIN_SRC_KEY(entry.key), picked.text)
+    await userPluginManager.add(entry)
+  }
+
+  async function reloadUserPlugin(key: string): Promise<void> {
+    const entry = userPluginManager.machineEntries().find(e => e.key === key)
+    if (entry && !entry.path) {
+      // Web: no file handle to re-read — re-pick to pull in the edited file.
+      const picked = await platform.openTextFile(['js', 'mjs'], 'mumo plugin')
+      if (!picked) return
+      localStorage.setItem(PLUGIN_SRC_KEY(key), picked.text)
+    }
+    await userPluginManager.reload(key)
+  }
+
+  async function removeUserPlugin(key: string): Promise<void> {
+    localStorage.removeItem(PLUGIN_SRC_KEY(key))
+    await userPluginManager.remove(key)
+  }
+
+  /** ENVIRONMENT level: sync the current document's project-directory
+   *  plugins (mumo.plugins.json next to the opened file). Desktop only —
+   *  the web build has no directory context. Trust is per-directory,
+   *  explicit, and remembered ('always'/'never' in prefs); only after trust
+   *  are the manifest's files allowlisted in the main process and loaded. */
+  async function _syncEnvPlugins(docPath: string | null | undefined): Promise<void> {
+    const api = (window as unknown as { electronAPI?: {
+      pluginsScanEnv(dir: string): Promise<Array<{ name: string; path: string }>>
+      pluginsAllowEnv(paths: string[]): Promise<void>
+    } }).electronAPI
+    if (typeof api?.pluginsScanEnv !== 'function') return
+    if (!docPath) { await userPluginManager.syncEnv([]); return }
+    const sep = docPath.includes('\\') ? '\\' : '/'
+    const dir = docPath.slice(0, docPath.lastIndexOf(sep))
+    const found = await api.pluginsScanEnv(dir)
+    if (found.length === 0) { await userPluginManager.syncEnv([]); return }
+    let decision = _trustedPluginDirs[dir]
+    if (decision === undefined) {
+      const names = found.map(f => f.name).join(', ')
+      // v1 trust prompt — a plain confirm; upgradeable to a styled dialog.
+      const ok = confirm(
+        `This folder provides ${found.length} plugin(s): ${names}.\n\n` +
+        `Load them? Plugins run with full access to the app. ` +
+        `Your choice is remembered for this folder (change it in Plugins…).`,
+      )
+      decision = ok ? 'always' : 'never'
+      _trustedPluginDirs = { ..._trustedPluginDirs, [dir]: decision }
+      void _saveAppPrefs({ trustedPluginDirs: _trustedPluginDirs })
+    }
+    if (decision !== 'always') { await userPluginManager.syncEnv([]); return }
+    await api.pluginsAllowEnv(found.map(f => f.path))
+    await userPluginManager.syncEnv(found.map(f => ({ key: f.path, name: f.name, path: f.path, enabled: true })))
+  }
+
+  /** "Revoke folder trust" in the Plugins dialog — forgets the decision and
+   *  unloads that directory's plugins immediately. */
+  function revokePluginDirTrust(dir: string): void {
+    const { [dir]: _dropped, ...rest } = _trustedPluginDirs
+    _trustedPluginDirs = rest
+    void _saveAppPrefs({ trustedPluginDirs: _trustedPluginDirs })
+    void userPluginManager.syncEnv([])
+  }
 
   // Populate timeKeeper from the initial doc.
   _syncTimeKeeperFromDoc(initialDoc)
@@ -4053,6 +4665,22 @@ function ctxEditUttTier() {
     }, USER_ORIGIN)
   }
 
+  /** A displaced annotation (e.g. a pattern slot refilled with something
+   *  else) is a true orphan only once nothing else still depends on it —
+   *  then delete it, and its mark (unless some
+   *  other still-live annotation shares that same mark, per store.byMarkId
+   *  — marks aren't 1:1 with annotations). */
+  function cleanupIfOrphaned(annId: ID): void {
+    if (isAnnotationReferenced(store, annId)) return
+    const ann = store.getAnnotation(annId)
+    if (!ann) return
+    const markAnchor = markAnchorOf(ann.anchors)
+    store.transact(() => {
+      store.removeAnnotation(annId)
+      if (markAnchor && store.byMarkId(markAnchor.markId).length === 0) editorRef?.removeAnnotationMark(markAnchor.markId)
+    })
+  }
+
   function fillSlot(patternId: ID, slotSchemaId: ID, annotationId: ID) {
     const pattern = store.getPattern(patternId)
 
@@ -4079,6 +4707,7 @@ function ctxEditUttTier() {
     const schema = store.getPatternSchema(pattern.schemaId)
     const isVariadic = schema?.slots.find(s => s.id === slotSchemaId)?.variadic ?? false
 
+    let displacedAnnotationId: ID | undefined
     {
       let newSlots: SlotInstance[]
       if (isVariadic) {
@@ -4090,8 +4719,17 @@ function ctxEditUttTier() {
         const inst = { id: existing?.id ?? newId(), schemaSlotId: slotSchemaId, annotationId, metrics: existing?.metrics ?? [] }
         newSlots = [...pattern.slots.filter(s => s.schemaSlotId !== slotSchemaId), inst]
         lastFilledInstance = { patternId, instanceId: inst.id }
+        // Refilling a non-variadic slot displaces whatever annotation it
+        // used to point at — clean it up once it's a true orphan (checked
+        // below, AFTER the pattern no longer references it).
+        if (existing && existing.annotationId !== annotationId) displacedAnnotationId = existing.annotationId
       }
-      store.updatePattern(patternId, { slots: newSlots })
+      // One transaction: the slot update and any displaced-orphan cleanup
+      // are a single undo step, and remote peers never see the in-between.
+      store.transact(() => {
+        store.updatePattern(patternId, { slots: newSlots })
+        if (displacedAnnotationId) cleanupIfOrphaned(displacedAnnotationId)
+      })
     }
     // Variadic slots keep fill mode armed so the coder can click turn after turn;
     // Escape / the panel's cancel button disarms. Non-variadic slots disarm as before.
@@ -4219,12 +4857,16 @@ function ctxEditUttTier() {
   }
 
   function handleEditorMouseMove(e: MouseEvent) {
-    if (!slotFillMode) { if (hoverMenu) hoverMenu = null; setRowHighlight(null); return }
+    if (!slotFillMode && !pendingGroundAnnId) { if (hoverMenu) hoverMenu = null; setRowHighlight(null); return }
     const target = e.target as Element
 
     // Bold the whole utterance/event when hovering its line number
     const linenumEl = target.closest('.utt-linenum') as HTMLElement | null
     setRowHighlight(linenumEl ? linenumEl.closest('.utt-row') as HTMLElement | null : null)
+
+    // Grounding mode only wants the row-bold affordance above — the rest of
+    // this function (textlet/token hover menu) is pattern slot-fill-only.
+    if (!slotFillMode) return
 
     const items: HoverMenuItem[] = []
 
@@ -4286,6 +4928,48 @@ function ctxEditUttTier() {
   }
 
   function handleEditorPaneMouseUp(e: MouseEvent) {
+    // Grounding completes on the selection itself — no context-menu step,
+    // same "arm it, then just select" idiom slotFillMode already uses
+    // below (not a menu click that happens to ALSO look like one).
+    if (pendingGroundAnnId) {
+      // Clicking the line number grounds the WHOLE utterance — same
+      // trigger patterns use to fill an 'utterance'-kind slot — by marking
+      // its entire content range, rather than requiring a drag-selected
+      // span. Checked before the drag-selection case since a plain click
+      // (no drag) also produces a collapsed selection.
+      const linenumRow = (e.target as Element).closest('.utt-linenum')?.closest('.utt-row') as HTMLElement | null
+      let range: { from: number; to: number } | null = null
+      if (linenumRow?.dataset.id) {
+        range = utteranceContentRange(editorRef?.liveDoc() ?? currentDoc, linenumRow.dataset.id) ?? null
+      } else {
+        const sel = editorRef?.getSelectionRange()
+        range = sel && sel.from !== sel.to ? sel : null
+      }
+      if (range) {
+        const id = pendingGroundAnnId
+        // Re-anchoring an already-anchored cell (not just the unanchored
+        // case) — the old mark becomes orphaned the moment the annotation
+        // stops pointing at it, so it needs explicit cleanup or it just
+        // sits in the transcript forever, invisible and unused. All three
+        // writes (new mark, anchors, old-mark removal) are ONE transaction:
+        // one undo step by construction (not by captureTimeout luck), and
+        // remote peers never observe a half-anchored intermediate state.
+        const oldMarkAnchor = markAnchorOf(store.getAnnotation(id)?.anchors ?? [])
+        const markId = newId()
+        store.transact(() => {
+          editorRef?.addAnnotationMarkToRange(markId, range.from, range.to, true)
+          store.updateAnnotation(id, { anchors: [{ type: 'mark', markId }] })
+          if (oldMarkAnchor) editorRef?.removeAnnotationMark(oldMarkAnchor.markId)
+        })
+        pendingGroundAnnId = null
+        // null-then-set so the panel's focus/scroll-into-view effect
+        // re-triggers even if this is the same cell that was already the
+        // most recently auto-focused one.
+        autoFocusCellId = null
+        queueMicrotask(() => { autoFocusCellId = id })
+      }
+      return
+    }
     if (!slotFillMode) return
     const { patternId, slotSchemaId } = slotFillMode
     const target = e.target as Element
@@ -5036,6 +5720,19 @@ function ctxEditUttTier() {
 
     await Promise.all(pending)
 
+    const artifactInputs: MumoArtifactInput[] = []
+    const missingArtifacts: string[] = []
+    for (const artifact of store.allArtifacts()) {
+      if (artifact.source.type !== 'embedded') continue
+      const stored = artifactRegistry.get(artifact.id)
+      if (stored) artifactInputs.push({ id: artifact.id, filename: stored.filename, data: stored.data })
+      else missingArtifacts.push(artifact.name)
+    }
+    if (missingArtifacts.length > 0) {
+      alert(`Cannot save: embedded artifact data is missing for ${missingArtifacts.join(', ')}.`)
+      return
+    }
+
     // Collect spectrogram params (no image data — recomputed on load)
     const spectrogramInputs: MumoSpectrogramInput[] = []
     const overviews = timelineRef?.getSpectrogramOverviews() ?? new Map()
@@ -5100,7 +5797,7 @@ function ctxEditUttTier() {
 
     const storeExtra = storeExtraFromStore(store)
     const packed = packMumo({
-      mmeaf, images: imageInputs, spectrograms: spectrogramInputs, mediaPaths,
+      mmeaf, images: imageInputs, artifacts: artifactInputs, spectrograms: spectrogramInputs, mediaPaths,
       ...(trackSetsJSON !== undefined ? { trackSetsJSON } : {}),
       ...(trackBufferInputs.length ? { trackBuffers: trackBufferInputs } : {}),
       ...(pitchInputs.length ? { pitch: pitchInputs } : {}),
@@ -5399,8 +6096,20 @@ function ctxEditUttTier() {
     focusEntityId={entitiesDlgFocusId}
     onadd={(type, name) => store.addEntity(type, name)}
     onupdate={(id, patch) => store.updateEntity(id, patch)}
-    onremove={(id) => store.removeEntity(id)}
+    onremove={removeEntitySafely}
     onclose={() => { entitiesDlgOpen = false; entitiesDlgFocusId = null }}
+  />
+{/if}
+
+{#if pluginsDlgOpen}
+  <PluginsDlg
+    statuses={userPluginStatuses}
+    onadd={() => void addUserPlugin()}
+    onreload={(key) => void reloadUserPlugin(key)}
+    ontoggle={(key, enabled) => void userPluginManager.setEnabled(key, enabled)}
+    onremove={(key) => void removeUserPlugin(key)}
+    onrevoketrust={(dir) => revokePluginDirTrust(dir)}
+    onclose={() => { pluginsDlgOpen = false }}
   />
 {/if}
 
@@ -5851,6 +6560,7 @@ function ctxEditUttTier() {
           </div>
           {/if}
           <button onclick={() => { openMenu = null; linkedMediaOpen = true }}>Link media…</button>
+          <button onclick={() => { openMenu = null; void addArtifactFile() }}>Add artifact…</button>
           <button onclick={() => { openMenu = null; void (filecontroller.currentFilePath ? saveMumo() : saveMumoAs()) }}>Save{filecontroller.currentFilename ? ` (${filecontroller.currentFilename})` : ''}</button>
           <div class="mb-sub-wrap">
             <button onclick={() => { openMenu = null; void saveMumoAs() }}>Save As… <span class="mb-arrow">▶</span></button>
@@ -5899,6 +6609,8 @@ function ctxEditUttTier() {
             </div>
           </div>
           {/if}
+          <hr class="mb-sep" />
+          <button onclick={() => { openMenu = null; pluginsDlgOpen = true }}>Plugins…</button>
           {#if _collabCap !== 'none'}
             <hr class="mb-sep" />
             <button onclick={openCollabDlg} disabled={collabStatus !== 'off'}>Collaborate…</button>
@@ -5958,6 +6670,9 @@ function ctxEditUttTier() {
           </button>
           <button onclick={() => { showGlosses = !showGlosses; setGlossesVisible(showGlosses) }}>
             <span class="mb-check" class:mb-checked={showGlosses}></span>Show glosses
+          </button>
+          <button onclick={() => { showRepresentations = !showRepresentations; setRepresentationsVisible(showRepresentations) }}>
+            <span class="mb-check" class:mb-checked={showRepresentations}></span>Show entity mentions
           </button>
           <button onclick={() => { showUttTierNames = !showUttTierNames; setUttTiersVisible(showUttTierNames) }}>
             <span class="mb-check" class:mb-checked={showUttTierNames}></span>Show utt. tier names
@@ -6068,6 +6783,9 @@ function ctxEditUttTier() {
           <button onclick={() => { showDebugTray = !showDebugTray; openMenu = null }}>
             <span class="mb-check" class:mb-checked={showDebugTray}></span>Debug tray
           </button>
+          <button onclick={() => { logComputationAttribution(); openMenu = null }}>
+            Log computation attribution
+          </button>
         </div>
       {/if}
     </div>
@@ -6138,15 +6856,45 @@ function ctxEditUttTier() {
   {/if}
 
   <div class="main-area">
-    {#if _showMediaPane && mediaState}
+    {#if _showMediaPane && (mediaState || artifacts.length > 0)}
       <div class="media-pane" style="width:{mediaPaneW}px">
         <div class="media-pane-inner">
-          <VideoTileLayout {multiPlayer} {showVideoInfo} {showDecodeDebug} bind:speed={mediaSpeed} />
+          <div class="media-source-tabs">
+            {#if mediaState}<button class:active={mediaPaneMode === 'media'} onclick={() => mediaPaneMode = 'media'}>Media</button>{/if}
+            <button class:active={mediaPaneMode === 'artifacts'} onclick={() => mediaPaneMode = 'artifacts'}>Artifacts</button>
+          </div>
+          {#if mediaPaneMode === 'artifacts' || !mediaState}
+            <ArtifactViewer
+              {artifacts}
+              anchors={artifactAnchorRefs}
+              bind:activeId={activeArtifactId}
+              focusRequest={artifactFocusRequest}
+              getBytes={(id) => artifactRegistry.get(id)?.data}
+              onadd={() => void addArtifactFile()}
+              onremove={removeArtifactFile}
+              oncreate={createArtifactAnchor}
+              onupdate={updateArtifactAnchor}
+              ondelete={deleteArtifactAnchor}
+              grounding={pendingArtifactEvidence ? {
+                cellLabel: _logicModel.rows.find(row => row.id === pendingArtifactEvidence?.cellId)?.name ?? pendingArtifactEvidence.cellId,
+                relationLabel: pendingArtifactEvidence.type === REL_SUPPORTED_BY ? 'supporting' : 'challenging',
+              } : null}
+              oncancelground={cancelArtifactGrounding}
+            />
+          {:else}
+            <VideoTileLayout {multiPlayer} {showVideoInfo} {showDecodeDebug} bind:speed={mediaSpeed} {displayPanels} {playhead} />
+          {/if}
         </div>
-        {#if _hasVizTracks}
+        {#if mediaPaneMode === 'media' && _hasVizTracks}
           <label class="viz-toggle-overlay" title="Toggle track visualizations">
             <input type="checkbox" checked={_trackVizEnabled} onchange={_toggleTrackViz} />
             viz
+          </label>
+        {/if}
+        {#if mediaPaneMode === 'media' && _focusedTrackRef}
+          <label class="viz-toggle-overlay orient-toggle-overlay" title="Toggle the body-orientation gizmo for the focused track">
+            <input type="checkbox" checked={_orientEnabled} onchange={_toggleOrient} />
+            orient
           </label>
         {/if}
         <div class="media-pane-resize" role="separator" aria-orientation="vertical" onpointerdown={startMediaPaneResize}></div>
@@ -6206,7 +6954,7 @@ function ctxEditUttTier() {
     {#if showTranscript}
     <div
       class="editor-pane"
-      class:slot-fill-active={slotFillMode !== null}
+      class:slot-fill-active={slotFillMode !== null || pendingGroundAnnId !== null}
       role="region"
       aria-label="Editor"
       bind:this={editorPaneEl}
@@ -6278,6 +7026,14 @@ function ctxEditUttTier() {
           {getAudioChannels}
           {getParticipantChannel}
           onLinkEntity={openEntityPickerAtPoint}
+          resolveMention={(markId) => { const m = _mentions.find(mn => mn.markId === markId); return m ? { entity: m.entity } : null }}
+          renderEntityWidget={(entity, el) => pluginHost.renderEntity(entity, el)}
+          onRepresentationCreated={(markId) => {
+            const id = newId()
+            store.addAnnotation(INTERPRETATION_TYPE, [{ type: 'mark', markId }], {}, id)
+            autoFocusCellId = id
+          }}
+          {renderTermPreview}
           onEscapeKey={() => setEditorMode('annotate')}
           tokenClickMode={!!slotFillMode}
           ontokenhover={handleTokenHover}
@@ -6397,6 +7153,25 @@ function ctxEditUttTier() {
         {tlSelection}
         {myAuthorId}
         {pluginHost}
+        {logicRows}
+        logicGraph={_logicModel.graph}
+        {logicRelationTargets}
+        {autoFocusCellId}
+        {pendingGroundAnnId}
+        onCommitCell={commitInterpretation}
+        onAddCell={addCell}
+        onGroundCell={groundCell}
+        onCancelGround={cancelGrounding}
+        onDeleteCell={deleteCell}
+        onScrollToGrounding={scrollToGroundedCell}
+        onAcceptCellAttribution={acceptCellAttribution}
+        onSetCellEpistemicStatus={setCellEpistemicStatus}
+        onSetCellComputationTime={setCellComputationTime}
+        onNavigateAnnotation={navigateToAnnotation}
+        onAddCellRelation={addCellRelation}
+        onAddAvailabilityEdge={addAvailabilityEdge}
+        onRemoveCellRelation={removeCellRelation}
+        onGroundCellInArtifact={(id, type) => void groundCellInArtifact(id, type)}
         onSelectPattern={(id) => { selectedPatternId = id; _broadcastFrameId(id); updateSlotRefStyles(id) }}
         onRequestSlotFill={handleRequestSlotFill}
         onCancelSlotFill={handleCancelSlotFill}
@@ -7345,6 +8120,26 @@ function ctxEditUttTier() {
     overflow: hidden;
   }
 
+  .media-source-tabs {
+    flex-shrink: 0;
+    display: flex;
+    background: #090909;
+    border-bottom: 1px solid #333;
+  }
+  .media-source-tabs button {
+    flex: 1;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: #aaa;
+    padding: 4px 6px;
+    font-size: 0.7rem;
+  }
+  .media-source-tabs button.active {
+    color: #fff;
+    border-bottom-color: var(--color-primary);
+  }
+
   .viz-toggle-overlay {
     position: absolute;
     bottom: 6px;
@@ -7364,6 +8159,8 @@ function ctxEditUttTier() {
     user-select: none;
     z-index: 10;
   }
+  /* Stacks above .viz-toggle-overlay when both are visible (focused track + viz tracks present) rather than overlapping it. */
+  .orient-toggle-overlay { bottom: 28px; }
   .viz-toggle-overlay:hover { color: #fff; background: rgba(0,0,0,0.65); }
 
   .media-filename-bar {
@@ -7703,6 +8500,7 @@ function ctxEditUttTier() {
   }
   .warn-kind-pattern .warn-kind-badge { background: #e8eeff; color: #3060c0; }
   .warn-kind-utterance .warn-kind-badge { background: #eef8e8; color: #3a7020; }
+  .warn-kind-plugin .warn-kind-badge { background: #fff3e0; color: #a05a00; }
   .warn-kind-group .warn-kind-badge { background: #f8e8f0; color: #902060; }
   .warn-kind-gap .warn-kind-badge { background: #fee2e2; color: #991b1b; }
 

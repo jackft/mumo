@@ -1,4 +1,8 @@
 :root {
+  /* Typography roles: speech and analyst-authored computation. */
+  --font-dialogue: 'CMU Serif', 'Computer Modern', Georgia, serif;
+  --font-logic: 'CMU Typewriter Text', ui-monospace, monospace;
+
   /* Primary — sky blue */
   --color-primary: #5BBCD6;
   --color-primary-hover: #42A8C4;

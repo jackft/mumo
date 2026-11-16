@@ -5,9 +5,13 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { AnnotationStore } from '@mumo/core'
-import { machinesPlugin, MACHINES_PLUGIN_ID, type MachinesConfig } from '@mumo/plugin-machines'
-import { PluginHost } from '../src/plugins/host.js'
-import { pluginLanesToTimeline } from '../src/plugins/toTimeline.js'
+import {
+  stateMachinesPlugin,
+  STATE_MACHINES_PLUGIN_ID,
+  type StateMachinesConfig,
+} from '@mumo/plugin-state-machines'
+import { PluginHost } from '@mumo/plugin-host'
+import { pluginLanesToTimeline } from '@mumo/plugin-host'
 
 const fakeTime = { now: () => 0, seek: () => {}, onTick: () => () => {} }
 const flush = () => new Promise<void>(r => queueMicrotask(() => r()))
@@ -26,22 +30,23 @@ describe('machines plugin end-to-end on game 13', () => {
 
     // the config a document (or template bundle) would carry — no binding:
     // event resolution is a pure function of each annotation's own features.
-    const config: MachinesConfig = {
+    const config: StateMachinesConfig = {
       version: 1,
-      machines: {
+      stateMachines: {
         keypad: {
           name: 'keypad',
-          init: { lastKey: '' },
-          rules: [{ on: 'press', set: { lastKey: { arg: 'button' } } }],
+          input: { tierIds: [tier.id], predicates: ['press'] },
+          initial: { lastKey: '' },
+          transitions: [{ on: 'press', set: { lastKey: { eventArg: 'button' } } }],
         },
       },
     }
 
     const host = new PluginHost(store, fakeTime)
-    host.use(machinesPlugin())
+    host.use(stateMachinesPlugin())
     expect(host.lanes()).toHaveLength(0)          // inert without config
 
-    store.setPluginData(MACHINES_PLUGIN_ID, config)
+    store.setPluginData(STATE_MACHINES_PLUGIN_ID, config)
     await flush()
 
     const lanes = host.lanes()

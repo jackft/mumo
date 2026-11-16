@@ -10,7 +10,7 @@
   import type { CellComponent, ColumnComponent, ColumnDefinition } from 'tabulator-tables'
   import 'tabulator-tables/dist/css/tabulator_simple.min.css'
   import type { EntityJSON } from '@mumo/core'
-  import { entityColor } from '../plugins/mentionStyles.js'
+  import { entityColorHex } from '../mentionStyles.js'
 
   type Row = Record<string, unknown>
 
@@ -121,7 +121,7 @@
           const sw = document.createElement('span')
           sw.className = 'ent-swatch'
           sw.title = String(cell.getValue() || 'auto — click to set #rrggbb')
-          sw.style.background = String(cell.getValue() || (entity ? '#' + entityColor(entity).toString(16).padStart(6, '0') : '#888'))
+          sw.style.background = String(cell.getValue() || (entity ? entityColorHex(entity) : '#888'))
           return sw
         },
       },

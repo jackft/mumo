@@ -26,19 +26,19 @@
     "better-sqlite3": "^12.11.1"
   },
   "devDependencies": {
-    "@electron/rebuild": "^4.1.0",
+    "@electron/rebuild": "^4.2.1",
     "@mumo/core": "workspace:*",
     "@mumo/media-player": "workspace:*",
     "@mumo/serialization": "workspace:*",
-    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/better-sqlite3": "^7.6.13",
     "cross-env": "^10.1.0",
     "electron": "43.0.0",
     "electron-builder": "26.15.3",
-    "electron-vite": "^5.0.0",
-    "svelte": "^5.57.2",
+    "electron-vite": "^6.0.0",
+    "svelte": "^5.57.3",
     "typescript": "^6.0.3",
-    "vite": "^8.1.2",
+    "vite": "^8.3.8",
     "vite-plugin-wasm": "^3.6.0"
   }
 }

@@ -1,6 +1,29 @@
-import type { AnnotationStore, Pattern, PatternSchema } from './store.js'
+import type { AnnotationStore, Annotation, Pattern, PatternSchema } from './store.js'
 import type { TokenStore } from './token-store.js'
-import type { ID } from './types.js'
+import type { ID, AnchorJSON } from './types.js'
+
+/** The mark anchor of an annotation's anchors, if it has one — the
+ *  `anchors.find(a => a.type === 'mark')` typed-narrowing predicate repeated
+ *  at every call site that needs "is this annotation grounded to a
+ *  transcript span, and if so which mark." */
+export function markAnchorOf(anchors: AnchorJSON[]): { type: 'mark'; markId: ID } | undefined {
+  return anchors.find((a): a is { type: 'mark'; markId: ID } => a.type === 'mark')
+}
+
+/** Resolve which utterance an annotation belongs to, across all historical
+ *  field spellings — the ONE way to answer "which utterance is this
+ *  annotation about"; readers must never check an individual spelling
+ *  directly or EAF-imported docs (blockNodeId) silently fall through.
+ *  New writes always use `features.utteranceId`; the rest are legacy. */
+export function utteranceRefOf(ann: Annotation): ID | undefined {
+  if (ann.features.blockNodeId)  return ann.features.blockNodeId
+  if (ann.features.utteranceId)  return ann.features.utteranceId
+  for (const a of ann.anchors) {
+    if (a.type === 'utterance') return a.uttId
+    if (a.type === 'block')     return a.blockId
+  }
+  return undefined
+}
 
 type PMNodeMark = {
   type: { name: string }
@@ -62,11 +85,14 @@ export function getWordRangeText(doc: PMNode, fromWordId: ID, toWordId: ID, toke
   return '—'
 }
 
-export function getMarkText(doc: PMNode, markId: ID): string {
+/** Raw text covered by an annotation mark — no decoration, no fallback
+ *  placeholder, excluding not-yet-accepted suggestion_insert runs (same
+ *  skip baseTextContent/getMarkText already apply). The shared primitive
+ *  both this file's own getMarkText (below, decorated for display) and any
+ *  caller wanting a plain snippet of what a mark actually covers should use. */
+export function getMarkRawText(doc: PMNode, markId: ID): string {
   const parts: string[] = []
-  let tag = ''
   doc.forEach(block => {
-    const before = parts.length
     block.descendants?.(node => {
       if (!node.isText) return true
       if (node.marks?.some(m => m.type.name === 'suggestion_insert')) return true
@@ -75,9 +101,20 @@ export function getMarkText(doc: PMNode, markId: ID): string {
       }
       return true
     })
-    if (parts.length > before) tag = blockTag(block)
   })
-  const text = parts.join('').trim()
+  return parts.join('').trim()
+}
+
+export function getMarkText(doc: PMNode, markId: ID): string {
+  let tag = ''
+  doc.forEach(block => {
+    const hasMark = (node: PMNode) =>
+      node.isText && node.marks?.some(m => m.type.name === 'annotation' && m.attrs['id'] === markId)
+    let found = false
+    block.descendants?.(node => { if (hasMark(node)) found = true; return true })
+    if (found) tag = blockTag(block)
+  })
+  const text = getMarkRawText(doc, markId)
   if (!text) return '—'
   return tag ? `${tag} "${text}"` : `"${text}"`
 }
@@ -127,7 +164,7 @@ function frameBlockIndices(pattern: Pattern, doc: PMNode, store: AnnotationStore
   for (const slot of pattern.slots) {
     const ann = store.getAnnotation(slot.annotationId)
     if (!ann) continue
-    const uttId = ann.features['utteranceId']
+    const uttId = utteranceRefOf(ann)
     if (uttId) { const i = blockIdxOf(uttId); if (i >= 0) indices.push(i) }
     const tokenId = ann.features['tokenId'] as ID | undefined
     if (tokenId) {

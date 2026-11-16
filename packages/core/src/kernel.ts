@@ -10,6 +10,11 @@ export type {
   BBoxDetection, PointDetection, KeypointDetection, TrackDetection,
   TrajectoryPoint,
 } from './track-store.js'
+export {
+  OrientationStore, DEFAULT_ORIENTATION_LEVELS,
+  angleAt, deriveOrientationGuess, lerpAngleDeg, angleToDir, dirToAngle, normalizeDeg,
+} from './orientation-store.js'
+export type { OrientationLevel, TrackOrientations, OrientationKeyframe } from './orientation-store.js'
 export { COCO_KEYPOINT_SCHEMA } from './track-types.js'
 export type {
   TrackType, CoordinateSpace, KeypointSchemaJSON,
@@ -39,10 +44,10 @@ export { TimeIntervalTree } from './interval-tree.js'
 export { TimeKeeper } from './time-keeper.js'
 export type { SlotTextStyle } from './types.js'
 export type * from './types.js'
-export { MENTION_TYPE, STATE_ASSERTION_TYPE, REL_MENTIONS, REL_REALIZES, argRelationType, argNameOf, FEATURE_TERM, FEATURE_SENSE, PROP_TERM, T, isTerm, termEntityRefs } from './symbolic.js'
-export { baseTextContent, patternLabel, getMarkText, getWordRangeText, getTokenText, getUttLabel, patternDocPos, patternLineNums, sortPatternsByDocPos } from './utils.js'
+export { MENTION_TYPE, REL_MENTIONS } from './mentions.js'
+export { baseTextContent, patternLabel, getMarkText, getMarkRawText, markAnchorOf, getWordRangeText, getTokenText, getUttLabel, patternDocPos, patternLineNums, sortPatternsByDocPos } from './utils.js'
 export type { PMNode } from './utils.js'
-export { MumoContext, TokenView, AnnotationView, SlotView, PatternView, utteranceRefOf } from './query.js'
+export { MumoContext, TokenView, AnnotationView, SlotView, PatternView, utteranceRefOf, isAnnotationReferenced } from './query.js'
 export type { SequenceTreeNode, SequenceTurn } from './query.js'
 export { orderTiersDepthFirst, buildTierDepths } from './tier-utils.js'
 export { buildPermalink, parsePermalink, docKeyForPath } from './permalink.js'

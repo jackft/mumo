@@ -1,10 +1,13 @@
 import { unzipSync, strFromU8 } from 'fflate'
-import type { MumoManifest, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
+import type { MumoManifest, MumoArtifactEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
 
 export interface MumoUnpackResult {
   manifest: MumoManifest
   mmeaf: string
   images: Map<string, Uint8Array>
+  artifactEntries: MumoArtifactEntry[]
+  /** Embedded artifact bytes keyed by stable Core artifact id. */
+  artifacts: Map<string, Uint8Array>
   /** Serialized JSON string for `TrackSetStore.loadJSON()`, or null if absent. */
   trackSetsJSON: string | null
   /** Detection buffers keyed by `"${trackSetId}/${trackId}"`. */
@@ -59,6 +62,13 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
     if (raw) images.set(entry.path, raw)
   }
 
+  const artifactEntries = manifest.artifacts ?? []
+  const artifacts = new Map<string, Uint8Array>()
+  for (const entry of artifactEntries) {
+    const raw = files[entry.path]
+    if (raw) artifacts.set(entry.id, raw)
+  }
+
   let trackSetsJSON: string | null = null
   if (manifest.trackSets) {
     const raw = files[manifest.trackSets]
@@ -91,5 +101,5 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
     if (raw) storeExtra = JSON.parse(strFromU8(raw)) as MumoStoreExtra
   }
 
-  return { manifest, mmeaf, images, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles, storeExtra }
+  return { manifest, mmeaf, images, artifactEntries, artifacts, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles, storeExtra }
 }

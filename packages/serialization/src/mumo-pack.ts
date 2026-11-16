@@ -1,11 +1,17 @@
 import { zipSync, strToU8 } from 'fflate'
-import type { MumoManifest, MumoImageEntry, MumoSpectrogramEntry, MumoTrackBufferEntry, MumoPitchEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
+import type { MumoManifest, MumoImageEntry, MumoArtifactEntry, MumoSpectrogramEntry, MumoTrackBufferEntry, MumoPitchEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
 
 export interface MumoImageInput {
   filename: string
   data: Uint8Array
   mediaTimeMs?: number
   label?: string
+}
+
+export interface MumoArtifactInput {
+  id: string
+  filename: string
+  data: Uint8Array
 }
 
 export interface MumoSpectrogramInput {
@@ -47,6 +53,7 @@ export interface MumoCVInput {
 export interface MumoPackInput {
   mmeaf: string
   images?: MumoImageInput[]
+  artifacts?: MumoArtifactInput[]
   spectrograms?: MumoSpectrogramInput[]
   mediaPaths?: string[]
   /**
@@ -86,6 +93,15 @@ export function packMumo(input: MumoPackInput): Uint8Array {
     if (img.mediaTimeMs !== undefined) entry.mediaTimeMs = img.mediaTimeMs
     if (img.label !== undefined) entry.label = img.label
     imageEntries.push(entry)
+  }
+
+  const artifactEntries: MumoArtifactEntry[] = []
+  let artifactIndex = 0
+  for (const artifact of input.artifacts ?? []) {
+    const basename = artifact.filename.replace(/\\/g, '/').split('/').pop() || 'artifact'
+    const path = `artifacts/${artifactIndex++}/${basename}`
+    files[path] = artifact.data
+    artifactEntries.push({ id: artifact.id, path })
   }
 
   const spectrogramEntries: MumoSpectrogramEntry[] = []
@@ -148,6 +164,7 @@ export function packMumo(input: MumoPackInput): Uint8Array {
     version: 1,
     mmeaf: mmeafPath,
     images: imageEntries,
+    ...(artifactEntries.length ? { artifacts: artifactEntries } : {}),
     spectrograms: spectrogramEntries,
     ...(cvEntries.length ? { cv: cvEntries } : {}),
     ...(storeExtraPath ? { storeExtra: storeExtraPath } : {}),

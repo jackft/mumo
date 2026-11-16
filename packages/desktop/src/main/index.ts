@@ -28,8 +28,20 @@ import { resolvePermalinkDoc, resolvePermalinkTime } from './collection-db.js'
 import { parsePermalink } from '@mumo/core'
 import { syncFolders } from './collection-sync.js'
 
+// registerSchemesAsPrivileged may only be called ONCE — a second call
+// replaces the first, so every privileged scheme must live in this array.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { supportFetchAPI: true, stream: true, corsEnabled: true, bypassCSP: true } },
+  // User plugins (ES modules dynamically import()ed by the renderer).
+  // `standard` is required for module-script loading (Chromium refuses ESM
+  // from non-standard schemes); `corsEnabled` + the handler's ACAO header
+  // because module scripts fetch in CORS mode and the production page
+  // origin is file:// (serialized Origin: null). Deliberately NOT
+  // bypassCSP: the renderer CSP instead names `plugin:` in script-src only,
+  // so the capability stays visible in the policy and scoped to scripts.
+  // Empirically verified (2026-11-11 spike): dynamic import works under
+  // the production CSP with exactly this privilege set.
+  { scheme: 'plugin', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ])
 
 function getIconPath(): string {
@@ -129,6 +141,12 @@ app.whenReady().then(() => {
   }
 
   protocol.handle('media', handleMediaRequest)
+  protocol.handle('plugin', handlePluginRequest)
+  // Seed the plugin allowlist from the persisted registry — plugins the
+  // user added in earlier sessions load again without any prompt.
+  void fsPromises.readFile(join(app.getPath('userData'), 'prefs.json'), 'utf-8')
+    .then(text => refreshPluginAllowlist(JSON.parse(text)))
+    .catch(() => { /* no prefs yet — allowlist stays empty */ })
   setupApplicationMenu()
 
   try {
@@ -212,6 +230,74 @@ async function handleMediaRequest(request: Request): Promise<Response> {
     },
   })
 }
+
+// --- User plugins (plugin:// scheme) ---
+//
+// The containment story for runtime-loaded plugin code: the renderer CSP
+// names `plugin:` in script-src, and THIS handler only ever serves files on
+// the allowlist below — i.e. files the user explicitly registered (Plugins…
+// dialog → prefs.json) or explicitly trusted via a project directory's
+// mumo.plugins.json (plugins:allow-env, granted per-directory in the
+// renderer). Anything else is a 403, so "a URL with the right scheme" is
+// never sufficient to execute code.
+const registeredPluginPaths = new Set<string>()
+
+/** Re-derive the persistent half of the allowlist from a prefs object —
+ *  called at startup and synchronously inside write-prefs, so there is no
+ *  window where a just-registered plugin's import races the prefs write. */
+function refreshPluginAllowlist(prefs: unknown): void {
+  const entries = (prefs as { plugins?: Array<{ path?: string }> } | null)?.plugins
+  if (!Array.isArray(entries)) return
+  for (const e of entries) {
+    if (typeof e?.path === 'string') registeredPluginPaths.add(resolve(e.path))
+  }
+}
+
+async function handlePluginRequest(request: Request): Promise<Response> {
+  const url = new URL(request.url)
+  const rawPath = decodeURIComponent(url.pathname)
+  const filePath = /^\/[A-Za-z]:/.test(rawPath) ? rawPath.slice(1) : rawPath
+  if (!registeredPluginPaths.has(resolve(filePath))) {
+    return new Response('plugin path not registered', { status: 403 })
+  }
+  try {
+    const body = await fsPromises.readFile(filePath)
+    return new Response(body, {
+      status: 200,
+      headers: {
+        // Strict MIME checking applies to module scripts; ACAO * because
+        // module fetches are CORS-mode and the file:// page's serialized
+        // Origin is null. no-store so Reload (?v= bust) always re-reads.
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+      },
+    })
+  } catch {
+    return new Response('Not found', { status: 404 })
+  }
+}
+
+/** Environment level: read a project directory's mumo.plugins.json (next to
+ *  the opened document). Scanning does NOT allowlist anything — the renderer
+ *  asks the user to trust the directory first, then calls plugins:allow-env. */
+ipcMain.handle('plugins:scan-env', async (_, dirPath: string) => {
+  try {
+    const manifestPath = join(dirPath, 'mumo.plugins.json')
+    const text = await fsPromises.readFile(manifestPath, 'utf-8')
+    const manifest = JSON.parse(text) as { plugins?: Array<{ name?: string; file?: string }> }
+    if (!Array.isArray(manifest.plugins)) return []
+    return manifest.plugins
+      .filter(p => typeof p?.file === 'string')
+      .map(p => ({ name: p.name ?? basename(p.file!), path: resolve(dirPath, p.file!) }))
+  } catch { return [] }
+})
+
+ipcMain.handle('plugins:allow-env', (_, paths: string[]) => {
+  for (const p of paths) {
+    if (typeof p === 'string') registeredPluginPaths.add(resolve(p))
+  }
+})
 
 ipcMain.handle('new-window', () => { createWindow() })
 
@@ -355,6 +441,9 @@ ipcMain.handle('read-prefs', async () => {
 })
 
 ipcMain.handle('write-prefs', async (_, prefs: unknown) => {
+  // Allowlist first (synchronous, in-memory) so a just-registered plugin's
+  // import can never race the disk write.
+  refreshPluginAllowlist(prefs)
   await fsPromises.writeFile(join(app.getPath('userData'), 'prefs.json'), JSON.stringify(prefs, null, 2), 'utf-8')
 })
 

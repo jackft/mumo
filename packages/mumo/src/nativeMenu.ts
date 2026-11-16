@@ -9,6 +9,7 @@ export type MenuAction =
   | 'view:toggleInspector' | 'view:collection'
   | 'tier:newTier'
   | 'type:lingTypes' | 'type:vocabs' | 'type:patternSchemas'
+  | 'plugins:manage'
   | 'collaborate:start'
   | 'help:shortcuts'
   | 'debug:showFps' | 'debug:decodeTiming' | 'debug:debugTray'
@@ -36,6 +37,8 @@ export const NATIVE_MENU_TEMPLATE: NativeMenuItem[] = [
       { label: 'Save template',   action: 'file:saveTemplate' },
       { type: 'separator' },
       { label: 'Language…',       action: 'file:setLanguage' },
+      { type: 'separator' },
+      { label: 'Plugins…',        action: 'plugins:manage' },
     ],
   },
   {

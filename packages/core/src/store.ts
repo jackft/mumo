@@ -5,13 +5,14 @@ import type {
   ID, AnnotationJSON, AnchorJSON, AnnotationFeatures,
   TierDefJSON, VocabularyJSON, LinguisticTypeJSON,
   MetricType, PatternSchemaJSON, PatternJSON,
-  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry, EntityJSON,
+  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry, EntityJSON, ArtifactJSON,
 } from './types.js'
-import { REL_MENTIONS } from './symbolic.js'
+import { REL_MENTIONS } from './mentions.js'
 export type { AnnotationFeatures }
 export type { SymbolDef }
 export type { ParticipantJSON }
 export type { EntityJSON }
+export type { ArtifactJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
 import type { TokenizeOpts } from './tokenize.js'
@@ -260,6 +261,10 @@ type StoreEvents = {
   'entity:update': [entity: EntityJSON]
   'entity:remove': [id: ID]
   'entities:changed': []
+  'artifact:add': [artifact: ArtifactJSON]
+  'artifact:update': [artifact: ArtifactJSON]
+  'artifact:remove': [id: ID]
+  'artifacts:changed': []
   'plugin-data:changed': [pluginId: string]
   'doc:change': [doc: PMNode]
   'token-times:changed': [ids: Set<ID>]
@@ -288,6 +293,31 @@ function removePatternFromTree(node: PatternGroupNode, patternId: ID): PatternGr
   return result
 }
 
+function isPlainPluginObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+}
+
+function pluginDataToJSON(value: unknown): unknown {
+  return value instanceof Y.AbstractType ? value.toJSON() : value
+}
+
+/** Mirrors an opaque JSON object into a nested collaborative map. Arrays and
+ * primitives remain atomic JSON values; object fields merge independently. */
+function syncPluginMap(target: Y.Map<unknown>, source: Record<string, unknown>): void {
+  for (const key of target.keys()) if (!(key in source)) target.delete(key)
+  for (const [key, value] of Object.entries(source)) {
+    if (!isPlainPluginObject(value)) {
+      target.set(key, value)
+      continue
+    }
+    const existing = target.get(key)
+    const child = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
+    syncPluginMap(child, value)
+    if (existing !== child) target.set(key, child)
+  }
+}
+
 // Store
 
 export class AnnotationStore extends TypedEmitter<StoreEvents> {
@@ -312,7 +342,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private yAnnotationLists: Y.Map<Y.Array<ID>>
   private yParticipants:    Y.Map<ParticipantJSON>
   private yEntities:        Y.Map<EntityJSON>
-  // Opaque plugin config blobs: key = pluginId, value = arbitrary JSON.
+  private yArtifacts:       Y.Map<ArtifactJSON>
+  // Opaque plugin config. Plain objects are represented as nested Y.Maps so
+  // independent plugin records/fields merge without core knowing the schema.
   private yPluginData:      Y.Map<unknown>
   private yConfig:          Y.Map<unknown>
 
@@ -349,6 +381,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this.yAnnotationLists = ydoc.getMap('annotationLists')
     this.yParticipants    = ydoc.getMap('participants')
     this.yEntities        = ydoc.getMap('entities')
+    this.yArtifacts       = ydoc.getMap('artifacts')
     this.yPluginData      = ydoc.getMap('pluginData')
     this.yConfig          = ydoc.getMap('config')
 
@@ -364,7 +397,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yLinguisticTypes, this.yPatternSchemas, this.yPatterns,
       this.yPatternSlots, this.yPatternNotes, this.yPatternGroups,
       this.ySuggestions, this.yBookmarks, this.yTokenTimes, this.yAnnotationLists, this.yParticipants,
-      this.yEntities, this.yPluginData,
+      this.yEntities, this.yArtifacts, this.yPluginData,
     ]
   }
 
@@ -730,9 +763,21 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.emit('entities:changed')
     })
 
-    this.yPluginData.observe((event, tr) => {
+    this._observeSimple(this.yArtifacts, {
+      add: 'artifact:add', update: 'artifact:update', remove: 'artifact:remove', changed: 'artifacts:changed',
+    })
+
+    this.yPluginData.observeDeep((events, tr) => {
       if (tr.origin === LOAD_ORIGIN) return
-      for (const pluginId of event.keysChanged) this.emit('plugin-data:changed', pluginId)
+      const pluginIds = new Set<string>()
+      for (const event of events) {
+        if (event.path.length > 0) {
+          pluginIds.add(String(event.path[0]))
+        } else if (event instanceof Y.YMapEvent) {
+          for (const key of event.keysChanged) pluginIds.add(String(key))
+        }
+      }
+      for (const pluginId of pluginIds) this.emit('plugin-data:changed', pluginId)
     })
 
     this.yTokenTimes.observe((event, tr) => {
@@ -1227,7 +1272,11 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   removeParticipant(id: ID): void {
     if (!this.yParticipants.has(id)) return
-    this.ydoc.transact(() => { this.yParticipants.delete(id) }, USER_ORIGIN)
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      this.yParticipants.delete(id)
+    }, USER_ORIGIN)
   }
 
   /** Set (or clear, with null) a participant's default audio channel. */
@@ -1288,12 +1337,18 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return out
   }
 
+  // A 'mentions' relation is DIRECTED: source = the mentioning annotation,
+  // target = the mentioned entity — the only direction every writer in the
+  // app uses (same convention as arg:<name> relations). These readers match
+  // that direction strictly, so a malformed/backwards relation surfaces as
+  // "no entity" instead of silently returning an entity id where an
+  // annotation id belongs (or vice versa).
+
   /** Entity referenced by a mention annotation (via a 'mentions' relation), if any. */
   entityFor(annId: ID): EntityJSON | undefined {
     for (const rel of this.relationsFor(annId)) {
-      if (rel.type !== REL_MENTIONS) continue
-      const other = rel.source === annId ? rel.target : rel.source
-      const ent = this.yEntities.get(other)
+      if (rel.type !== REL_MENTIONS || rel.source !== annId) continue
+      const ent = this.yEntities.get(rel.target)
       if (ent) return ent
     }
     return undefined
@@ -1302,8 +1357,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   /** Annotation IDs that mention the given entity (via 'mentions' relations). */
   mentionsOf(entityId: ID): ID[] {
     return this.relationsFor(entityId)
-      .filter(r => r.type === REL_MENTIONS)
-      .map(r => (r.source === entityId ? r.target : r.source))
+      .filter(r => r.type === REL_MENTIONS && r.target === entityId)
+      .map(r => r.source)
   }
 
   /** Every entity referenced by a mention annotation — entityFor's plural form,
@@ -1311,9 +1366,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   entitiesFor(annId: ID): EntityJSON[] {
     const out: EntityJSON[] = []
     for (const rel of this.relationsFor(annId)) {
-      if (rel.type !== REL_MENTIONS) continue
-      const other = rel.source === annId ? rel.target : rel.source
-      const ent = this.yEntities.get(other)
+      if (rel.type !== REL_MENTIONS || rel.source !== annId) continue
+      const ent = this.yEntities.get(rel.target)
       if (ent) out.push(ent)
     }
     return out
@@ -1322,24 +1376,83 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   /** Remove the 'mentions' relation (if any) linking an annotation to one specific entity. */
   unlinkEntity(annId: ID, entityId: ID): void {
     const rel = this.relationsFor(annId).find(r =>
-      r.type === REL_MENTIONS && (r.source === entityId || r.target === entityId))
+      r.type === REL_MENTIONS && r.source === annId && r.target === entityId)
     if (rel) this.removeRelation(rel.id)
+  }
+
+  // --- Artifacts ---
+
+  addArtifact(
+    name: string,
+    mimeType: string,
+    source: ArtifactJSON['source'] = { type: 'embedded' },
+    id: ID = newId(),
+  ): ArtifactJSON {
+    const artifact: ArtifactJSON = { id, name, mimeType, source }
+    this.ydoc.transact(() => { this.yArtifacts.set(id, artifact) }, USER_ORIGIN)
+    return artifact
+  }
+
+  updateArtifact(id: ID, patch: Partial<Omit<ArtifactJSON, 'id'>>): void {
+    const artifact = this.yArtifacts.get(id)
+    if (!artifact) return
+    this.ydoc.transact(() => { this.yArtifacts.set(id, { ...artifact, ...patch }) }, USER_ORIGIN)
+  }
+
+  /** Remove an artifact, relations to it, and anchors that would otherwise dangle. */
+  removeArtifact(id: ID): void {
+    if (!this.yArtifacts.has(id)) return
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    const anchored = this.allAnnotations().filter(ann =>
+      ann.anchors.some(a => a.type === 'artifact' && a.artifactId === id))
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      for (const ann of anchored) {
+        const anchors = ann.anchors.filter(a => a.type !== 'artifact' || a.artifactId !== id)
+        if (anchors.length === 0 && ann.type === 'artifact-grounding' && Object.keys(ann.features).length === 0) {
+          this._removeSingle(ann.id)
+        } else {
+          this.yAnnotations.set(ann.id, { ...ann, anchors })
+        }
+      }
+      this.yArtifacts.delete(id)
+    }, USER_ORIGIN)
+  }
+
+  getArtifact(id: ID): ArtifactJSON | undefined {
+    return this.yArtifacts.get(id)
+  }
+
+  allArtifacts(): ArtifactJSON[] {
+    return Array.from(this.yArtifacts.values())
   }
 
   // --- Plugin data (opaque, namespaced config blobs) ---
 
   getPluginData(pluginId: string): unknown {
-    return this.yPluginData.get(pluginId)
+    return pluginDataToJSON(this.yPluginData.get(pluginId))
   }
 
   setPluginData(pluginId: string, value: unknown): void {
-    this.ydoc.transact(() => { this.yPluginData.set(pluginId, value) }, USER_ORIGIN)
+    this.ydoc.transact(() => { this._setPluginDataValue(pluginId, value) }, USER_ORIGIN)
   }
 
   allPluginData(): Record<string, unknown> {
     const out: Record<string, unknown> = {}
-    for (const [k, v] of this.yPluginData) out[k] = v
+    for (const [k, v] of this.yPluginData) out[k] = pluginDataToJSON(v)
     return out
+  }
+
+  /** Must be called inside a transaction. */
+  private _setPluginDataValue(pluginId: string, value: unknown): void {
+    if (!isPlainPluginObject(value)) {
+      this.yPluginData.set(pluginId, value)
+      return
+    }
+    const existing = this.yPluginData.get(pluginId)
+    const target = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
+    syncPluginMap(target, value)
+    if (existing !== target) this.yPluginData.set(pluginId, target)
   }
 
   // --- Relations ---
@@ -1373,6 +1486,16 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       if (rel) result.push(rel)
     }
     return result
+  }
+
+  /** Directed relation inventory for deletion previews and schema-specific projections. */
+  relationsFrom(id: ID): Relation[] {
+    return this.relationsFor(id).filter(relation => relation.source === id)
+  }
+
+  /** Directed incoming links; unlike embedded JSON pointers, these are fully inspectable. */
+  relationsTo(id: ID): Relation[] {
+    return this.relationsFor(id).filter(relation => relation.target === id)
   }
 
   // --- Vocabularies ---
@@ -1809,6 +1932,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     bookmarks: Bookmark[]
     participants: ParticipantJSON[]
     entities: EntityJSON[]
+    artifacts: ArtifactJSON[]
     pluginData: Record<string, unknown>
     tokenTimes: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
@@ -1849,6 +1973,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       bookmarks: this.allBookmarks(),
       participants: this.allParticipants(),
       entities: this.allEntities(),
+      artifacts: this.allArtifacts(),
       pluginData: this.allPluginData(),
       tokenTimes,
       ...(tokenizerConfig ? { tokenizerConfig } : {}),
@@ -1865,6 +1990,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     bookmarks?: Bookmark[]
     participants?: ParticipantJSON[]
     entities?: EntityJSON[]
+    artifacts?: ArtifactJSON[]
     pluginData?: Record<string, unknown>
     tokenTimes?: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
@@ -1886,6 +2012,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yBookmarks.clear()
       this.yParticipants.clear()
       this.yEntities.clear()
+      this.yArtifacts.clear()
       this.yPluginData.clear()
       this.yTokenTimes.clear()
       this.yConfig.delete('tokenizerConfig')
@@ -1918,7 +2045,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       }
       for (const rel of data.relations ?? []) this.yRelations.set(rel.id, rel)
       for (const ent of data.entities ?? []) this.yEntities.set(ent.id, ent)
-      for (const [pid, blob] of Object.entries(data.pluginData ?? {})) this.yPluginData.set(pid, blob)
+      for (const artifact of data.artifacts ?? []) this.yArtifacts.set(artifact.id, artifact)
+      for (const [pid, blob] of Object.entries(data.pluginData ?? {})) this._setPluginDataValue(pid, blob)
       for (const [id, t] of Object.entries(data.tokenTimes ?? {})) this.yTokenTimes.set(id, t)
       // Load annotations in their given order and build ordered lists from that order.
       // toJSON emits annotations in list order so round-trips are stable.
