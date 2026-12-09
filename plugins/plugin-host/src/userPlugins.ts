@@ -1,10 +1,10 @@
 // Runtime-loadable user plugins (docs/design/symbolic-state.md §4.1's
 // 2026-11-11 callout; implementation of symbolic-state-implementation.md
 // §A3b's deferred path). A user plugin is ONE ES module file whose default
-// export is a factory `(mumo) => MumoPlugin` — NO imports allowed in the
-// module (bare specifiers can't resolve at runtime; everything a plugin
-// needs arrives through the frozen `mumo` runtime object below and through
-// `activate(ctx)`).
+// export is a MumoPlugin (or a function returning one). It may import the
+// modules the app offers — see pluginModules() below — and nothing else:
+// anything more is bundled into the file (pluginModules.ts explains how the
+// offered imports reach the app's own module instances).
 //
 // Trust model (v1, deliberate): plugins are full-trust local code the user
 // explicitly added — via the Plugins… dialog (machine level) or a TRUSTED
@@ -22,45 +22,28 @@
 // support ESM dynamic import under the renderer CSP, 2026-11-11 spike).
 
 import type { MumoPlugin } from '@mumo/plugin-api'
-import {
-  parseExpr, parseCell, unparseTerm,
-  evalTerm, evalWithScope, applyValue, evalCells,
-  buildEvalEnv, stateAtFromLanes, envAt,
-  valuesEqual, isTagged, isClosure, recordGet, SymbolicRuntimeError,
-  T, isTerm, termFreeNames,
-  INTERPRETATION_TYPE, REL_REALIZES, REL_PERFORMED_BY, REL_EXPRESSED_BY,
-  REL_SUPPORTED_BY, REL_CHALLENGED_BY, REL_AVAILABLE_TO,
-  FEATURE_TERM, FEATURE_SOURCE, FEATURE_NAME, FEATURE_EPISTEMIC_STATUS,
-  PROP_TERM,
-} from '@mumo/symbolic'
-import { MENTION_TYPE, REL_MENTIONS } from '@mumo/core'
+import * as pluginApi from '@mumo/plugin-api'
+import * as core from '@mumo/core'
+import * as symbolic from '@mumo/symbolic-parser'
+import { apiVersionMismatch } from './host.js'
+import { exportNamesOf, moduleShimSource, PLUGIN_MODULES_GLOBAL, rewritePluginImports } from './pluginModules.js'
 
-/** The `mumo` argument passed to every user plugin's factory — the app's
- *  blessed runtime surface. Selected term-calculus functions + core helpers
- *  and constants; NOT exposed (deliberately): StateMachines' own helpers
- *  (a plugin's internals aren't app API — the ~20-line event-collection
- *  convention is inlined in docs/plugins/example-plugin.js instead) and
- *  cross-plugin lane access (a plugin reading pluginHost.lanes() from
- *  inside its own lane provider would recurse; revisit if a real need
- *  appears). */
-export function buildPluginRuntime() {
-  return Object.freeze({
-    version: 1,
-    // term calculus (@mumo/symbolic)
-    parseExpr, parseCell, unparseTerm,
-    evalTerm, evalWithScope, applyValue, evalCells,
-    buildEvalEnv, stateAtFromLanes, envAt,
-    valuesEqual, isTagged, isClosure, recordGet, SymbolicRuntimeError,
-    T, isTerm, termFreeNames,
-    INTERPRETATION_TYPE, REL_REALIZES, REL_PERFORMED_BY, REL_EXPRESSED_BY,
-    REL_SUPPORTED_BY, REL_CHALLENGED_BY, REL_AVAILABLE_TO,
-    FEATURE_TERM, FEATURE_SOURCE, FEATURE_NAME, FEATURE_EPISTEMIC_STATUS,
-    PROP_TERM,
-    MENTION_TYPE, REL_MENTIONS,
-  })
+/** The modules a user plugin may import, by specifier — the app's own
+ *  instances. Whole packages, not a hand-picked list: a plugin is full-trust
+ *  code holding the document store already. What is safe to RELY on is the
+ *  plugin contract (@mumo/plugin-api, versioned by PLUGIN_API_VERSION); the
+ *  rest is the app's internals and can change. */
+export function pluginModules(): Record<string, object> {
+  return { '@mumo/plugin-api': pluginApi, '@mumo/core': core, '@mumo/symbolic-parser': symbolic }
 }
 
-export type MumoPluginRuntime = ReturnType<typeof buildPluginRuntime>
+/** Publish the offered modules where the shims find them; returns each
+ *  module's export names (what the desktop main process needs to write the
+ *  shims it serves). Idempotent. */
+export function installPluginModules(modules: Record<string, object> = pluginModules()): Record<string, string[]> {
+  ;(globalThis as Record<string, unknown>)[PLUGIN_MODULES_GLOBAL] = modules
+  return Object.fromEntries(Object.entries(modules).map(([specifier, moduleObject]) => [specifier, exportNamesOf(moduleObject)]))
+}
 
 /** One registered plugin. Machine-level entries persist in app prefs
  *  (desktop prefs.json / web localStorage 'mumolia:prefs'); web entries'
@@ -90,36 +73,53 @@ export interface UserPluginStatus {
   error?: string
 }
 
-/** Validates a dynamically-imported module as a user plugin and
- *  instantiates it. Every failure is a plain Error with a message meant for
- *  the Plugins dialog, not just a console. */
-export function validateUserPlugin(mod: unknown, runtime: MumoPluginRuntime): MumoPlugin {
-  const factory = (mod as { default?: unknown } | null)?.default
-  if (typeof factory !== 'function') {
-    throw new Error("a plugin module must `export default` a factory function `(mumo) => ({ id, activate })`")
-  }
-  let plugin: unknown
-  try {
-    plugin = factory(runtime)
-  } catch (e) {
-    throw new Error(`the plugin factory threw: ${(e as Error).message}`)
+/** Validates a dynamically-imported module as a user plugin. Every failure
+ *  is a plain Error with a message meant for the Plugins dialog, not just a
+ *  console. */
+export function validateUserPlugin(mod: unknown): MumoPlugin {
+  const exported = (mod as { default?: unknown } | null)?.default
+  let plugin: unknown = exported
+  if (typeof exported === 'function') {
+    try {
+      plugin = (exported as () => unknown)()
+    } catch (e) {
+      throw new Error(`the plugin's default export threw: ${(e as Error).message}`)
+    }
+  } else if (exported === null || typeof exported !== 'object') {
+    throw new Error("a plugin module must `export default` a plugin `{ id, apiVersion, activate }` (or a function returning one)")
   }
   const p = plugin as Partial<MumoPlugin> | null
   if (!p || typeof p !== 'object' || typeof p.id !== 'string' || p.id.length === 0) {
-    throw new Error("the factory must return an object with a non-empty string `id`")
+    throw new Error("a plugin needs a non-empty string `id`")
   }
   if (typeof p.activate !== 'function') {
     throw new Error(`plugin '${p.id}' has no activate(ctx) function`)
   }
+  const mismatch = apiVersionMismatch(p as { id: string; apiVersion?: unknown })
+  if (mismatch) throw new Error(mismatch)
   return p as MumoPlugin
 }
 
+const shimUrls = new Map<string, string>()
+
 /** Imports plugin SOURCE TEXT as an ES module via a blob URL — the web
- *  path (the web build has no CSP). A bare `import` inside the source fails
- *  module resolution here, which is the contract failing FAST with a clear
- *  error (surfaced in the dialog) rather than a silent misload. */
-export async function importFromSource(source: string): Promise<unknown> {
-  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+ *  path (the web build has no CSP). Its imports of offered modules are
+ *  pointed at blob-URL shims; any other import is an error with a clear
+ *  message (surfaced in the dialog). */
+export async function importFromSource(source: string, modules: Record<string, object> = pluginModules()): Promise<unknown> {
+  installPluginModules(modules)
+  const urlFor = (specifier: string): string | null => {
+    const moduleObject = modules[specifier]
+    if (!moduleObject) return null
+    let url = shimUrls.get(specifier)
+    if (!url) {
+      url = URL.createObjectURL(new Blob([moduleShimSource(specifier, exportNamesOf(moduleObject))], { type: 'text/javascript' }))
+      shimUrls.set(specifier, url)   // kept for the session: later plugins reuse it
+    }
+    return url
+  }
+  const rewritten = rewritePluginImports(source, urlFor, Object.keys(modules))
+  const url = URL.createObjectURL(new Blob([rewritten], { type: 'text/javascript' }))
   try {
     return await import(/* @vite-ignore */ url)
   } finally {
@@ -145,7 +145,6 @@ export interface PluginHostLike {
 
 export interface UserPluginManagerOpts {
   host: PluginHostLike
-  runtime: MumoPluginRuntime
   /** Platform-split dynamic import: desktop imports plugin://path?v=bust,
    *  web reads the stored source and blob-imports it. */
   importModule(entry: UserPluginEntry, bust: number): Promise<unknown>
@@ -265,9 +264,9 @@ export class UserPluginManager {
   private async _load(entry: UserPluginEntry, origin: 'machine' | 'env'): Promise<UserPluginStatus> {
     try {
       const mod = await this.opts.importModule(entry, this.bustByKey.get(entry.key) ?? 0)
-      const plugin = validateUserPlugin(mod, this.opts.runtime)
+      const plugin = validateUserPlugin(mod)
       // use() throws synchronously on a duplicate id (e.g. colliding with
-      // the built-in 'machines' or another user plugin)…
+      // the built-in 'state-machines' or another user plugin)…
       this.opts.host.use(plugin)
       // …but it SWALLOWS an activate() throw (crash containment: it logs
       // and fully self-deactivates) — so "did it actually activate" is an
@@ -291,7 +290,7 @@ export class UserPluginManager {
       state: 'error',
       ...(prev?.pluginId !== undefined ? { pluginId: prev.pluginId, pluginName: prev.pluginName } : {}),
       ...patch,
-    } as UserPluginStatus
+    }
     this.statusByKey.set(entry.key, status)
     this._emit()
     return status

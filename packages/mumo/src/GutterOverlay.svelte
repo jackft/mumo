@@ -551,7 +551,7 @@
     border-right: 1.5px solid black;
     border-top: 1.5px solid black;
     border-bottom: 1.5px solid black;
-    border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
     opacity: 0.18;
     cursor: pointer;
     transition: opacity 0.12s;
@@ -567,8 +567,8 @@
   .bracket.selected { opacity: 1 !important; }
   .bracket:hover    { opacity: 1 !important; }
 
-  .bracket.pattern-fill-target { opacity: 0.35; border-color: #2e7d32 !important; }
-  .bracket.pattern-fill-target:hover { opacity: 1 !important; background: #e8f5e9; }
+  .bracket.pattern-fill-target { opacity: 0.35; border-color: var(--color-success) !important; }
+  .bracket.pattern-fill-target:hover { opacity: 1 !important; background: var(--color-active-light); }
 
   /* Per-turn position mark (e.g. F with subscript "b" → Fb), centered on the member
      utterance row, in the text-ward part of its bracket column (clear of the spine name). */
@@ -610,12 +610,12 @@
     text-overflow: ellipsis;
     max-height: 100%;
     padding: 1px 0;
-    background: var(--color-bg-0, #fff);
+    background: var(--color-bg-0);
   }
 
   .line-note {
     position: absolute;
-    color: #aaa;
+    color: var(--color-text-placeholder);
     cursor: pointer;
     z-index: 6;
     display: flex;
@@ -625,7 +625,7 @@
     padding: 0;
     transition: color 0.1s;
   }
-  .line-note:hover { color: var(--color-text-1, #333); }
+  .line-note:hover { color: var(--color-text-1); }
 
   .note-count {
     position: absolute;
@@ -634,9 +634,9 @@
     font-size: 8px;
     font-weight: 700;
     line-height: 1;
-    background: #888;
-    color: #fff;
-    border-radius: var(--radius-md, 6px);
+    background: var(--color-text-light);
+    color: var(--color-on-accent);
+    border-radius: var(--radius-md);
     padding: 0 2px;
     min-width: 10px;
     text-align: center;
@@ -651,71 +651,13 @@
     pointer-events: none;
     opacity: 0.85;
   }
-
-  .note-popup-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay-panel, 1000);
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: default;
-  }
-
-  .note-popup {
-    position: fixed;
-    z-index: calc(var(--z-overlay-panel, 1000) + 1);
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: 5px;
-    box-shadow: 0 3px 10px rgba(0,0,0,0.14);
-    font-size: 0.8rem;
-    max-width: 280px;
-    min-width: 180px;
-    word-break: break-word;
-    color: var(--color-text-1, #222);
-    overflow: hidden;
-  }
-
-  .note-popup-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.3rem 0.5rem 0.3rem 0.65rem;
-    border-bottom: 1px solid var(--color-border-strong, #eee);
-    background: var(--color-bg-1, #f8f8f8);
-  }
-
-  .note-popup-title {
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--color-text-light, #888);
-  }
-
-  .note-popup-close {
-    background: none;
-    border: none;
-    padding: 0 2px;
-    font-size: 1rem;
-    line-height: 1;
-    color: var(--color-text-placeholder, #aaa);
-    cursor: pointer;
-    border-radius: var(--radius-xs, 3px);
-  }
-  .note-popup-close:hover { color: var(--color-text-1, #333); background: var(--color-bg-2, #eee); }
-
-  .note-popup-single {
-    padding: 0.1rem 0;
-  }
-  .note-popup-single:hover { background: var(--color-bg-2, #f5f5f5); }
+  .note-popup-single:hover { background: var(--color-bg-2); }
 
   .note-popup-item {
     padding: 0.3rem 0.65rem 0.3rem 0;
   }
   .note-popup-item--sep {
-    border-top: 1px solid var(--color-border-strong, #eee);
+    border-top: 1px solid var(--color-border-strong);
   }
 
   .note-popup-toggle {
@@ -729,22 +671,22 @@
     cursor: pointer;
     font: inherit;
     text-align: left;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
   }
-  .note-popup-toggle:hover { background: var(--color-bg-2, #f5f5f5); }
+  .note-popup-toggle:hover { background: var(--color-bg-2); }
 
   .note-popup-arrow {
-    font-size: 0.65rem;
-    color: var(--color-text-light, #888);
+    font-size: var(--font-2xs);
+    color: var(--color-text-light);
     flex-shrink: 0;
   }
 
   .note-popup-label {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
     padding: 0.3rem 0.65rem 0.1rem;
     display: block;
   }

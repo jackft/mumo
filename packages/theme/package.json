@@ -1,0 +1,13 @@
+{
+  "name": "@mumo/theme",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    "./base.css": "./src/base.css",
+    "./dialogs.css": "./src/dialogs.css",
+    "./components.css": "./src/components.css",
+    "./tabulator.css": "./src/tabulator.css"
+  }
+}

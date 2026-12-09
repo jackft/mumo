@@ -81,9 +81,9 @@
     const css = action === 'accept' ? [
       // Hide current text (including ::after colon) and overlay replacement via ::before.
       // ::before uses inset:0 + text-align:right to match the original right-aligned layout.
-      `[data-id="${id}"] .utt-participant { color: transparent !important; position: relative !important; background: #dcfce7 !important; outline-color: #16a34a !important; }`,
+      `[data-id="${id}"] .utt-participant { color: transparent !important; position: relative !important; background: var(--color-success-light) !important; outline-color: var(--color-success) !important; }`,
       `[data-id="${id}"] .utt-participant::after { color: transparent !important; }`,
-      `[data-id="${id}"] .utt-participant::before { content: "${p}:"; position: absolute; inset: 0; text-align: right; color: #15803d; }`,
+      `[data-id="${id}"] .utt-participant::before { content: "${p}:"; position: absolute; inset: 0; text-align: right; color: var(--color-success-text); }`,
     ] : [
       // Reject preview: suggestion goes away — remove yellow highlight
       `[data-id="${id}"] .utt-participant { background: transparent !important; outline: none !important; }`,
@@ -118,7 +118,7 @@
     const rules: string[] = []
     for (const uttId of next.keys()) {
       const esc = CSS.escape(uttId)
-      rules.push(`[data-id="${esc}"] .utt-participant { background: #fef9c3; outline: 1.5px solid #ca8a04; border-radius: var(--radius-2xs, 2px); cursor: pointer; }`)
+      rules.push(`[data-id="${esc}"] .utt-participant { background: var(--color-warn-light); outline: 1.5px solid var(--color-warn-border); border-radius: var(--radius-2xs); cursor: pointer; }`)
     }
     _getHighlightStyleEl().textContent = rules.join('\n')
   }
@@ -243,10 +243,10 @@
 <style>
   .sug-menu {
     position: fixed;
-    z-index: var(--z-popover, 500);
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-md, 4px);
+    z-index: var(--z-popover);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-menu);
     box-shadow: var(--shadow-menu-sm, 0 2px 8px rgba(0,0,0,0.15));
     padding: 3px 0;
     pointer-events: all;
@@ -263,24 +263,9 @@
   /* Flip: reverse row so buttons sit on the right edge above the cursor */
   .flip .sug-row { flex-direction: row-reverse; }
 
-  .sug-btn {
-    padding: 0 0.28rem;
-    border-radius: var(--radius-xs, 3px);
-    border: 1px solid;
-    background: none;
-    cursor: pointer;
-    font-size: 0.78rem;
-    line-height: 1.5;
-    flex-shrink: 0;
-  }
-  .sug-check { color: var(--color-active-dark, #15803d); border-color: var(--color-active, #00A08A); }
-  .sug-check:hover { background: var(--color-active-light, #E0F5F2); }
-  .sug-x { color: var(--color-danger, #FF0000); border-color: var(--color-danger, #FF0000); }
-  .sug-x:hover { background: var(--color-danger-light, #FFE8E8); }
-
   .sug-comment {
-    font-size: 0.82rem;
-    color: var(--color-text-1, #222);
+    font-size: var(--font-sm);
+    color: var(--color-text-1);
     padding: 0 0.25rem;
     max-width: 240px;
     overflow: hidden;

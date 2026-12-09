@@ -20,7 +20,7 @@ export { default as VideoTileLayout } from './VideoTileLayout.svelte'
 export { default as LinkedMediaDlg } from './LinkedMediaDlg.svelte'
 export type { MediaEntry } from './linked-media-types.js'
 
-export { VideoRenderer } from './VideoRenderer.js'
+export { VideoRenderer, SecondaryVideoOutput } from './VideoRenderer.js'
 export { PlayerController } from './PlayerController.js'
 export { FrameNumberPlugin } from './plugins/video/FrameNumberPlugin.js'
 export { DecodeDebugPlugin } from './plugins/video/DecodeDebugPlugin.js'

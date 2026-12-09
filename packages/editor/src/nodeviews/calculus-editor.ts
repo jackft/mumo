@@ -1,7 +1,7 @@
 // A small embedded CodeMirror editor for authoring/editing a calculus term
 // in place of the single-line `contentEditable` span — multi-line, with
 // real JS syntax highlighting. The surface syntax IS JavaScript
-// (js-expr-parser.ts, @mumo/symbolic) now, so @codemirror/lang-javascript's
+// (js-expr-parser.ts, @mumo/symbolic-parser) now, so @codemirror/lang-javascript's
 // own grammar covers highlighting/bracket-matching/indentation directly —
 // no host callback needed here, unlike the calculus's own custom grammar
 // this replaced (the editor package stays just as host-agnostic, it simply
@@ -49,7 +49,7 @@ export function createCalculusEditorView(opts: CalculusEditorOptions): EditorVie
     bracketMatching(),
     EditorView.lineWrapping,
     EditorView.theme({
-      '&': { fontFamily: 'var(--font-logic, "CMU Typewriter Text", ui-monospace, monospace)', fontSize: '10.5px' },
+      '&': { fontFamily: 'var(--font-logic)', fontSize: 'inherit' },  // the host sets the size
       '&.cm-focused': { outline: 'none' },
       '.cm-content': { padding: '2px 4px', minWidth: '40px' },
       '.cm-scroller': { overflow: 'visible', fontFamily: 'inherit' },

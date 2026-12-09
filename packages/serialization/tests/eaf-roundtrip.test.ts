@@ -347,7 +347,7 @@ describe('XSD validation (EAF 3.0)', () => {
     validateEAF(emitEAF(doc, store))
   })
 
-  const aclewFixture = join(fixturesDir, '011_42M_JOINT_C2_MIN1.ACLEW.eaf')
+  const aclewFixture = join(fixturesDir, 'VanFJ11-0GS0.eaf')
   it.skipIf(!existsSync(aclewFixture))('real ACLEW fixture file is valid', () => {
     validateEAF(readFileSync(aclewFixture, 'utf-8'))
   })

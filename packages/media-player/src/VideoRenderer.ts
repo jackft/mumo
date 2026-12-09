@@ -85,6 +85,7 @@ export class VideoRenderer {
 
   private _plugins = new Map<string, VideoPlugin>()
   private _resizeObserver: ResizeObserver | null = null
+  private _secondaries: SecondaryVideoOutput[] = []
 
   // Zoom/pan state
   private _zoom = 1
@@ -262,11 +263,49 @@ export class VideoRenderer {
   }
 
   addPlugin(plugin: VideoPlugin): void {
+    if (this._plugins.has(plugin.id)) {
+      console.warn(`[VideoRenderer] addPlugin: a plugin with id "${plugin.id}" is already attached — it will be silently replaced. Pass a unique id to this plugin's constructor if you meant to attach a second instance.`)
+    }
     this._plugins.set(plugin.id, plugin)
     if (this.videoWidth > 0) plugin.onAttach(this)
   }
 
+  /**
+   * A second, independent display surface — its own canvas, Pixi app, zoom/
+   * pan, and plugin list — that reads from THIS renderer's decoded frame
+   * buffer instead of running its own WebCodecs decode pipeline. One decode,
+   * N displays: useful for side-by-side views of the same video (e.g.
+   * tracking-fixer's raw/clean panes) where decoding the same 4K stream
+   * twice would otherwise double the CPU cost for no benefit — the two
+   * views only need different OVERLAYS (different plugins), not different
+   * decoded pixels.
+   */
+  async attachSecondary(canvas: HTMLCanvasElement): Promise<SecondaryVideoOutput> {
+    const out = new SecondaryVideoOutput(canvas, this._drawCanvas, this._dpr, () => ({ width: this.videoWidth, height: this.videoHeight }))
+    await out.init()
+    if (this.videoWidth > 0) out.refit()
+    this._secondaries.push(out)
+    return out
+  }
+
+  detachSecondary(out: SecondaryVideoOutput): void {
+    const i = this._secondaries.indexOf(out)
+    if (i !== -1) this._secondaries.splice(i, 1)
+    out.dispose()
+  }
+
   getPlugin(id: string): VideoPlugin | undefined { return this._plugins.get(id) }
+
+  /**
+   * The frame number / global timestamp actually painted to the canvas right
+   * now — as opposed to a wall-clock playback-time estimate, which can run
+   * ahead of it whenever decode lags behind real time. Callers that drive
+   * per-frame UI state (e.g. PlayerController's onTimeUpdate) should report
+   * these, not a time-based estimate, so that UI never shows data for a
+   * frame that hasn't actually been decoded and drawn yet.
+   */
+  get currentFrameNum(): number { return this._currentFrame ? Math.floor(this._currentFrame.timestamp * this.framerate) : 0 }
+  get currentTimestamp(): number { return this._currentFrame ? this._currentFrame.timestamp + this.offset : 0 }
 
   /** Returns the pool canvas holding the current decoded video frame (kept alive until next frame). */
   getRawCanvas(): HTMLCanvasElement | null {
@@ -355,6 +394,7 @@ export class VideoRenderer {
     this._refit()
     this.resetView()
     for (const plugin of this._plugins.values()) plugin.onAttach(this)
+    for (const sec of this._secondaries) { sec.refit(); sec.notifyVideoReady() }
   }
 
   /** Recalculate canvas size to fit the video within its container. */
@@ -364,6 +404,12 @@ export class VideoRenderer {
     if (!this.videoWidth || !this.videoHeight) return
     const cw = this._canvas.parentElement?.clientWidth  ?? 640
     const ch = this._canvas.parentElement?.clientHeight ?? 360
+    // A zero-size container means this canvas is currently display:none'd
+    // (e.g. a hidden pane in a single-view toggle), not that the user
+    // actually wants a zero-size video — skip, rather than shrinking
+    // _drawCanvas (the buffer every attached secondary's own CanvasSource
+    // wraps too) to 0x0 and blanking a still-visible secondary along with it.
+    if (!cw || !ch) return
     const scale = Math.min(cw / this.videoWidth, ch / this.videoHeight)
     const dw = Math.round(this.videoWidth  * scale)
     const dh = Math.round(this.videoHeight * scale)
@@ -380,6 +426,10 @@ export class VideoRenderer {
         this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._drawCanvas, scaleMode: 'nearest' }) })
         this._sprite.texture = this._texture
       }
+      // _drawCanvas just got its .width/.height reassigned (which clears its
+      // content) — every secondary's own CanvasSource wraps that same canvas
+      // element, so their textures need recreating too, not just resizing.
+      for (const sec of this._secondaries) sec.recreateTexture()
     }
     this._app?.renderer.resize(dw, dh)
     if (this._sprite) this._sprite.scale.set(1 / this._dpr)
@@ -527,6 +577,13 @@ export class VideoRenderer {
     this._drawCtx.restore()
     this._texture?.source.update()
     this._app?.renderer.render(this._app.stage)
+    // None of the plugins that exist today draw directly via the 2D ctx
+    // (only the debug-only FrameNumberPlugin/DecodeDebugPlugin do, and
+    // neither is used alongside a secondary view) — sharing the same ctx
+    // reference here is safe for the plugin set this was built for, but a
+    // future ctx-drawing plugin on a secondary would paint onto the SHARED
+    // canvas and leak onto the primary too.
+    for (const sec of this._secondaries) sec.onFrameUpdated(frameNum, wc.timestamp, this._drawCtx)
   }
 
   // Audio
@@ -776,6 +833,262 @@ export class VideoRenderer {
     this._app = null
     this._input?.dispose(); this._input = null
     this._videoSink = null; this._audioSink = null
+    for (const sec of this._secondaries) sec.dispose()
+    this._secondaries = []
+  }
+}
+
+/**
+ * A second Pixi display surface attached via VideoRenderer.attachSecondary()
+ * — same shared decoded-frame canvas, independent plugins/zoom/pan/resize.
+ * Implements the same renderer-shaped surface VideoPlugin implementations
+ * already expect (stage, videoWidth/Height, displayWidth/Height,
+ * addPlugin/removePlugin/getPlugin, requestRender, resetView,
+ * clientToDisplay, zoom/panX/panY/isPanning), so existing plugins (written
+ * against VideoRenderer) work against this unmodified — see the `as unknown
+ * as VideoRenderer` casts below, which exist only to satisfy that shared
+ * interface's parameter type, not because this IS a VideoRenderer.
+ */
+export class SecondaryVideoOutput {
+  private _canvas: HTMLCanvasElement
+  private _dpr: number
+  private _sharedDrawCanvas: HTMLCanvasElement
+  private _getVideoDims: () => { width: number; height: number }
+  private _app: PIXI.Application | null = null
+  private _texture: PIXI.Texture | null = null
+  private _sprite: PIXI.Sprite | null = null
+  private _plugins = new Map<string, VideoPlugin>()
+  private _resizeObserver: ResizeObserver | null = null
+  // Last frame pushed via onFrameUpdated — replayed by redrawCurrent() so a
+  // resize that lands AFTER this output's own container finally gets a real
+  // (non-zero) size can repaint plugins with the now-correct displayWidth/
+  // Height, instead of leaving them stuck with whatever (possibly zero, or
+  // the init()-time 640x360 fallback) size was in effect the first time a
+  // frame happened to arrive — see redrawCurrent()'s doc comment.
+  private _lastFrameNum: number | null = null
+  private _lastTimestampSec = 0
+  private _lastCtx: CanvasRenderingContext2D | null = null
+
+  displayWidth = 0
+  displayHeight = 0
+
+  private _zoom = 1
+  private _panX = 0
+  private _panY = 0
+  private _panActive = false
+  private _panStartX = 0
+  private _panStartY = 0
+  private _panOriginX = 0
+  private _panOriginY = 0
+
+  private readonly _onWheel:       (e: WheelEvent)  => void
+  private readonly _onPointerDown: (e: PointerEvent) => void
+  private readonly _onPointerMove: (e: PointerEvent) => void
+  private readonly _onPointerUp:   (e: PointerEvent) => void
+
+  get zoom():       number  { return this._zoom }
+  get panX():       number  { return this._panX }
+  get panY():       number  { return this._panY }
+  get isPanning():  boolean { return this._panActive }
+  get videoWidth():  number { return this._getVideoDims().width }
+  get videoHeight(): number { return this._getVideoDims().height }
+  get stage(): PIXI.Container { return this._app!.stage }
+  get canvas(): HTMLCanvasElement { return this._canvas }
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    sharedDrawCanvas: HTMLCanvasElement,
+    dpr: number,
+    getVideoDims: () => { width: number; height: number },
+  ) {
+    this._canvas = canvas
+    this._sharedDrawCanvas = sharedDrawCanvas
+    this._dpr = dpr
+    this._getVideoDims = getVideoDims
+
+    // Zoom/pan/resize below mirrors VideoRenderer's own — same UX (ctrl+scroll
+    // to zoom at cursor, ctrl+drag to pan) on either display surface.
+    this._onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault()
+        const rect = this._canvas.getBoundingClientRect()
+        this._zoomAt(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.15 : 1 / 1.15)
+        return
+      }
+      if (this._zoom <= 1) return
+      e.preventDefault()
+      if (e.shiftKey) this._panX -= e.deltaY
+      else this._panY -= e.deltaY
+      this._clampPan()
+      this._applyViewTransform()
+    }
+    this._onPointerDown = (e: PointerEvent) => {
+      if (!e.ctrlKey || e.button !== 0) return
+      e.preventDefault()
+      this._panActive  = true
+      this._panStartX  = e.clientX; this._panStartY = e.clientY
+      this._panOriginX = this._panX; this._panOriginY = this._panY
+      this._canvas.setPointerCapture(e.pointerId)
+    }
+    this._onPointerMove = (e: PointerEvent) => {
+      if (!this._panActive) return
+      this._panX = this._panOriginX + (e.clientX - this._panStartX)
+      this._panY = this._panOriginY + (e.clientY - this._panStartY)
+      this._clampPan()
+      this._applyViewTransform()
+    }
+    this._onPointerUp = (e: PointerEvent) => {
+      if (!this._panActive) return
+      this._panActive = false
+      try { this._canvas.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    this._canvas.addEventListener('wheel', this._onWheel, { passive: false })
+    this._canvas.addEventListener('pointerdown', this._onPointerDown)
+    this._canvas.addEventListener('pointermove', this._onPointerMove)
+    this._canvas.addEventListener('pointerup', this._onPointerUp)
+
+    this._resizeObserver = new ResizeObserver(() => {
+      this.refit()
+      this.redrawCurrent()
+    })
+    const parent = canvas.parentElement
+    if (parent) this._resizeObserver.observe(parent)
+  }
+
+  async init(): Promise<void> {
+    this._app = new PIXI.Application()
+    await this._app.init({
+      canvas: this._canvas,
+      width: this._canvas.clientWidth || 640,
+      height: this._canvas.clientHeight || 360,
+      background: 0x111111,
+      antialias: true,
+      autoStart: false,
+      resolution: this._dpr,
+      autoDensity: true,
+    })
+    this._app.ticker.stop()
+    this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._sharedDrawCanvas, scaleMode: 'nearest' }) })
+    this._sprite  = new PIXI.Sprite(this._texture)
+    this._sprite.scale.set(1 / this._dpr)
+    this._app.stage.addChild(this._sprite)
+  }
+
+  addPlugin(plugin: VideoPlugin): void {
+    if (this._plugins.has(plugin.id)) {
+      console.warn(`[SecondaryVideoOutput] addPlugin: a plugin with id "${plugin.id}" is already attached — it will be silently replaced. Pass a unique id to this plugin's constructor if you meant to attach a second instance.`)
+    }
+    this._plugins.set(plugin.id, plugin)
+    if (this._getVideoDims().width > 0) plugin.onAttach(this as unknown as VideoRenderer)
+  }
+
+  removePlugin(id: string): void {
+    const plugin = this._plugins.get(id)
+    if (!plugin) return
+    this._plugins.delete(id)
+    plugin.onDetach(this as unknown as VideoRenderer)
+  }
+
+  getPlugin(id: string): VideoPlugin | undefined { return this._plugins.get(id) }
+
+  requestRender(): void { this._app?.renderer.render(this._app.stage) }
+
+  resetView(): void {
+    this._zoom = 1; this._panX = 0; this._panY = 0
+    this._applyViewTransform()
+  }
+
+  clientToDisplay(clientX: number, clientY: number): [number, number] {
+    const r = this._canvas.getBoundingClientRect()
+    return [(clientX - r.left - this._panX) / this._zoom, (clientY - r.top - this._panY) / this._zoom]
+  }
+
+  private _clampPan(): void {
+    const minPanX = this.displayWidth  * (1 - this._zoom)
+    const minPanY = this.displayHeight * (1 - this._zoom)
+    this._panX = Math.min(0, Math.max(minPanX, this._panX))
+    this._panY = Math.min(0, Math.max(minPanY, this._panY))
+  }
+
+  private _zoomAt(cx: number, cy: number, factor: number): void {
+    const newZoom = Math.max(1, Math.min(20, this._zoom * factor))
+    if (newZoom === this._zoom) return
+    this._panX = cx - (cx - this._panX) * (newZoom / this._zoom)
+    this._panY = cy - (cy - this._panY) * (newZoom / this._zoom)
+    this._zoom = newZoom
+    if (this._zoom === 1) { this._panX = 0; this._panY = 0 } else { this._clampPan() }
+    this._applyViewTransform()
+  }
+
+  private _applyViewTransform(): void {
+    if (!this._app) return
+    this._app.stage.scale.set(this._zoom)
+    this._app.stage.position.set(this._panX, this._panY)
+    this._app.renderer.render(this._app.stage)
+  }
+
+  /** Recompute display size to fit this surface's own container — independent of the primary's. */
+  refit(): void {
+    const { width: vw, height: vh } = this._getVideoDims()
+    if (!vw || !vh || !this._app) return
+    const cw = this._canvas.parentElement?.clientWidth  ?? 640
+    const ch = this._canvas.parentElement?.clientHeight ?? 360
+    // Same reasoning as VideoRenderer._refit(): a zero-size container means
+    // display:none'd, not "resize to zero" — this output doesn't touch the
+    // shared buffer, but still shouldn't resize its OWN renderer to 0x0
+    // (which would need re-fitting once un-hidden rather than just working).
+    if (!cw || !ch) return
+    const scale = Math.min(cw / vw, ch / vh)
+    this.displayWidth  = Math.round(vw * scale)
+    this.displayHeight = Math.round(vh * scale)
+    this._app.renderer.resize(this.displayWidth, this.displayHeight)
+    if (this._sprite) this._sprite.scale.set(1 / this._dpr)
+    if (this._zoom > 1) { this._clampPan(); this._applyViewTransform() }
+  }
+
+  /** The shared draw canvas was resized (its .width/.height reassigned, clearing it) — rewrap it. */
+  recreateTexture(): void {
+    if (!this._sprite) return
+    this._texture?.destroy(true)
+    this._texture = new PIXI.Texture({ source: new PIXI.CanvasSource({ resource: this._sharedDrawCanvas, scaleMode: 'nearest' }) })
+    this._sprite.texture = this._texture
+  }
+
+  /** Replays the last frame pushed via onFrameUpdated — see the _lastFrameNum/_lastTimestampSec/_lastCtx doc comment above. No-op if no frame has arrived yet. */
+  redrawCurrent(): void {
+    if (this._lastCtx) this.onFrameUpdated(this._lastFrameNum!, this._lastTimestampSec, this._lastCtx)
+  }
+
+  /** Called once by the owning VideoRenderer's load() when video dimensions first become known — mirrors its own deferred-attach discipline (addPlugin() before that point just queues; this is what actually fires onAttach). */
+  notifyVideoReady(): void {
+    for (const plugin of this._plugins.values()) plugin.onAttach(this as unknown as VideoRenderer)
+  }
+
+  /** Called by the owning VideoRenderer after it updates the shared draw canvas for a new decoded frame. */
+  onFrameUpdated(frameNum: number, timestampSec: number, ctx: CanvasRenderingContext2D): void {
+    this._lastFrameNum = frameNum
+    this._lastTimestampSec = timestampSec
+    this._lastCtx = ctx
+    for (const plugin of this._plugins.values()) plugin.onFrame(this as unknown as VideoRenderer, frameNum, timestampSec, ctx)
+    this._texture?.source.update()
+    this._app?.renderer.render(this._app.stage)
+  }
+
+  dispose(): void {
+    this._canvas.removeEventListener('wheel', this._onWheel)
+    this._canvas.removeEventListener('pointerdown', this._onPointerDown)
+    this._canvas.removeEventListener('pointermove', this._onPointerMove)
+    this._canvas.removeEventListener('pointerup', this._onPointerUp)
+    this._resizeObserver?.disconnect()
+    this._resizeObserver = null
+    for (const plugin of this._plugins.values()) plugin.onDetach(this as unknown as VideoRenderer)
+    this._plugins.clear()
+    this._sprite?.destroy()
+    this._sprite = null
+    this._texture?.destroy(true)
+    this._texture = null
+    this._app?.destroy(false)
+    this._app = null
   }
 }
 

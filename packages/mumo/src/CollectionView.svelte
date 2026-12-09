@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { desktopApi } from './desktopApi.js'
   import { buildPermalink, docKeyForPath } from '@mumo/core'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import type { PermalinkRefType } from '@mumo/core'
@@ -10,6 +11,10 @@
     CollectionAnnotation, AnnotationSearchResult, TierRelation, TierOverlapQuery, TierOverlapHit, TierOverlapSearchResult,
     AnnCondition, CompositeAnnQuery, CollectionDef, CollectionItem,
   } from './collectionTypes.js'
+  import { participantAttr, parseParticipantRef } from './collectionTypes.js'
+  import type { ParticipantFacets } from './collectionTypes.js'
+  import { collectionItemsToCsv, csvFileName, resultsToCsv, type FetchedResults } from './collectionExport.js'
+  import { notify } from './ask.svelte.js'
 
   let {
     onOpenBookmark,
@@ -31,40 +36,7 @@
     appIconUrl?: string
   } = $props()
 
-  type ElectronAPI = {
-    collectionGetFolders(): Promise<unknown>
-    collectionGetFolderDocuments(): Promise<unknown>
-    collectionSync(): Promise<unknown>
-    collectionSearch(q: unknown): Promise<unknown>
-    collectionSearchUtterances(q: unknown): Promise<unknown>
-    collectionSearchPatterns(q: unknown): Promise<unknown>
-    collectionSearchSequences(q: unknown): Promise<unknown>
-    collectionSearchUtterancesComposite(q: unknown): Promise<unknown>
-    collectionGetMetricFacets(schemaName: string): Promise<unknown>
-    collectionGetSlotNames(schemaName?: string): Promise<unknown>
-    collectionSavedQueriesList(): Promise<unknown>
-    collectionSavedQueriesSave(name: string, queryJson: string): Promise<unknown>
-    collectionSavedQueriesDelete(id: number): Promise<unknown>
-    collectionSearchAnnotations(q: unknown): Promise<unknown>
-    collectionSearchTierOverlaps(q: unknown): Promise<unknown>
-    collectionGetTierNames(): Promise<unknown>
-    collectionSearchAnnotationsComposite(q: unknown): Promise<unknown>
-    collectionSetsList(): Promise<unknown>
-    collectionSetsCreate(name: string): Promise<unknown>
-    collectionSetsDelete(id: number): Promise<unknown>
-    collectionSetsAddItem(collectionId: number, item: unknown): Promise<unknown>
-    collectionSetsItems(collectionId: number): Promise<unknown>
-    collectionSetsRemoveItem(itemId: number): Promise<unknown>
-    collectionOpenPermalink(link: string): Promise<unknown>
-    collectionGetSpeakers(): Promise<unknown>
-    collectionGetSchemaNames(): Promise<unknown>
-    collectionAddFolder(): Promise<unknown>
-    collectionRemoveFolder(path: string): Promise<unknown>
-  }
-  const isElectron = typeof window !== 'undefined' && !!(window as unknown as Record<string, unknown>)['electronAPI']
-  const api: ElectronAPI | null = isElectron
-    ? (window as unknown as { electronAPI: ElectronAPI }).electronAPI
-    : null
+  const api = desktopApi()
 
   // Tree state
   let folders         = $state<string[]>([])
@@ -111,7 +83,7 @@
 
   async function ensureSlotNames(schemaName: string) {
     if (!api || schemaName in slotNameCache) return
-    const names = await api.collectionGetSlotNames(schemaName || undefined) as string[]
+    const names = await api.collectionGetSlotNames(schemaName || undefined)
     slotNameCache = { ...slotNameCache, [schemaName]: names }
   }
 
@@ -138,7 +110,7 @@
 
   async function loadMetricFacets(schemaName: string) {
     if (!api || !schemaName) { metricFacets = []; metricSel = {}; return }
-    metricFacets = await api.collectionGetMetricFacets(schemaName) as MetricFacet[]
+    metricFacets = await api.collectionGetMetricFacets(schemaName)
     metricSel = {}
   }
 
@@ -148,7 +120,7 @@
 
   async function loadSavedQueries() {
     if (!api) return
-    savedQueries = await api.collectionSavedQueriesList() as SavedQuery[]
+    savedQueries = await api.collectionSavedQueriesList()
   }
 
   interface SavedState {
@@ -161,6 +133,9 @@
     selectedSpeakerB: string
     selectedSchema: string
     metricSel: Record<string, string>
+    partSlot?: string
+    partSpeaker?: string
+    selectedCode?: string
     filtersOpen: boolean
     filterGroups: FilterRow[][]
     selectedFolder: string | null
@@ -181,6 +156,7 @@
       resultKind, searchText, advancedOpen, searchTextB, withinUtts,
       selectedSpeaker, selectedSpeakerB, selectedSchema,
       metricSel: { ...metricSel },
+      partSlot, partSpeaker, selectedCode,
       filtersOpen,
       filterGroups: filterGroups.map(g => g.map(r => ({ ...r }))),
       selectedFolder, selectedDoc,
@@ -209,6 +185,10 @@
     selectedSpeaker  = st.selectedSpeaker
     selectedSpeakerB = st.selectedSpeakerB
     selectedSchema   = st.selectedSchema
+    partSlot         = st.partSlot ?? ''
+    partSpeaker      = st.partSpeaker ?? ''
+    selectedCode     = st.selectedCode ?? ''
+    if (st.selectedSchema) void ensureSlotNames(st.selectedSchema)
     filtersOpen      = st.filtersOpen
     filterGroups     = st.filterGroups.length > 0 ? st.filterGroups : [[blankRow()]]
     selectedFolder   = st.selectedFolder
@@ -240,10 +220,18 @@
 
   // Facets
   let speakerOptions = $state<string[]>([])
+  // What participants can also be picked by: role, age, … as documents record them
+  let participantAttrs = $state<ParticipantFacets['attrs']>([])
   let schemaOptions  = $state<string[]>([])
   let tierOptions    = $state<string[]>([])
   let selectedSpeaker = $state<string>('')   // '' = all
   let selectedSchema  = $state<string>('')   // '' = all
+  // Patterns: who speaks one named part of the pattern (e.g. the initiation)
+  let partSlot    = $state<string>('')
+  let partSpeaker = $state<string>('')
+  // Bookmarks: the code a bookmark was given
+  let codeOptions  = $state<string[]>([])
+  let selectedCode = $state<string>('')
   let selectedTier    = $state<string>('')   // '' = all
 
   // Cross-tier overlap search (annotations tab, ELAN multiple-layer style)
@@ -338,7 +326,7 @@
 
   async function loadCollections() {
     if (!api) return
-    collections = await api.collectionSetsList() as CollectionDef[]
+    collections = await api.collectionSetsList()
   }
 
   async function addToCollection(collectionId: number) {
@@ -353,7 +341,7 @@
 
   async function addToNewCollection() {
     if (!api || !addingItem || !newCollectionName.trim()) return
-    const id = await api.collectionSetsCreate(newCollectionName.trim()) as number
+    const id = await api.collectionSetsCreate(newCollectionName.trim())
     newCollectionName = ''
     await addToCollection(id)
     activeCollectionId = id
@@ -362,7 +350,7 @@
   async function openCollection(c: CollectionDef) {
     if (!api) return
     viewingCollection = c
-    collectionItems = await api.collectionSetsItems(c.id) as CollectionItem[]
+    collectionItems = await api.collectionSetsItems(c.id)
   }
 
   async function removeCollection(id: number) {
@@ -399,7 +387,7 @@
   async function commitCreateCollection() {
     const name = creatingCollectionName.trim()
     if (!api || !name) { creatingCollection = false; return }
-    const id = await api.collectionSetsCreate(name) as number
+    const id = await api.collectionSetsCreate(name)
     creatingCollection = false
     creatingCollectionName = ''
     await loadCollections()
@@ -448,7 +436,7 @@
   let pasteFailed = $state(false)
   async function goToLink() {
     if (!api || !pasteLink.trim()) return
-    const ok = await api.collectionOpenPermalink(pasteLink.trim()) as boolean
+    const ok = await api.collectionOpenPermalink(pasteLink.trim())
     pasteFailed = !ok
     if (ok) pasteLink = ''
     else setTimeout(() => pasteFailed = false, 2000)
@@ -469,8 +457,8 @@
 
   async function load() {
     if (!api) return
-    folders    = await api.collectionGetFolders() as string[]
-    folderDocs = await api.collectionGetFolderDocuments() as FolderDocument[]
+    folders    = await api.collectionGetFolders()
+    folderDocs = await api.collectionGetFolderDocuments()
     expandedFolders = new Set(folders)
     await loadFacets()
     await loadSavedQueries()
@@ -493,9 +481,12 @@
 
   async function loadFacets() {
     if (!api) return
-    speakerOptions = await api.collectionGetSpeakers() as string[]
-    schemaOptions  = await api.collectionGetSchemaNames() as string[]
-    tierOptions    = await api.collectionGetTierNames() as string[]
+    const facets = await api.collectionGetParticipantFacets()
+    speakerOptions = facets.labels
+    participantAttrs = facets.attrs
+    schemaOptions  = await api.collectionGetSchemaNames()
+    codeOptions    = await api.collectionGetCodes()
+    tierOptions    = await api.collectionGetTierNames()
   }
 
   async function syncInBackground() {
@@ -507,8 +498,8 @@
         ? `Updated ${res.updated} file${res.updated !== 1 ? 's' : ''}`
         : ''
       if (res.updated > 0 || res.removed > 0) {
-        folders    = await api.collectionGetFolders() as string[]
-        folderDocs = await api.collectionGetFolderDocuments() as FolderDocument[]
+        folders    = await api.collectionGetFolders()
+        folderDocs = await api.collectionGetFolderDocuments()
         await loadFacets()
         await runSearch()
       }
@@ -551,9 +542,9 @@
   // Monotonic request id: a stale (slower) response must never overwrite a newer one
   let _searchReq = 0
 
-  async function runSearch() {
-    if (!api) return
-    const req = ++_searchReq
+  /** Run the query the controls describe, for one window of its results. */
+  async function fetchResults(limit: number, offset: number): Promise<FetchedResults | null> {
+    if (!api) return null
     if (overlapMode) {
       const oq: TierOverlapQuery = {
         tierA: selectedTier,
@@ -565,12 +556,10 @@
         ...(useRegex ? { useRegex: true } : {}),
         ...(selectedFolder != null ? { folder: selectedFolder } : {}),
         ...(selectedDoc != null ? { docPath: selectedDoc } : {}),
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        limit,
+        offset,
       }
-      const r = await api.collectionSearchTierOverlaps(oq) as TierOverlapSearchResult
-      if (req === _searchReq) ovlResults = r
-      return
+      return { kind: 'overlaps', result: await api.collectionSearchTierOverlaps(oq) }
     }
     if (compositeAnnMode) {
       const caq: CompositeAnnQuery = {
@@ -578,12 +567,10 @@
         ...(useRegex ? { useRegex: true } : {}),
         ...(selectedFolder != null ? { folder: selectedFolder } : {}),
         ...(selectedDoc != null ? { docPath: selectedDoc } : {}),
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        limit,
+        offset,
       }
-      const r = await api.collectionSearchAnnotationsComposite(caq) as AnnotationSearchResult
-      if (req === _searchReq) annResults = r
-      return
+      return { kind: 'annotations', result: await api.collectionSearchAnnotationsComposite(caq) }
     }
     if (resultKind === 'annotations') {
       const aq: CollectionQuery = {
@@ -593,24 +580,20 @@
         ...(selectedDoc != null ? { docPath: selectedDoc } : {}),
         ...(selectedTier ? { tierNames: [selectedTier] } : {}),
         ...(selectedSpeaker ? { speakers: [selectedSpeaker] } : {}),
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        limit,
+        offset,
       }
-      const r = await api.collectionSearchAnnotations(aq) as AnnotationSearchResult
-      if (req === _searchReq) annResults = r
-      return
+      return { kind: 'annotations', result: await api.collectionSearchAnnotations(aq) }
     }
     if (compositeMode) {
       const cq: CompositeUttQuery = {
         groups: compositeGroups,
         ...(selectedFolder != null ? { folder: selectedFolder } : {}),
         ...(selectedDoc != null ? { docPath: selectedDoc } : {}),
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        limit,
+        offset,
       }
-      const r = await api.collectionSearchUtterancesComposite(cq) as UtteranceSearchResult
-      if (req === _searchReq) uttResults = r
-      return
+      return { kind: 'utterances', result: await api.collectionSearchUtterancesComposite(cq) }
     }
     if (sequenceMode) {
       const sq: SequenceQuery = {
@@ -622,12 +605,10 @@
         ...(selectedSpeakerB ? { speakersB: [selectedSpeakerB] } : {}),
         ...(selectedFolder != null ? { folder: selectedFolder } : {}),
         ...(selectedDoc != null ? { docPath: selectedDoc } : {}),
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        limit,
+        offset,
       }
-      const r = await api.collectionSearchSequences(sq) as SequenceSearchResult
-      if (req === _searchReq) seqResults = r
-      return
+      return { kind: 'sequences', result: await api.collectionSearchSequences(sq) }
     }
     const q: CollectionQuery = {
       ...(searchText.trim() ? { text: searchText.trim() } : {}),
@@ -639,20 +620,69 @@
       ...(resultKind === 'patterns'
         ? { metrics: Object.entries(metricSel).filter(([, v]) => v !== '').map(([name, v]) => ({ name, values: [v] })) }
         : {}),
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
+      ...(resultKind === 'patterns' && selectedSchema && partSlot && partSpeaker
+        ? { slotSpeakers: [{ slot: partSlot, speakers: [partSpeaker] }] }
+        : {}),
+      ...(resultKind === 'bookmarks' && selectedCode ? { codes: [selectedCode] } : {}),
+      limit,
+      offset,
     }
-    if (resultKind === 'bookmarks') {
-      const r = await api.collectionSearch(q) as CollectionSearchResult
-      if (req === _searchReq) results = r
-    } else if (resultKind === 'utterances') {
-      const r = await api.collectionSearchUtterances(q) as UtteranceSearchResult
-      if (req === _searchReq) uttResults = r
-    } else {
-      const r = await api.collectionSearchPatterns(q) as PatternSearchResult
-      if (req === _searchReq) patResults = r
+    if (resultKind === 'bookmarks') return { kind: 'bookmarks', result: await api.collectionSearch(q) }
+    if (resultKind === 'utterances') return { kind: 'utterances', result: await api.collectionSearchUtterances(q) }
+    return { kind: 'patterns', result: await api.collectionSearchPatterns(q) }
+  }
+
+  async function runSearch() {
+    const req = ++_searchReq
+    const fetched = await fetchResults(PAGE_SIZE, page * PAGE_SIZE)
+    if (!fetched || req !== _searchReq) return
+    switch (fetched.kind) {
+      case 'overlaps': ovlResults = fetched.result; break
+      case 'annotations': annResults = fetched.result; break
+      case 'utterances': uttResults = fetched.result; break
+      case 'sequences': seqResults = fetched.result; break
+      case 'bookmarks': results = fetched.result; break
+      case 'patterns': patResults = fetched.result; break
     }
   }
+
+  /** Every hit of the current search, not just the page on screen. */
+  const EXPORT_LIMIT = 100_000
+  let exporting = $state(false)
+
+  function downloadCsv(csv: string, name: string) {
+    // The leading BOM makes Excel read the file as UTF-8.
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+    Object.assign(document.createElement('a'), { href: url, download: csvFileName(name) }).click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function exportResults() {
+    exporting = true
+    try {
+      const fetched = await fetchResults(EXPORT_LIMIT, 0)
+      if (!fetched) return
+      downloadCsv(resultsToCsv(fetched), `${fetched.kind}${searchText.trim() ? ` ${searchText.trim()}` : ''}`)
+      if (fetched.result.total > EXPORT_LIMIT) {
+        void notify(`This search has ${fetched.result.total.toLocaleString()} results; the file holds the first ${EXPORT_LIMIT.toLocaleString()}. Narrow the search to export the rest.`)
+      }
+    } finally {
+      exporting = false
+    }
+  }
+
+  function exportCollection() {
+    if (viewingCollection) downloadCsv(collectionItemsToCsv(collectionItems), viewingCollection.name)
+  }
+
+  /** "role: Director" when a participant was picked by attribute — results
+   *  show each speaker's label, which alone does not say why it matched. */
+  function attributeOf(ref: string): string {
+    const parsed = ref ? parseParticipantRef(ref) : null
+    return parsed && 'key' in parsed ? `${parsed.key}: ${parsed.value}` : ''
+  }
+  const matchedAs = $derived(compositeMode || compositeAnnMode ? '' : attributeOf(selectedSpeaker))
+  const matchedAsB = $derived(attributeOf(selectedSpeakerB))
 
   /** Any change to the query resets to page 0. */
   function newSearch() {
@@ -696,10 +726,10 @@
 
   async function addFolder() {
     if (!api) return
-    const added = await api.collectionAddFolder() as string | null
+    const added = await api.collectionAddFolder()
     if (added) {
-      folders    = await api.collectionGetFolders() as string[]
-      folderDocs = await api.collectionGetFolderDocuments() as FolderDocument[]
+      folders    = await api.collectionGetFolders()
+      folderDocs = await api.collectionGetFolderDocuments()
       expandedFolders = new Set([...expandedFolders, added])
       await syncInBackground()
     }
@@ -708,8 +738,8 @@
   async function removeFolder(path: string) {
     if (!api) return
     await api.collectionRemoveFolder(path)
-    folders    = await api.collectionGetFolders() as string[]
-    folderDocs = await api.collectionGetFolderDocuments() as FolderDocument[]
+    folders    = await api.collectionGetFolders()
+    folderDocs = await api.collectionGetFolderDocuments()
     if (selectedFolder === path) { selectedFolder = null; selectedDoc = null }
     await runSearch()
   }
@@ -780,6 +810,18 @@
 
   $effect(() => { if (visible) void load() })
 </script>
+
+<!-- The choices in every participant dropdown: labels, then each recorded
+     attribute ("role: Mother" picks whoever is the mother in each document). -->
+{#snippet participantChoices()}
+  {#each speakerOptions as sp (sp)}<option value={sp}>{sp}</option>{/each}
+  {#each participantAttrs as attr (attr.key)}
+    <optgroup label={attr.key}>
+      {#each attr.values as value (value)}<option value={participantAttr(attr.key, value)}>{attr.key}: {value}</option>{/each}
+    </optgroup>
+  {/each}
+{/snippet}
+
 
 <svelte:window onkeydown={(e) => {
   const dc = deletingCollection
@@ -906,6 +948,7 @@
 
   <!-- Main panel -->
   <div class="cv-main">
+    {#if !viewingCollection}
     <div class="cv-toolbar">
       <div class="cv-kind-tabs">
         <button class="cv-kind-tab" class:cv-kind-active={resultKind === 'utterances'}  onclick={() => setKind('utterances')}>Utterances</button>
@@ -932,7 +975,7 @@
       {#if resultKind !== 'bookmarks'}
         <select class="cv-facet" bind:value={selectedSpeaker} onchange={newSearch} title="Filter by participant">
           <option value="">All participants</option>
-          {#each speakerOptions as sp (sp)}<option value={sp}>{sp}</option>{/each}
+          {@render participantChoices()}
         </select>
       {/if}
       {#if resultKind === 'annotations'}
@@ -975,9 +1018,15 @@
         />
         <button class="cv-advanced-btn" onclick={() => void commitSaveQuery()}>✓</button>
       {/if}
+      {#if resultKind === 'bookmarks' && codeOptions.length > 0}
+        <select class="cv-facet" bind:value={selectedCode} onchange={newSearch} title="Filter by the code a bookmark was given">
+          <option value="">All codes</option>
+          {#each codeOptions as code (code)}<option value={code}>{code}</option>{/each}
+        </select>
+      {/if}
       {#if resultKind === 'patterns'}
         <select class="cv-facet" bind:value={selectedSchema}
-          onchange={() => { void loadMetricFacets(selectedSchema); newSearch() }} title="Filter by pattern type">
+          onchange={() => { void loadMetricFacets(selectedSchema); void ensureSlotNames(selectedSchema); partSlot = ''; newSearch() }} title="Filter by pattern type">
           <option value="">All patterns</option>
           {#each schemaOptions as sc (sc)}<option value={sc}>{sc}</option>{/each}
         </select>
@@ -1052,7 +1101,7 @@
                 {:else if row.kind === 'participant'}
                   <select class="cv-facet" bind:value={row.participant} onchange={newSearch}>
                     <option value="">— pick participant —</option>
-                    {#each speakerOptions as sp (sp)}<option value={sp}>{sp}</option>{/each}
+                    {@render participantChoices()}
                   </select>
                 {:else}
                   <select class="cv-facet" bind:value={row.nearRelation} onchange={newSearch}>
@@ -1115,7 +1164,7 @@
                 {:else if row.kind === 'speaker'}
                   <select class="cv-facet" bind:value={row.speaker} onchange={newSearch}>
                     <option value="">— pick participant —</option>
-                    {#each speakerOptions as sp (sp)}<option value={sp}>{sp}</option>{/each}
+                    {@render participantChoices()}
                   </select>
                 {:else if row.kind === 'tier'}
                   <select class="cv-facet" bind:value={row.tierName} onchange={newSearch}>
@@ -1155,6 +1204,26 @@
       </div>
     {/if}
 
+    {#if resultKind === 'patterns' && selectedSchema && (slotNameCache[selectedSchema]?.length ?? 0) > 0}
+      <div class="cv-advanced-row cv-metric-row">
+        <label class="cv-metric-filter">
+          <span class="cv-adv-label">Part</span>
+          <select class="cv-facet" bind:value={partSlot} onchange={newSearch} title="One part (slot) of the pattern">
+            <option value="">any part</option>
+            {#each slotNameCache[selectedSchema] ?? [] as slot (slot)}<option value={slot}>{slot}</option>{/each}
+          </select>
+        </label>
+        <label class="cv-metric-filter">
+          <span class="cv-adv-label">spoken by</span>
+          <select class="cv-facet" bind:value={partSpeaker} onchange={newSearch} disabled={!partSlot}
+            title="Who speaks that part — e.g. repairs whose initiation is the child's">
+            <option value="">anyone</option>
+            {@render participantChoices()}
+          </select>
+        </label>
+      </div>
+    {/if}
+
     {#if resultKind === 'patterns' && selectedSchema && metricFacets.length > 0}
       <div class="cv-advanced-row cv-metric-row">
         {#each metricFacets as mf (mf.name)}
@@ -1183,12 +1252,14 @@
         />
         <select class="cv-facet" bind:value={selectedSpeakerB} onchange={newSearch} title="Participant of the following utterance">
           <option value="">any participant</option>
-          {#each speakerOptions as sp (sp)}<option value={sp}>{sp}</option>{/each}
+          {@render participantChoices()}
         </select>
         <span class="cv-adv-label">within</span>
         <input class="cv-adv-num" type="number" min="1" max="50" bind:value={withinUtts} onchange={newSearch} />
         <span class="cv-adv-label">utterance{withinUtts !== 1 ? 's' : ''}</span>
       </div>
+    {/if}
+
     {/if}
 
     <div class="cv-status">
@@ -1204,6 +1275,9 @@
             <button class="cv-page-btn" disabled={page >= pageCount - 1} onclick={() => setPage(page + 1)}>›</button>
           {/if}
           <span class="cv-total">{totalCount} result{totalCount !== 1 ? 's' : ''}</span>
+          {#if totalCount > 0}
+            <button class="cv-mini-btn" onclick={exportResults} disabled={exporting} title="Save every result of this search as a CSV file">{exporting ? 'Exporting…' : 'Export CSV'}</button>
+          {/if}
         </span>
       {/if}
     </div>
@@ -1214,10 +1288,13 @@
           <span class="cv-collection-title">{viewingCollection.name}</span>
           <span class="cv-total">{collectionItems.length} item{collectionItems.length !== 1 ? 's' : ''}</span>
           <button class="cv-icon-btn" title="Copy collection permalink" onclick={() => copyCollectionLink(viewingCollection!.id)}>🔗</button>
+          {#if collectionItems.length > 0}
+            <button class="cv-mini-btn" onclick={exportCollection} title="Save this collection as a CSV file">Export CSV</button>
+          {/if}
           <button class="cv-mini-btn" onclick={() => viewingCollection = null}>← back to search</button>
         </div>
         {#if collectionItems.length === 0}
-          <div class="cv-empty">Empty collection — add items from search results with ＋.</div>
+          <div class="empty-state">Empty collection — add items from search results with ＋.</div>
         {:else}
           {#each groupedItems() as group (group.docPath)}
             <div class="cv-doc-group">
@@ -1249,7 +1326,7 @@
         {/if}
       {:else if resultKind === 'bookmarks'}
         {#if grouped().length === 0}
-          <div class="cv-empty">
+          <div class="empty-state">
             {folders.length === 0
               ? 'Add a folder to start indexing your collection.'
               : 'No bookmarks found.'}
@@ -1284,7 +1361,7 @@
       {:else if resultKind === 'utterances'}
         {#if sequenceMode}
           {#if groupedSeq().length === 0}
-            <div class="cv-empty">No matching sequences found.</div>
+            <div class="empty-state">No matching sequences found.</div>
           {:else}
             {#each groupedSeq() as group (group.docPath)}
               <div class="cv-doc-group">
@@ -1293,13 +1370,13 @@
                   <div class="cv-frag-row cv-seq-hit">
                     <div class="cv-seq-lines">
                       <div class="cv-seq-line">
-                        {#if hit.a.speaker}<span class="cv-participant-chip">{hit.a.speaker}</span>{/if}
+                        {#if hit.a.speaker}<span class="cv-participant-chip">{hit.a.speaker}</span>{/if}{#if matchedAs}<span class="cv-matched-as">{matchedAs}</span>{/if}
                         <span class="cv-utt-text">{hit.a.text}</span>
                         {#if hit.a.startS != null}<span class="cv-frag-time">{formatTime(hit.a.startS)}</span>{/if}
                       </div>
                       <div class="cv-seq-line">
                         <span class="cv-seq-arrow" title={hit.gap === 1 ? 'next utterance' : `${hit.gap} utterances later`}>↳{hit.gap > 1 ? ` +${hit.gap}` : ''}</span>
-                        {#if hit.b.speaker}<span class="cv-participant-chip">{hit.b.speaker}</span>{/if}
+                        {#if hit.b.speaker}<span class="cv-participant-chip">{hit.b.speaker}</span>{/if}{#if matchedAsB}<span class="cv-matched-as">{matchedAsB}</span>{/if}
                         <span class="cv-utt-text">{hit.b.text}</span>
                         {#if hit.b.startS != null}<span class="cv-frag-time">{formatTime(hit.b.startS)}</span>{/if}
                       </div>
@@ -1317,7 +1394,7 @@
             {/each}
           {/if}
         {:else if groupedUtt().length === 0}
-          <div class="cv-empty">
+          <div class="empty-state">
             {folders.length === 0
               ? 'Add a folder to start indexing your collection.'
               : 'No utterances found.'}
@@ -1329,7 +1406,7 @@
               {#each group.items as item (item.utteranceId)}
                 <div class="cv-frag-row">
                   <div class="cv-frag-info">
-                    {#if item.speaker}<span class="cv-participant-chip">{item.speaker}</span>{/if}
+                    {#if item.speaker}<span class="cv-participant-chip">{item.speaker}</span>{/if}{#if matchedAs}<span class="cv-matched-as">{matchedAs}</span>{/if}
                     <span class="cv-utt-text" title={item.text}>{item.snippet ?? item.text}</span>
                     {#if item.startS != null && item.endS != null}
                       <span class="cv-frag-time">{formatTime(item.startS)} – {formatTime(item.endS)}</span>
@@ -1350,7 +1427,7 @@
       {:else if resultKind === 'annotations'}
         {#if overlapMode}
           {#if groupedOvl().length === 0}
-            <div class="cv-empty">No matching annotation pairs found.</div>
+            <div class="empty-state">No matching annotation pairs found.</div>
           {:else}
             {#each groupedOvl() as group (group.docPath)}
               <div class="cv-doc-group">
@@ -1387,7 +1464,7 @@
             {/each}
           {/if}
         {:else if groupedAnn().length === 0}
-          <div class="cv-empty">
+          <div class="empty-state">
             {folders.length === 0
               ? 'Add a folder to start indexing your collection.'
               : 'No annotations found.'}
@@ -1401,7 +1478,7 @@
                   <div class="cv-frag-info cv-bookmark-info">
                     <div class="cv-bookmark-head">
                       <span class="cv-schema-chip">{item.tierName}</span>
-                      {#if item.participant}<span class="cv-participant-chip">{item.participant}</span>{/if}
+                      {#if item.participant}<span class="cv-participant-chip">{item.participant}</span>{/if}{#if matchedAs}<span class="cv-matched-as">{matchedAs}</span>{/if}
                       <span class="cv-frag-label" title={item.value}>{item.snippet ?? item.value}</span>
                       {#if item.startS != null && item.endS != null}
                         <span class="cv-frag-time">{formatTime(item.startS)} – {formatTime(item.endS)}</span>
@@ -1425,7 +1502,7 @@
         {/if}
       {:else}
         {#if groupedPat().length === 0}
-          <div class="cv-empty">
+          <div class="empty-state">
             {folders.length === 0
               ? 'Add a folder to start indexing your collection.'
               : 'No patterns found.'}
@@ -1508,8 +1585,8 @@
   .cv-titlebar {
     height: 40px;
     flex-shrink: 0;
-    background: var(--color-bg-0, #fff);
-    border-bottom: 1px solid var(--color-border, #ccc);
+    background: var(--color-bg-0);
+    border-bottom: 1px solid var(--color-border);
     -webkit-app-region: drag;
     padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 0.5rem;
     display: flex;
@@ -1525,9 +1602,9 @@
   }
 
   .cv-titlebar-title {
-    font-size: 0.85rem;
+    font-size: var(--font-md);
     font-weight: 600;
-    color: var(--color-text-2, #444);
+    color: var(--color-text-2);
     letter-spacing: 0.01em;
   }
 
@@ -1538,16 +1615,16 @@
   .cv-editor-btn {
     -webkit-app-region: no-drag;
     background: none;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs);
     padding: 2px 10px;
-    font-size: var(--font-sm, 0.8rem);
+    font-size: var(--font-sm);
     cursor: pointer;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
   }
   .cv-editor-btn:hover {
-    background: var(--color-bg-1, #fafafa);
-    border-color: var(--color-text-muted, #999);
+    background: var(--color-bg-1);
+    border-color: var(--color-text-muted);
   }
 
   .collection-view {
@@ -1585,7 +1662,7 @@
   }
 
   .cv-sidebar-label {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     color: var(--color-text-muted);
     text-transform: uppercase;
@@ -1609,7 +1686,7 @@
 
   .cv-tree-empty {
     padding: 8px;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     font-style: italic;
   }
@@ -1624,7 +1701,7 @@
     cursor: pointer;
     font-size: var(--font-sm);
     color: var(--color-text-1);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
   }
   .cv-tree-all:hover { background: var(--color-bg-2); }
 
@@ -1640,7 +1717,7 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-muted);
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     padding: 2px 3px;
     flex-shrink: 0;
     line-height: 1;
@@ -1659,7 +1736,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 2px 4px;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     min-width: 0;
   }
   .cv-folder-label:hover { background: var(--color-bg-2); }
@@ -1669,18 +1746,18 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-muted);
-    font-size: 0.85rem;
+    font-size: var(--font-md);
     padding: 1px 3px;
     flex-shrink: 0;
     opacity: 0;
     line-height: 1;
   }
   .cv-folder-row:hover .cv-remove-btn { opacity: 1; }
-  .cv-remove-btn:hover { color: var(--color-danger, #FF0000); }
+  .cv-remove-btn:hover { color: var(--color-danger); }
 
   .cv-no-files {
     padding: 2px 10px 2px 26px;
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     color: var(--color-text-muted);
     font-style: italic;
   }
@@ -1698,7 +1775,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
   }
   .cv-file-row:hover { background: var(--color-bg-2); }
 
@@ -1755,8 +1832,8 @@
     min-width: 0;
     padding: 2px 5px;
     border: 1px solid var(--color-primary);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.75rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
     background: var(--color-bg-0);
     color: var(--color-text-1);
     font-family: inherit;
@@ -1771,12 +1848,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: var(--z-modal, 2000);
+    z-index: var(--z-modal);
   }
   .cv-modal {
     background: var(--color-bg-0);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md, 6px);
+    border-radius: var(--radius-md);
     padding: 1.25rem 1.5rem;
     max-width: 320px;
     width: 90vw;
@@ -1784,12 +1861,12 @@
   }
   .cv-modal-title {
     margin: 0 0 0.5rem;
-    font-size: 0.9rem;
+    font-size: var(--font-base);
     color: var(--color-text-1);
   }
   .cv-modal-sub {
     margin: 0 0 1rem;
-    font-size: 0.78rem;
+    font-size: var(--font-sm);
     color: var(--color-text-muted);
   }
   .cv-modal-actions {
@@ -1800,21 +1877,21 @@
   .cv-modal-cancel {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 4px 14px;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     cursor: pointer;
     color: var(--color-text-muted);
   }
   .cv-modal-cancel:hover { color: var(--color-text-1); border-color: var(--color-text-muted); }
   .cv-modal-delete {
-    background: var(--color-danger, #FF0000);
+    background: var(--color-danger);
     border: none;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 4px 14px;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     cursor: pointer;
-    color: #fff;
+    color: var(--color-on-accent);
   }
   .cv-modal-delete:hover { filter: brightness(1.1); }
 
@@ -1839,7 +1916,7 @@
     flex: 1;
     padding: 4px 8px;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     font-size: var(--font-sm);
     background: var(--color-bg-1);
     color: var(--color-text-1);
@@ -1850,7 +1927,7 @@
   .cv-sync-btn {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 3px 8px;
     cursor: pointer;
     font-size: 1rem;
@@ -1864,7 +1941,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 3px 0.75rem;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     border-bottom: 1px solid var(--color-border);
     flex-shrink: 0;
@@ -1880,17 +1957,10 @@
     gap: 1rem;
   }
 
-  .cv-empty {
-    color: var(--color-text-muted);
-    padding: 2rem;
-    text-align: center;
-    font-style: italic;
-  }
-
   .cv-doc-group { display: flex; flex-direction: column; gap: 1px; }
 
   .cv-doc-title {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     font-weight: 600;
     color: var(--color-text-muted);
     padding: 4px 0 3px;
@@ -1903,7 +1973,7 @@
     align-items: center;
     gap: 0.5rem;
     padding: 4px 2px;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
   }
   .cv-frag-row:hover { background: var(--color-bg-1); }
 
@@ -1916,17 +1986,17 @@
   }
 
   .cv-frag-time {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
 
   .cv-frag-code {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     background: var(--color-primary-dim);
     color: var(--color-primary);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     padding: 0 4px;
     white-space: nowrap;
   }
@@ -1941,9 +2011,9 @@
   .cv-kind-tab {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 3px 9px;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     cursor: pointer;
     color: var(--color-text-muted);
     white-space: nowrap;
@@ -1960,31 +2030,32 @@
     max-width: 140px;
     padding: 3px 4px;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.72rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
     background: var(--color-bg-1);
     color: var(--color-text-1);
     font-family: inherit;
   }
 
   /* ── Utterance / pattern rows ── */
+  .cv-matched-as { flex-shrink: 0; font-size: var(--font-2xs); color: var(--color-text-muted); white-space: nowrap; }
   .cv-participant-chip {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     background: var(--color-bg-2);
     color: var(--color-text-muted);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     padding: 0 4px;
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .cv-schema-chip {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     background: var(--color-primary-dim);
     color: var(--color-primary);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     padding: 0 4px;
     white-space: nowrap;
     flex-shrink: 0;
@@ -1997,14 +2068,14 @@
   .cv-pattern-slot {
     display: flex;
     gap: 0.4rem;
-    font-size: 0.78rem;
+    font-size: var(--font-sm);
     padding-left: 4px;
     min-width: 0;
   }
   .cv-slot-name {
     color: var(--color-text-muted);
     flex-shrink: 0;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
   }
   .cv-slot-value {
     overflow: hidden;
@@ -2019,10 +2090,10 @@
     padding-left: 4px;
   }
   .cv-metric-chip {
-    font-size: 0.66rem;
+    font-size: var(--font-2xs);
     border: 1px solid var(--color-border);
     color: var(--color-text-muted);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     padding: 0 3px;
     white-space: nowrap;
   }
@@ -2032,9 +2103,9 @@
     flex-shrink: 0;
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 3px 8px;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     cursor: pointer;
     color: var(--color-text-muted);
     white-space: nowrap;
@@ -2056,7 +2127,7 @@
   }
 
   .cv-adv-label {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     white-space: nowrap;
     flex-shrink: 0;
@@ -2068,8 +2139,8 @@
     width: 52px;
     padding: 3px 5px;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.75rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
     background: var(--color-bg-0);
     color: var(--color-text-1);
   }
@@ -2089,7 +2160,7 @@
   .cv-filter-actions { display: flex; gap: 0.4rem; padding-left: 2px; }
 
   .cv-or-divider {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     color: var(--color-text-muted);
     text-align: center;
     letter-spacing: 0.05em;
@@ -2098,9 +2169,9 @@
   .cv-mini-btn {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 1px 7px;
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     color: var(--color-text-muted);
     cursor: pointer;
   }
@@ -2111,12 +2182,12 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-muted);
-    font-size: 0.85rem;
+    font-size: var(--font-md);
     padding: 0 3px;
     flex-shrink: 0;
     line-height: 1;
   }
-  .cv-row-del:hover { color: var(--color-danger, #FF0000); }
+  .cv-row-del:hover { color: var(--color-danger); }
 
   .cv-metric-row { flex-wrap: wrap; }
   .cv-metric-filter { display: flex; align-items: center; gap: 0.3rem; }
@@ -2126,8 +2197,8 @@
     width: 140px;
     padding: 3px 6px;
     border: 1px solid var(--color-primary);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.75rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
     background: var(--color-bg-0);
     color: var(--color-text-1);
   }
@@ -2158,7 +2229,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 2px 6px;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     min-width: 0;
   }
   .cv-saved-name:hover { background: var(--color-bg-2); }
@@ -2175,7 +2246,7 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-muted);
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     padding: 1px 3px;
     line-height: 1;
   }
@@ -2196,14 +2267,14 @@
     width: 110px;
     padding: 3px 6px;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.72rem;
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
     background: var(--color-bg-1);
     color: var(--color-text-1);
     transition: width 0.15s;
   }
   .cv-link-input:focus { width: 220px; outline: 2px solid var(--color-primary); outline-offset: -1px; }
-  .cv-link-failed { outline: 2px solid var(--color-danger, #FF0000) !important; outline-offset: -1px; }
+  .cv-link-failed { outline: 2px solid var(--color-danger) !important; outline-offset: -1px; }
 
   .cv-collection-head {
     display: flex;
@@ -2213,10 +2284,10 @@
     border-bottom: 1px solid var(--color-border);
   }
   .cv-collection-title { font-weight: 600; }
-  .cv-count { color: var(--color-text-muted); font-size: 0.7rem; }
+  .cv-count { color: var(--color-text-muted); font-size: var(--font-2xs); }
 
   .cv-search-error {
-    color: var(--color-danger, #FF0000);
+    color: var(--color-danger);
     font-weight: 600;
   }
 
@@ -2229,9 +2300,9 @@
   .cv-page-btn {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 0 7px;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     cursor: pointer;
     color: var(--color-text-muted);
     line-height: 1.3;
@@ -2254,13 +2325,13 @@
   .cv-bookmark-head { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 
   .cv-bookmark-excerpt {
-    font-size: 0.76rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     padding-left: 4px;
   }
 
   .cv-bookmark-note {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     font-style: italic;
     padding-left: 4px;
@@ -2274,7 +2345,7 @@
   .cv-seq-line { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
   .cv-seq-arrow {
     color: var(--color-primary);
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -2282,9 +2353,9 @@
   .cv-frag-open {
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 2px 7px;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     cursor: pointer;
     color: var(--color-text-muted);
     white-space: nowrap;

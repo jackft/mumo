@@ -16,7 +16,7 @@
     "dev": "pnpm --filter @mumo/mumo dev",
     "dev:electron": "pnpm --filter @mumo/desktop dev",
     "dev:server": "pnpm --filter @mumo/server dev",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -24,6 +24,7 @@
     "test": "vitest",
     "test:coverage": "vitest run --coverage",
     "knip": "knip",
+    "gen:plugin-types": "pnpm --filter @mumo/plugin-types generate",
     "check": "pnpm lint && pnpm typecheck && vitest run && knip",
     "verify": "pnpm clean && pnpm build && pnpm check && pnpm --filter @mumo/desktop dist"
   },

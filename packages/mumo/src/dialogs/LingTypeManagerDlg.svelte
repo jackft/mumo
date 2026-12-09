@@ -225,23 +225,10 @@
     flex-shrink: 0;
   }
 
-  .table-wrap { flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
-  .table-border { margin: 0.75rem 1rem; border: 1px solid #bbb; }
-
-  .add-trigger-row { padding: 0.75rem 1rem; }
-
-  .add-form-panel {
-    padding: 1rem 1.25rem 1.25rem;
-    border-top: 1px solid var(--color-border);
-    display: flex; flex-direction: column; gap: 0.9rem;
-  }
-  .add-form-title { font-size: 0.88rem; font-weight: 600; color: var(--color-text-1); margin: 0 0 0.1rem; }
-
   .field-label {
     display: flex; flex-direction: column; gap: 0.3rem;
-    font-size: 0.78rem; color: var(--color-text-3); font-weight: 600;
+    font-size: var(--font-sm); color: var(--color-text-3); font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.04em;
   }
   .field-input { width: 18rem; }
-  .field-select { max-width: 22rem; }
 </style>

@@ -1,19 +1,9 @@
 import { guessMime } from '@mumo/media-player'
 import type { DesktopPlatformIO, SystemFonts } from '@mumo/media-player'
-
-interface ElectronAPI {
-  openTextFile(extensions: string[], label?: string): Promise<{ text: string; path: string; name: string } | null>
-  openBinaryFile(extensions: string[], label?: string): Promise<{ path: string; name: string } | null>
-  readFileAsBytes(path: string): Promise<Uint8Array>
-  fileExists(path: string): Promise<boolean>
-  showSaveDialog(defaultName: string): Promise<string | null>
-  saveFile(filePath: string, data: Uint8Array): Promise<void>
-  listSystemFonts(): Promise<SystemFonts>
-  onMenuAction(callback: (action: string) => void): void
-}
+import type { DesktopAPI } from '@mumo/mumo/desktopApi'
 
 declare global {
-  interface Window { electronAPI: ElectronAPI }
+  interface Window { electronAPI: DesktopAPI }
 }
 
 export class ElectronPlatformIO implements DesktopPlatformIO {

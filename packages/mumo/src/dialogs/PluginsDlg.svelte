@@ -8,11 +8,14 @@
   // that directory's mumo.plugins.json, so the escape hatch is revoking the
   // folder's trust, not removing individual rows).
   import type { UserPluginStatus } from '@mumo/plugin-host'
+  import { PLUGIN_API_VERSION } from '@mumo/plugin-api'
 
   const {
-    statuses, onadd, onreload, ontoggle, onremove, onrevoketrust, onclose,
+    statuses, missing = [], onadd, onreload, ontoggle, onremove, onrevoketrust, onclose,
   }: {
     statuses: UserPluginStatus[]
+    /** Plugin ids the open document expects that are not loaded. */
+    missing?: string[]
     onadd: () => void
     onreload: (key: string) => void
     ontoggle: (key: string, enabled: boolean) => void
@@ -46,9 +49,17 @@
   </div>
 
   <div class="dlg-body plugins-body">
+    {#if missing.length > 0}
+      <div class="missing">
+        <strong>This document expects {missing.length === 1 ? 'a plugin that is' : 'plugins that are'} not loaded:</strong>
+        {#each missing as id (id)}<code>{id}</code>{/each}
+        <span>Its data is kept and stays editable as plain annotations; the plugin's lanes and panels are absent until you add it.</span>
+      </div>
+    {/if}
+
     <p class="hint">
-      A plugin is a single .js file: <code>export default (mumo) =&gt; ({'{'} id, activate(ctx) {'}'})</code>
-      — no imports; everything arrives through <code>mumo</code> and <code>ctx</code>.
+      A plugin is one .js file: <code>export default &#123; id, apiVersion: {PLUGIN_API_VERSION}, activate(ctx) &#125;</code>.
+      It can import <code>@mumo/plugin-api</code>, <code>@mumo/core</code> and <code>@mumo/symbolic-parser</code>; bundle anything else into the file.
       Plugins run with full access to the app. See <code>docs/plugins/example-plugin.js</code>.
     </p>
 
@@ -105,55 +116,61 @@
 
 <style>
   .plugins-body { display: flex; flex-direction: column; gap: 8px; min-width: 480px; max-width: 640px; }
-  .hint { font-size: 12px; color: var(--color-text-muted); margin: 0 0 4px; line-height: 1.5; }
-  .hint code { font-size: 11px; }
-  .empty { font-size: 12.5px; color: var(--color-text-muted); }
+  .hint { font-size: var(--font-xs); color: var(--color-text-muted); margin: 0 0 4px; line-height: 1.5; }
+  .hint code { font-size: var(--font-2xs); }
+  .empty { font-size: var(--font-sm); color: var(--color-text-muted); }
 
   .section-label {
-    font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em;
+    font-size: var(--font-2xs); text-transform: uppercase; letter-spacing: .05em;
     color: var(--color-text-muted); margin-top: 4px;
   }
 
   .plugin-row {
-    border: 1px solid var(--color-border, #ddd); border-radius: var(--radius-sm, 4px);
+    border: 1px solid var(--color-border); border-radius: var(--radius-sm);
     padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
   }
-  .plugin-row.row-error { border-color: var(--color-danger, #c0392b); }
+  .plugin-row.row-error { border-color: var(--color-danger); }
 
   .plugin-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .plugin-name { font-weight: 600; font-size: 13px; }
-  .plugin-id { font-family: ui-monospace, monospace; font-size: 11px; color: var(--color-text-muted); }
+  .plugin-name { font-weight: 600; font-size: var(--font-sm); }
+  .plugin-id { font-family: ui-monospace, monospace; font-size: var(--font-2xs); color: var(--color-text-muted); }
   .plugin-origin {
-    font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--color-text-muted);
+    font-family: ui-monospace, monospace; font-size: var(--font-2xs); color: var(--color-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; max-width: 45%;
   }
   .status {
-    font-size: 10px; text-transform: uppercase; letter-spacing: .04em;
+    font-size: var(--font-2xs); text-transform: uppercase; letter-spacing: .04em;
     padding: 1px 6px; border-radius: 8px;
   }
-  .status-loaded { background: #e4f5e8; color: #2a7a3b; }
-  .status-error { background: #fdebea; color: var(--color-danger, #c0392b); }
-  .status-disabled { background: var(--color-bg-4, #e8e8e8); color: var(--color-text-muted); }
+  .status-loaded { background: var(--color-success-light); color: var(--color-success-text); }
+  .status-error { background: var(--color-danger-light); color: var(--color-danger); }
+  .status-disabled { background: var(--color-bg-4); color: var(--color-text-muted); }
 
   .plugin-error {
-    font-size: 11.5px; color: var(--color-danger, #c0392b);
+    font-size: var(--font-xs); color: var(--color-danger);
     font-family: ui-monospace, monospace; white-space: pre-wrap; word-break: break-word;
   }
 
   .plugin-actions { display: flex; gap: 6px; }
   .plugin-actions button {
-    font-size: 11.5px; padding: 2px 9px; cursor: pointer;
-    border: 1px solid var(--color-border, #ccc); border-radius: var(--radius-xs, 3px);
-    background: var(--color-bg-0, #fff); color: var(--color-text-1, #222);
+    font-size: var(--font-xs); padding: 2px 9px; cursor: pointer;
+    border: 1px solid var(--color-border); border-radius: var(--radius-xs);
+    background: var(--color-bg-0); color: var(--color-text-1);
   }
-  .plugin-actions button:hover { background: var(--color-bg-menu-hover, #ECF7FB); }
-  .plugin-actions button.danger:hover { background: var(--color-danger-light, #FFE8E8); color: var(--color-danger, #c0392b); }
+  .plugin-actions button:hover { background: var(--color-bg-menu-hover); }
+  .plugin-actions button.danger:hover { background: var(--color-danger-light); color: var(--color-danger); }
 
   .add-row { margin-top: 4px; }
   .add-btn {
-    font-size: 12px; padding: 4px 12px; cursor: pointer;
-    border: 1px solid var(--color-border-strong, #999); border-radius: var(--radius-xs, 3px);
-    background: var(--color-bg-0, #fff); color: var(--color-text-1, #222);
+    font-size: var(--font-xs); padding: 4px 12px; cursor: pointer;
+    border: 1px solid var(--color-border-strong); border-radius: var(--radius-xs);
+    background: var(--color-bg-0); color: var(--color-text-1);
   }
-  .add-btn:hover { border-color: var(--color-primary, #5BBCD6); color: var(--color-primary, #5BBCD6); }
+  .add-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+  .missing {
+    display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline;
+    padding: 8px 10px; margin-bottom: 10px; font-size: var(--font-xs);
+    border: 1px solid var(--color-warn-border); background: var(--color-warn-bg); color: var(--color-warn-text);
+  }
+  .missing span { flex-basis: 100%; }
 </style>

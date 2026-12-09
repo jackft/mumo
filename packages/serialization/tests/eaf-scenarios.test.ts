@@ -65,12 +65,21 @@ describe('symbolic association', () => {
     const store = new AnnotationStore()
     const tierId = newId()
     const parentId = newId()
-    store.addTier('POS', { constraint: 'symbolic_association' }, tierId)
+    const words = store.addTier('words')
+    store.addAnnotation('dog', [{ type: 'time', start: 0, end: 1 }], { tierId: words.id }, parentId)
+    store.addTier('POS', { constraint: 'symbolic_association', parentTierId: words.id }, tierId)
     store.addAnnotation('NOUN', [], { tierId, parentAnnId: parentId }, newId())
 
     const xml = emitEAF(emptyDoc(), store)
     expect(xml).toContain('<REF_ANNOTATION')
-    expect(xml).not.toContain('<ALIGNABLE_ANNOTATION ANNOTATION_ID="a1"')
+  })
+
+  it('leaves out a dependent annotation whose parent is not in the file', () => {
+    const store = new AnnotationStore()
+    const tierId = newId()
+    store.addTier('POS', { constraint: 'symbolic_association' }, tierId)
+    store.addAnnotation('NOUN', [], { tierId, parentAnnId: newId() }, newId())
+    expect(emitEAF(emptyDoc(), store)).not.toContain('<REF_ANNOTATION')
   })
 
   it('round-trips symbolic_association constraint via linguistic type', () => {

@@ -1,8 +1,13 @@
 import type { PlatformIO } from './platform.js'
+import { NewerFormatError } from '@mumo/serialization'
+import { askText, notify } from './ask.svelte.js'
 import { isDesktop } from '@mumo/media-player'
 import type { FormatImporter, FormatExporter, ImportResult, ExportContext } from './formats.js'
 
 export type FileControllerCallbacks = {
+  // Asked once a file is chosen and before it replaces the open document
+  // (unsaved changes): false = leave the document as it is
+  mayReplaceDocument(): Promise<boolean>
   // Successful text-format import — apply parsed data to app state
   onImported(result: ImportResult, filename: string, formatId: string): void
   // EAF/ETF detected — needs the tier-mapping dialog before it can be applied
@@ -65,6 +70,8 @@ export class FileController {
     const result = await this.platform.openBinaryFile(exts, label)
     if (!result) return
 
+    if (!await this.cb.mayReplaceDocument()) return
+
     const filename = result.file.name
     const ext = filename.split('.').pop()?.toLowerCase() ?? ''
 
@@ -91,7 +98,7 @@ export class FileController {
 
     const importer = this.importerForExt(ext)
     if (!importer) {
-      alert('Unsupported file format.')
+      void notify('Unsupported file format.')
       return
     }
 
@@ -101,7 +108,7 @@ export class FileController {
       this.cb.onImported(parsed, filename, importer.id)
     } catch (err) {
       console.error(`Failed to load .${ext}:`, err)
-      alert(`Could not load file — invalid ${importer.label} format.`)
+      void notify(err instanceof NewerFormatError ? err.message : `Could not load file — invalid ${importer.label} format.`)
     }
   }
 
@@ -122,8 +129,8 @@ export class FileController {
     URL.revokeObjectURL(a.href)
   }
 
-  promptSaveAs(defaultName?: string): string | null {
-    const raw = window.prompt('Save as:', defaultName ?? this.currentFilename ?? 'transcript.mumo')
+  async promptSaveAs(defaultName?: string): Promise<string | null> {
+    const raw = await askText('Save as:', defaultName ?? this.currentFilename ?? 'transcript.mumo', { confirmLabel: 'Save' })
     if (!raw) return null
     const name = raw.endsWith('.mumo') ? raw : `${raw}.mumo`
     this.currentFilename = name

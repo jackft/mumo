@@ -17,7 +17,7 @@ const fakeTime = { now: () => 0, seek: () => {}, onTick: () => () => {} }
 const flush = () => new Promise<void>(r => queueMicrotask(() => r()))
 
 const game13 = (): { presses: { start: number; value: string }[] } =>
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+   
   new Function(`${readFileSync(process.cwd() + '/packages/mumo/public/symbol/data/game13.js', 'utf8')}; return GAME;`)()
 
 describe('machines plugin end-to-end on game 13', () => {

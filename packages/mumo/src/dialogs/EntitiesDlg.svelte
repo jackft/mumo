@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from '../ask.svelte.js'
   // Entity manager: define and edit the document's symbol table in a Tabulator
   // grid (the ParticipantsDlg idiom). Rows are entities; name/type/color edit
   // inline; props appear as dynamic columns. Scalar props (string/number/
@@ -10,14 +11,18 @@
   import type { CellComponent, ColumnComponent, ColumnDefinition } from 'tabulator-tables'
   import 'tabulator-tables/dist/css/tabulator_simple.min.css'
   import type { EntityJSON } from '@mumo/core'
-  import { entityColorHex } from '../mentionStyles.js'
+  import { entityColorHex } from '@mumo/core'
 
   type Row = Record<string, unknown>
 
-  const { entities, mentionCounts, focusEntityId, onadd, onupdate, onremove, onclose }: {
+  const { entities, mentionCounts, focusEntityId, isPending, suggesting = false, onadd, onupdate, onremove, onclose }: {
     entities: EntityJSON[]
     mentionCounts: Map<string, number>
     focusEntityId?: string | null
+    /** Whether an entity exists only as a suggestion awaiting review. */
+    isPending?: (id: string) => boolean
+    /** Track changes is on: edits here become suggestions. */
+    suggesting?: boolean
     onadd:    (type: string, name: string) => EntityJSON
     onupdate: (id: string, patch: Partial<Omit<EntityJSON, 'id'>>) => void
     onremove: (id: string) => void
@@ -135,10 +140,10 @@
           const btn = document.createElement('button')
           btn.className = 'tab-del-btn'
           btn.innerHTML = '<svg width="13" height="14" viewBox="0 0 13 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M1 3h11M4.5 3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1M5.5 6.5v4M7.5 6.5v4M2 3l.7 8.1A1 1 0 0 0 3.7 12h5.6a1 1 0 0 0 1-.9L11 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-          btn.onclick = () => {
+          btn.onclick = async () => {
             const data = cell.getRow().getData() as Row
             const n = Number(data['_mentions'] ?? 0)
-            if (n > 0 && !confirm(`Delete entity “${String(data['name'])}” and unlink its ${n} mention${n === 1 ? '' : 's'}?`)) return
+            if (n > 0 && !await askConfirm(`Delete entity “${String(data['name'])}” and unlink its ${n} mention${n === 1 ? '' : 's'}?`, { confirmLabel: 'Delete', danger: true })) return
             cell.getRow().delete()
             onremove(data['_id'] as string)
           }
@@ -175,6 +180,7 @@
       headerSort: false,
       rowFormatter: (row) => {
         row.getElement().classList.toggle('tabulator-row-even', (row.getPosition() as number) % 2 === 0)
+        row.getElement().classList.toggle('ent-pending', isPending?.(String((row.getData() as Row)['_id'])) ?? false)
       },
     })
     if (focusEntityId) tab.on('tableBuilt', () => scrollToAndFlash(focusEntityId))
@@ -240,6 +246,10 @@
       <div class="table-border" bind:this={tableEl}></div>
     </div>
 
+    {#if suggesting}
+      <p class="pending-note">Track changes is on: edits here are suggestions. Entities marked with a green edge are not in the document until accepted.</p>
+    {/if}
+
     <div class="attr-bar">
       <span class="attr-bar-label">Property columns</span>
       {#each propKeys as key (key)}
@@ -291,6 +301,9 @@
     display: inline-block; width: 14px; height: 14px; vertical-align: middle;
     border: 1px solid var(--color-border);
   }
+  :global(.ent-pending) { box-shadow: inset 3px 0 0 var(--color-success); }
+  :global(.ent-pending .col-required) { font-style: italic; }
+  .pending-note { margin: 6px 0 0; font-size: var(--font-xs); color: var(--color-text-muted); }
   :global(.row-flash) { animation: ent-row-flash 1.2s ease; }
   @keyframes ent-row-flash {
     0% { background-color: var(--color-primary-light); }

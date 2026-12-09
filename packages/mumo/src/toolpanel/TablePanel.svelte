@@ -4,6 +4,7 @@
   import { TabulatorFull as Tabulator } from 'tabulator-tables'
   import type { CellComponent, ColumnDefinition, DownloadType, EmptyCallback, ValueBooleanCallback, ValueVoidCallback } from 'tabulator-tables'
   import 'tabulator-tables/dist/css/tabulator_simple.min.css'
+  import '@mumo/theme/tabulator.css'
   import type { Annotation, AnnotationStore, TierDef, TokenRecord, TokenStore } from '@mumo/core'
   import { isTokenLtId, baseTextContent } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
@@ -1119,7 +1120,7 @@
     align-items: center;
     gap: 6px;
     padding: 5px 8px;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
     background: var(--color-primary-light);
     flex-shrink: 0;
   }
@@ -1132,34 +1133,34 @@
     align-items: center;
     gap: 5px;
     padding: 0.2rem 0.55rem;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-sm, 4px);
-    background: var(--color-bg-0, #fff);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-0);
     font-family: inherit;
-    font-size: var(--font-xs, 0.72rem);
+    font-size: var(--font-xs);
     font-weight: 600;
-    color: var(--color-text-2, #444);
+    color: var(--color-text-2);
     cursor: pointer;
     white-space: nowrap;
   }
-  .tier-dd-btn:hover { background: var(--color-bg-2, #f5f5f5); }
-  .tier-dd-btn.open  { border-color: var(--color-primary, #5BBCD6); }
+  .tier-dd-btn:hover { background: var(--color-bg-2); }
+  .tier-dd-btn.open  { border-color: var(--color-primary); }
   /* ── Merge LT toggle ──────────────────────────────────────────────────── */
   .merge-lt-btn {
     display: inline-flex;
     align-items: center;
     padding: 0.2rem 0.55rem;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-sm, 4px);
-    background: var(--color-bg-0, #fff);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-0);
     font-family: inherit;
-    font-size: var(--font-xs, 0.72rem);
+    font-size: var(--font-xs);
     font-weight: 600;
-    color: var(--color-text-2, #444);
+    color: var(--color-text-2);
     cursor: pointer;
     white-space: nowrap;
   }
-  .merge-lt-btn:hover:not(:disabled) { background: var(--color-bg-2, #f5f5f5); }
+  .merge-lt-btn:hover:not(:disabled) { background: var(--color-bg-2); }
   .merge-lt-btn.active {
     background: var(--color-active-light);
     border-color: var(--color-active);
@@ -1178,8 +1179,8 @@
   .export-split {
     display: inline-flex;
     align-items: stretch;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-sm, 4px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
     overflow: hidden;
   }
 
@@ -1190,36 +1191,36 @@
     padding: 0.2rem 0.5rem;
     border: none;
     border-radius: 0;
-    background: var(--color-bg-0, #fff);
+    background: var(--color-bg-0);
     font-family: inherit;
-    font-size: var(--font-xs, 0.72rem);
+    font-size: var(--font-xs);
     font-weight: 600;
-    color: var(--color-text-2, #444);
+    color: var(--color-text-2);
     cursor: pointer;
   }
-  .export-main:hover { background: var(--color-bg-2, #f5f5f5); }
+  .export-main:hover { background: var(--color-bg-2); }
 
   .export-arrow {
     display: inline-flex;
     align-items: center;
     padding: 0 5px;
     border: none;
-    border-left: 1px solid var(--color-border, #ccc);
+    border-left: 1px solid var(--color-border);
     border-radius: 0;
-    background: var(--color-bg-1, #fafafa);
-    color: var(--color-text-muted, #999);
+    background: var(--color-bg-1);
+    color: var(--color-text-muted);
     cursor: pointer;
   }
-  .export-arrow:hover { background: var(--color-bg-3, #f0f0f0); color: var(--color-text-2, #444); }
+  .export-arrow:hover { background: var(--color-bg-3); color: var(--color-text-2); }
 
   .export-menu {
     position: absolute;
     top: calc(100% + 4px);
     right: 0;
-    z-index: var(--z-dropdown, 300);
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border-strong, #ddd);
-    border-radius: var(--radius-md, 6px);
+    z-index: var(--z-dropdown);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-menu);
     box-shadow: var(--shadow-menu, 0 4px 16px rgba(0,0,0,0.12));
     padding: 4px 0;
     min-width: 80px;
@@ -1232,14 +1233,14 @@
     border-radius: 0;
     background: transparent;
     text-align: left;
-    font-size: var(--font-sm, 0.8rem);
-    color: var(--color-text-1, #222);
+    font-size: var(--font-sm);
+    color: var(--color-text-1);
     cursor: pointer;
   }
-  .export-menu button:hover { background: var(--color-bg-menu-hover, #ECF7FB); }
+  .export-menu button:hover { background: var(--color-bg-menu-hover); }
 
 .tier-dd-caret {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     flex-shrink: 0;
     transition: transform 0.15s;
   }
@@ -1249,29 +1250,29 @@
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    z-index: var(--z-dropdown, 300);
+    z-index: var(--z-dropdown);
     min-width: 200px;
     max-width: 300px;
     max-height: 300px;
     overflow-y: auto;
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-md, 6px);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-menu);
     box-shadow: var(--shadow-menu, 0 4px 16px rgba(0,0,0,0.12));
     padding: 4px 0;
   }
 
   .tier-dd-lineage-label {
     padding: 6px 10px 2px;
-    font-size: var(--font-xs, 0.72rem);
+    font-size: var(--font-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
   }
   .tier-dd-lineage-label:not(:first-child),
   .tier-dd-lineage-label--sep {
-    border-top: 1px solid var(--color-border, #ccc);
+    border-top: 1px solid var(--color-border);
     margin-top: 4px;
     padding-top: 8px;
   }
@@ -1281,15 +1282,15 @@
     align-items: center;
     gap: 7px;
     padding: 4px 10px;
-    font-size: var(--font-sm, 0.8rem);
+    font-size: var(--font-sm);
     cursor: pointer;
     user-select: none;
   }
-  .tier-dd-item:hover { background: var(--color-bg-menu-hover, #ECF7FB); }
+  .tier-dd-item:hover { background: var(--color-bg-menu-hover); }
 
   .tier-dd-name {
     font-weight: 600;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1297,19 +1298,19 @@
   }
 
   .tier-dd-constraint {
-    font-size: 0.65rem;
+    font-size: var(--font-2xs);
     font-weight: 700;
     letter-spacing: 0.04em;
     padding: 1px 4px;
-    border-radius: var(--radius-xs, 3px);
-    background: var(--color-bg-4, #e8e8e8);
-    color: var(--color-text-3, #666);
+    border-radius: var(--radius-xs);
+    background: var(--color-bg-4);
+    color: var(--color-text-3);
     flex-shrink: 0;
   }
 
   .tier-dd-participant {
-    color: var(--color-text-muted, #999);
-    font-size: var(--font-xs, 0.72rem);
+    color: var(--color-text-muted);
+    font-size: var(--font-xs);
     flex-shrink: 0;
   }
 
@@ -1319,72 +1320,7 @@
     min-height: 0;
   }
 
-  .table-border { border: 1px solid #bbb; }
-
-  /* ── Tabulator overrides ───────────────────────────────────────────────── */
-  /* Tabulator adds .tabulator to the container element itself, so
-     .table-border and .tabulator are on the same element. */
-  :global(.table-border.tabulator) {
-    border: none; border-radius: 0; font-family: system-ui, sans-serif; font-size: 0.8rem;
-  }
-  :global(.table-border .tabulator-header) {
-    background: var(--color-primary-light);
-    border-bottom: 1px solid var(--color-primary-border);
-  }
-  :global(.table-border .tabulator-headers) {
-    background: var(--color-primary-light);
-  }
-  :global(.table-border .tabulator-header .tabulator-col) {
-    background: transparent;
-    border-right: 1px solid var(--color-primary-border);
-    font-size: 0.71rem; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.04em; color: var(--color-primary-dark);
-  }
-  :global(.table-border .tabulator-col-title)  { padding: 0.4rem 0.6rem; }
-  :global(.table-border .tabulator-col-sorter) { display: none !important; }
-  /* Tabulator's own stylesheet hardcodes the tableholder/table background to white —
-     override it so empty space around/between rows doesn't stay light in dark mode. */
-  :global(.table-border .tabulator-tableholder),
-  :global(.table-border .tabulator-tableholder .tabulator-table) {
-    background-color: var(--color-bg-0, #fff);
-    color: var(--color-text-1, #333);
-  }
-  :global(.table-border .tabulator-row)        { border-bottom: 1px solid var(--color-border-strong, #ddd); background: var(--color-bg-0, #fff); }
-  :global(.table-border .tabulator-row:nth-child(even)) { background: var(--color-bg-1, #f4f5f6); }
-  :global(.table-border .tabulator-row:hover)  { background: var(--color-primary-light); }
-  :global(.table-border .tabulator-cell) {
-    padding: 0.35rem 0.6rem; border-right: 1px solid var(--color-border-strong, #ddd); color: var(--color-text-1, #222); cursor: text;
-  }
-  :global(.tab-cell-input), :global(.tab-cell-select) {
-    width: 100%; height: 100%; padding: 0.28rem 0.45rem;
-    border: none; outline: 2px solid var(--color-primary, #5BBCD6);
-    font-family: system-ui, sans-serif; font-size: 0.8rem; color: var(--color-text-1, #111);
-    background: var(--color-bg-0, #fff); box-sizing: border-box;
-  }
-  :global(.tab-cell-select) { cursor: pointer; }
-
-  /* ── Read-only cells ──────────────────────────────────────────────────────── */
-  :global(.table-border .tabulator-cell.cell-readonly) {
-    cursor: default;
-    color: var(--color-text-3, #666);
-  }
-
-  /* ── Null / N-A cells ────────────────────────────────────────────────────── */
-  :global(.table-border .tabulator-cell .cell-null) {
-    color: var(--color-text-muted, #999);
-    cursor: default;
-  }
-
-  /* ── Time cell styling (matches .utt-time in transcript) ─────────────────── */
-  :global(.table-border .tabulator-cell.time-cell) {
-    font-size: 0.72em;
-    color: var(--color-text-light, #888);
-    font-variant-numeric: tabular-nums;
-  }
-  :global(.table-border .tabulator-cell.time-cell-seek) {
-    cursor: pointer;
-  }
-  :global(.table-border .tabulator-cell.time-cell-seek:hover) {
-    color: var(--color-primary, #5BBCD6);
-  }
+  /* Tabulator re-skin (.table-border and friends) now lives in
+     @mumo/theme/tabulator.css — imported above, shared with any other
+     Tabulator instance in the monorepo instead of redefined per-component. */
 </style>

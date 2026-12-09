@@ -39,7 +39,7 @@ export class CollabManager {
     opts: { collabServer?: string; signalServer?: string } = {},
   ) {
     this.defaultCollabServer = opts.collabServer ?? 'ws://localhost:1234'
-    this.defaultSignalServer = opts.signalServer ?? 'wss://signaling.yjs.dev'
+    this.defaultSignalServer = opts.signalServer ?? ''
   }
 
   get mode():   CollabMode | null { return this._mode }
@@ -60,6 +60,9 @@ export class CollabManager {
     const serverUrl        = params.get('server') ?? this.defaultCollabServer
 
     if (mode === 'webrtc') {
+      // A link that names no signalling server connects to none: there is
+      // no built-in one to fall back to.
+      if (!signalingUrl) return
       this._rtcProvider = new WebrtcProvider(roomId, this.ydoc, { signaling: [signalingUrl] })
       this._attach(this._rtcProvider, 'webrtc')
     } else {

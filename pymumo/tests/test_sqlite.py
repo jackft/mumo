@@ -1,77 +1,80 @@
+"""export_to_sqlite writes the collection database (the app's own format).
+What is indexed, row for row, is pinned in test_collection.py; here: the
+database as a Python user meets it."""
 import sqlite3
-from mumo import export_to_sqlite
+from pathlib import Path
+
+from mumo import export_to_sqlite, index_document, open_collection_db, rebuild_search
+from mumo.collection import schema_version
+
+DATA = Path(__file__).parent / 'data'
+SYNTHETIC = str(DATA / 'collection_fixture.mumo')
 
 
-def test_export_creates_all_tables(doc, tmp_path):
+def test_export_creates_the_apps_tables(doc, tmp_path):
     db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
+    export_to_sqlite(doc, db)
     con = sqlite3.connect(db)
-    tables = {r[0] for r in con.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    ).fetchall()}
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+    assert {'documents', 'participants', 'utterances', 'tokens', 'patterns', 'pattern_slots', 'pattern_metrics',
+            'tier_annotations', 'bookmarks', 'utterances_fts', 'saved_queries', 'collections'} <= tables
+    assert con.execute('SELECT version FROM _schema_version').fetchone()[0] == schema_version()
     con.close()
-    for expected in ('documents', 'utterances', 'tokens', 'pattern_schemas',
-                     'patterns', 'slot_instances', 'eaf_tiers', 'eaf_annotations'):
-        assert expected in tables, f'missing table: {expected}'
 
 
-def test_export_document_row(doc, tmp_path):
+def test_export_counts_match_the_document(doc, tmp_path):
     db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='myfile', title='My File')
+    export_to_sqlite(doc, db, title='My File')
     con = sqlite3.connect(db)
-    row = con.execute("SELECT id, title FROM documents WHERE id='myfile'").fetchone()
+    assert con.execute('SELECT title FROM documents').fetchall() == [('My File',)]
+    assert con.execute('SELECT COUNT(*) FROM utterances').fetchone()[0] == len(doc.utterances)
+    assert con.execute('SELECT COUNT(*) FROM tokens').fetchone()[0] == len(doc._raw['tokens'])
+    assert con.execute('SELECT COUNT(*) FROM patterns').fetchone()[0] == len(doc.patterns)
     con.close()
-    assert row == ('myfile', 'My File')
 
 
-def test_export_utterance_count(doc, tmp_path):
-    db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
+def test_export_is_idempotent_and_holds_several_documents(tmp_path):
+    db = str(tmp_path / 'corpus.db')
+    export_to_sqlite(SYNTHETIC, db)
+    export_to_sqlite(SYNTHETIC, db)                                   # again: replaced, not duplicated
+    export_to_sqlite(str(DATA / 'grounding_edges.mumo'), db)
     con = sqlite3.connect(db)
-    count = con.execute("SELECT COUNT(*) FROM utterances WHERE document_id='test'").fetchone()[0]
+    assert sorted(r[0] for r in con.execute('SELECT title FROM documents')) == ['collection_fixture', 'grounding_edges']
+    assert con.execute("SELECT COUNT(*) FROM utterances u JOIN documents d ON d.id = u.document_id "
+                       "WHERE d.title = 'collection_fixture'").fetchone()[0] == 4
     con.close()
-    assert count == len(doc.utterances)
 
 
-def test_export_token_count(doc, tmp_path):
-    db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
-    con = sqlite3.connect(db)
-    count = con.execute("SELECT COUNT(*) FROM tokens WHERE document_id='test'").fetchone()[0]
+def test_token_positions_are_sequential_per_utterance(tmp_path):
+    con = open_collection_db(str(tmp_path / 'test.db'))
+    index_document(con, SYNTHETIC)
+    positions = [r[0] for r in con.execute("SELECT pos FROM tokens WHERE utterance_pm_id = 'u1' ORDER BY pos")]
+    assert positions == list(range(7))
     con.close()
-    assert count == len(doc._raw['tokens'])
 
 
-def test_export_eaf_annotation_count(doc, tmp_path):
-    db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
-    con = sqlite3.connect(db)
-    count = con.execute(
-        "SELECT COUNT(*) FROM eaf_annotations WHERE document_id='test'"
-    ).fetchone()[0]
+def test_search_works_as_in_the_app(tmp_path):
+    con = open_collection_db(str(tmp_path / 'test.db'))
+    index_document(con, SYNTHETIC)
+    rebuild_search(con)
+    hits = con.execute("SELECT u.utterance_id FROM utterances_fts f JOIN utterances u ON u.id = f.rowid "
+                       "WHERE utterances_fts MATCH 'seven' ORDER BY u.pos").fetchall()
+    assert hits == [('u1',), ('u2',)]
+    # the app's REGEXP (case-insensitive) is defined on connections opened here
+    assert con.execute("SELECT utterance_id FROM utterances WHERE text REGEXP '^OKAY'").fetchall() == [('u2',)]
+    assert con.execute("SELECT transcript_excerpt FROM bookmarks WHERE bookmark_id = 'bm-1'").fetchone()[0] == 'we press seven now okay seven'
     con.close()
-    assert count == len(doc.eaf_annotations)
 
 
-def test_export_idempotent(doc, tmp_path):
-    db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
-    export_to_sqlite(doc, db, doc_id='test')  # second export - no duplicate rows
-    con = sqlite3.connect(db)
-    count = con.execute("SELECT COUNT(*) FROM utterances WHERE document_id='test'").fetchone()[0]
+def test_an_older_database_keeps_user_data_and_drops_the_index(tmp_path):
+    path = str(tmp_path / 'test.db')
+    con = open_collection_db(path)
+    index_document(con, SYNTHETIC)
+    con.execute("INSERT INTO saved_queries (name, query_json, created_at) VALUES ('kept', '{}', 0)")
+    con.execute('UPDATE _schema_version SET version = version - 1')
+    con.commit()
     con.close()
-    assert count == len(doc.utterances)
-
-
-def test_token_positions_are_sequential_per_utterance(doc, tmp_path):
-    db = str(tmp_path / 'test.db')
-    export_to_sqlite(doc, db, doc_id='test')
-    con = sqlite3.connect(db)
-    utt_id = con.execute(
-        "SELECT utterance_id FROM tokens WHERE document_id='test' LIMIT 1"
-    ).fetchone()[0]
-    positions = [r[0] for r in con.execute(
-        "SELECT position FROM tokens WHERE utterance_id=? ORDER BY position", (utt_id,)
-    ).fetchall()]
+    con = open_collection_db(path)
+    assert con.execute('SELECT name FROM saved_queries').fetchall() == [('kept',)]
+    assert con.execute('SELECT COUNT(*) FROM utterances').fetchone()[0] == 0
     con.close()
-    assert positions == list(range(len(positions)))

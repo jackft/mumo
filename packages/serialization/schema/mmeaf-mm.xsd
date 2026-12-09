@@ -79,6 +79,17 @@
           </xs:documentation>
         </xs:annotation>
       </xs:element>
+      <xs:element name="logic" type="mm:LogicType" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>
+            The built-in symbolic layer: propositions and the grounding acts
+            about them.  Whatever they are anchored to (a mark anchor is an
+            mm:anchor of type "mark" here).  Older files carry the same
+            records as mm:textlet / mm:annotation with type "interpretation"
+            / "grounding-act" and the same names as mm:feature.
+          </xs:documentation>
+        </xs:annotation>
+      </xs:element>
       <xs:element name="annotations" type="mm:AnnotationsType" minOccurs="0">
         <xs:annotation>
           <xs:documentation>
@@ -133,9 +144,38 @@
           </xs:documentation>
         </xs:annotation>
       </xs:element>
+      <xs:element name="plugin_data" type="mm:PluginDataType" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>
+            Each plugin's own document data (its settings, the definitions
+            it keeps), one JSON value per plugin id.  Opaque to MuMo: only
+            the plugin knows its shape.
+          </xs:documentation>
+        </xs:annotation>
+      </xs:element>
     </xs:all>
-    <!-- format_version is fixed at 1 for this schema revision -->
+    <!-- The version of this data; see packages/serialization/src/format-version.ts for the rule and the history. -->
     <xs:attribute name="format_version" type="xs:positiveInteger" use="required"/>
+  </xs:complexType>
+
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       plugin_data
+       ═══════════════════════════════════════════════════════════════════════ -->
+
+  <xs:complexType name="PluginDataType">
+    <xs:sequence>
+      <xs:element name="plugin" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:simpleContent>
+            <!-- The element text is the plugin's data as JSON. -->
+            <xs:extension base="xs:string">
+              <xs:attribute name="id" type="xs:string" use="required"/>
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
   </xs:complexType>
 
 
@@ -632,6 +672,73 @@
 
 
   <!-- ═══════════════════════════════════════════════════════════════════════
+       logic
+       ═══════════════════════════════════════════════════════════════════════ -->
+
+  <xs:complexType name="LogicType">
+    <xs:sequence>
+      <xs:element name="proposition" type="mm:PropositionType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="act"         type="mm:ActType"         minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="PropositionType">
+    <xs:annotation>
+      <xs:documentation>
+        One proposition (a notebook cell): a single pure expression.
+        mm:source is the text the annotator wrote and is authoritative for
+        display; mm:term is its parsed form as JSON, stored so readers
+        without the expression parser can use it.  name is the optional
+        document-wide binding name; label an optional display label; status
+        the analyst's epistemic status (observed / inferred).
+        mm:feature carries any field outside this built-in shape.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="anchor"  type="mm:AnchorType"  minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="source"  type="xs:string"      minOccurs="0"/>
+      <xs:element name="term"    type="xs:string"      minOccurs="0"/>
+      <xs:element name="feature" type="mm:FeatureType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id"     type="xs:string" use="required"/>
+    <xs:attribute name="name"   type="xs:string" use="optional"/>
+    <xs:attribute name="label"  type="xs:string" use="optional"/>
+    <xs:attribute name="status" type="xs:string" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="ActType">
+    <xs:annotation>
+      <xs:documentation>
+        One grounding act (Traum): a participant introducing,
+        acknowledging, signalling trouble with, replacing another with, or
+        rejecting a proposition (type="introduce|acknowledge|trouble|replace|reject";
+        older files carry stance="holds|disputes" instead).  target is the proposition's id; participant a
+        participant id; replaces the id of a proposition this act drops (a
+        replacement repair).  Anchors say where it was
+        SAID; mm:evidence refs name the action annotations it consisted of
+        (what was DONE).  Nothing derived (common ground, measures) is
+        stored.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="anchor"   type="mm:AnchorType"  minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="evidence" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="ref" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="feature"  type="mm:FeatureType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id"          type="xs:string" use="required"/>
+    <xs:attribute name="target"      type="xs:string" use="optional"/>
+    <xs:attribute name="participant" type="xs:string" use="optional"/>
+    <xs:attribute name="type"        type="xs:string" use="optional"/>
+    <xs:attribute name="stance"      type="xs:string" use="optional"/>
+    <xs:attribute name="replaces"    type="xs:string" use="optional"/>
+  </xs:complexType>
+
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
        annotations
        ═══════════════════════════════════════════════════════════════════════ -->
 
@@ -665,7 +772,8 @@
       <xs:documentation>
         One annotation anchor.  type selects which attributes apply:
         utterance → utt_id; token → token_id; time → start_ms + end_ms;
-        word_range → from_word_id + to_word_id.
+        word_range → from_word_id + to_word_id; mark → mark_id (an mm:mark);
+        artifact → artifact_id (+ page_index, selector_json).
       </xs:documentation>
     </xs:annotation>
     <xs:attribute name="type" use="required">
@@ -675,9 +783,15 @@
           <xs:enumeration value="token"/>
           <xs:enumeration value="time"/>
           <xs:enumeration value="word_range"/>
+          <xs:enumeration value="mark"/>
+          <xs:enumeration value="artifact"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
+    <xs:attribute name="mark_id"       type="xs:string"/>
+    <xs:attribute name="artifact_id"   type="xs:string"/>
+    <xs:attribute name="page_index"    type="xs:nonNegativeInteger"/>
+    <xs:attribute name="selector_json" type="xs:string"/>
     <xs:attribute name="utt_id"       type="xs:string"/>
     <xs:attribute name="token_id"     type="xs:string"/>
     <xs:attribute name="start_ms"     type="xs:nonNegativeInteger"/>

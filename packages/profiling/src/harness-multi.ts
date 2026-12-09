@@ -4,9 +4,9 @@
 // @mumo's DebugTray.svelte already reads via player.getDecodeStats()) — plus the Long Tasks API
 // for main-thread jank. Nothing new invented; this just drives more of the real stack than the
 // single-track harness.ts does.
-import { MultiMediaPlayer } from '../../media-player/src/MultiMediaPlayer.js'
-import { DecodeDebugPlugin } from '../../media-player/src/plugins/video/DecodeDebugPlugin.js'
-import type { PlatformIO } from '../../media-player/src/platform.js'
+import { MultiMediaPlayer } from '@mumo/media-player/MultiMediaPlayer'
+import { DecodeDebugPlugin } from '@mumo/media-player/DecodeDebugPlugin'
+import type { PlatformIO } from '@mumo/media-player/platform'
 import type { LongTaskEntry, MultiProfileResult, TrackSummary } from './types.js'
 import { summarizeFrameStats } from './stats.js'
 

@@ -166,3 +166,31 @@ def annotations_df(doc: MumoDoc, tier: str | None = None) -> 'pd.DataFrame':
         'id', 'tier', 'participant', 'constraint',
         'value', 'start_time', 'end_time', 'parent_id',
     ])
+
+
+def grounding_acts_df(doc: 'MumoDoc') -> 'pd.DataFrame':
+    """The tidy grounding evidence — one row per act (who, holds/disputes,
+    which proposition, when, said or done). Every common-ground measure is a
+    groupby over this: global quorum, dyadic CG between a pair, time-to-CG.
+    Stance per (cell, participant) via mumo.symbolic.ratifier_status_at."""
+    pd = _require_pandas()
+    from .symbolic import grounding_acts
+    return pd.DataFrame(grounding_acts(doc), columns=[
+        'act_id', 'cell_id', 'participant_id', 'act', 'stance', 'computed',
+        'mode', 'phase', 'at_s', 'utt_id', 'evidence', 'replaces', 'replaced_by',
+    ])
+
+
+def grounding_measures_df(doc: 'MumoDoc') -> 'pd.DataFrame':
+    """Per-proposition measures, matching the app's Common ground tab:
+    who introduced it and when, when it reached common ground, the latency,
+    whether uptake was said or done, and any dispute/repair times."""
+    pd = _require_pandas()
+    from .symbolic import grounding_measures
+    return pd.DataFrame(grounding_measures(doc), columns=[
+        'cell_id', 'name', 'label', 'introduced_by', 'introduced_at',
+        'grounded_at', 'latency_s', 'uptake_mode', 'disputed_at',
+        'repaired_at', 'dropped_at', 'replaced_by', 'replaced_at',
+        'trouble_count', 'trouble_at', 'trouble_s',
+        'state', 'in_common_ground',
+    ])

@@ -42,6 +42,8 @@ Thumbs.db
 *.cha
 *.mumo
 !packages/mumo/public/symbol/game13.mumo
+# A public ACLEW gold-standard file the serialization tests read.
+!packages/serialization/tests/fixtures/*.eaf
 /*.mmeaf
 *.json.gz
 *.csv
@@ -61,3 +63,5 @@ __pycache__/
 .venv/
 *.egg-info/
 .ipynb_checkpoints/
+
+!pymumo/tests/data/*.mumo

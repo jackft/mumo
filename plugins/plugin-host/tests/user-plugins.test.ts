@@ -3,17 +3,18 @@
 // piece faked is the dynamic-import mechanism itself (blob/plugin:// URLs
 // don't exist under vitest; the real importers are two-liners wired in
 // App.svelte and the plugin:// path was verified by the electron spike).
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi } from 'vitest'
 import { AnnotationStore } from '@mumo/core'
 import type { TimeApi } from '@mumo/plugin-api'
 import { PluginHost } from '../src/host.js'
 import {
-  UserPluginManager, buildPluginRuntime, validateUserPlugin, pluginUrlForPath,
+  UserPluginManager, installPluginModules, validateUserPlugin, pluginUrlForPath,
   type UserPluginEntry, type UserPluginStatus,
 } from '../src/userPlugins.js'
+import { moduleShimSource, rewritePluginImports } from '../src/pluginModules.js'
 
 const fakeTime: TimeApi = { now: () => 0, seek: () => {}, onTick: () => () => {} }
-const runtime = buildPluginRuntime()
 
 const entry = (key: string, over: Partial<UserPluginEntry> = {}): UserPluginEntry =>
   ({ key, name: key, enabled: true, ...over })
@@ -32,19 +33,16 @@ function makeManager(modules: Record<string, unknown>) {
     return mod
   })
   const manager = new UserPluginManager({
-    host, runtime, importModule, persist,
+    host, importModule, persist,
     onStatusChange: (s) => { statuses = s },
   })
   return { manager, host, store, persist, importModule, statuses: () => statuses }
 }
 
 /** A minimal well-formed plugin factory contributing one lane. */
-const goodFactory = (id: string) => (mumo: unknown) => {
-  if (!mumo || typeof (mumo as { evalTerm?: unknown }).evalTerm !== 'function') {
-    throw new Error('runtime not passed to factory')
-  }
+const goodFactory = (id: string) => () => {
   return {
-    id,
+    id, apiVersion: 3,
     activate(ctx: { ui: { registerLaneProvider(p: () => unknown[]): () => void } }) {
       ctx.ui.registerLaneProvider(() => [{ id: `${id}:lane`, label: id, segments: [] }])
     },
@@ -52,20 +50,33 @@ const goodFactory = (id: string) => (mumo: unknown) => {
 }
 
 describe('validateUserPlugin', () => {
-  it('rejects a module with no default-export function, with a dialog-ready message', () => {
-    expect(() => validateUserPlugin({}, runtime)).toThrow(/export default.*factory/)
-    expect(() => validateUserPlugin({ default: 42 }, runtime)).toThrow(/export default.*factory/)
+  it('rejects a module with no usable default export, with a dialog-ready message', () => {
+    expect(() => validateUserPlugin({})).toThrow(/export default.*plugin/)
+    expect(() => validateUserPlugin({ default: 42 })).toThrow(/export default.*plugin/)
   })
 
-  it('surfaces a factory throw as "the plugin factory threw: …"', () => {
-    expect(() => validateUserPlugin(moduleOf(() => { throw new Error('boom') }), runtime))
-      .toThrow(/factory threw: boom/)
+  it('accepts a plugin object as well as a function returning one', () => {
+    const plugin = { id: 'direct', apiVersion: 3, activate() {} }
+    expect(validateUserPlugin({ default: plugin })).toBe(plugin)
+    expect(validateUserPlugin({ default: () => plugin })).toBe(plugin)
+  })
+
+  it('surfaces a throwing default export', () => {
+    expect(() => validateUserPlugin(moduleOf(() => { throw new Error('boom') })))
+      .toThrow(/default export threw: boom/)
+  })
+
+  it('refuses a plugin written for another version of the contract, or none', () => {
+    expect(() => validateUserPlugin({ default: { id: 'old', activate() {} } })).toThrow(/does not declare an apiVersion/)
+    expect(() => validateUserPlugin({ default: { id: 'old', apiVersion: 0, activate() {} } }))
+      .toThrow(/written for plugin API version 0; this app provides version 3/)
   })
 
   it('rejects a factory returning the wrong shape', () => {
-    expect(() => validateUserPlugin(moduleOf(() => null), runtime)).toThrow(/non-empty string `id`/)
-    expect(() => validateUserPlugin(moduleOf(() => ({ id: '' })), runtime)).toThrow(/non-empty string `id`/)
-    expect(() => validateUserPlugin(moduleOf(() => ({ id: 'x' })), runtime)).toThrow(/no activate/)
+    expect(() => validateUserPlugin(moduleOf(() => null))).toThrow(/non-empty string `id`/)
+    expect(() => validateUserPlugin(moduleOf(() => ({ id: '' })))).toThrow(/non-empty string `id`/)
+    expect(() => validateUserPlugin(moduleOf(() => ({ id: 'x' })))).toThrow(/no activate/)
+    expect(() => validateUserPlugin({ default: { id: '' } })).toThrow(/non-empty string `id`/)
   })
 })
 
@@ -106,7 +117,7 @@ describe('UserPluginManager', () => {
   it('a plugin whose activate throws gets an error status and leaves no surfaces (host auto-deactivates)', async () => {
     const { manager, host, statuses } = makeManager({
       t: moduleOf(() => ({
-        id: 'thrower',
+        id: 'thrower', apiVersion: 3,
         activate(ctx: { ui: { registerLaneProvider(p: () => unknown[]): () => void } }) {
           ctx.ui.registerLaneProvider(() => [{ id: 'thrower:lane', label: 'x', segments: [] }])
           throw new Error('activation failure')
@@ -124,7 +135,7 @@ describe('UserPluginManager', () => {
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime)
     const manager = new UserPluginManager({
-      host, runtime,
+      host,
       importModule: async () => { order.push('import'); return moduleOf(goodFactory('p')) },
       persist: () => { order.push('persist') },
       onStatusChange: () => {},
@@ -140,7 +151,7 @@ describe('UserPluginManager', () => {
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime)
     const manager = new UserPluginManager({
-      host, runtime,
+      host,
       importModule: async (_e, bust) => { busts.push(bust); return moduleOf(goodFactory(`p-v${version}`)) },
       persist: () => {},
       onStatusChange: () => {},
@@ -210,16 +221,21 @@ describe('pluginUrlForPath', () => {
 
 describe('the shipped example plugin (docs/plugins/example-plugin.js)', () => {
   it('loads end-to-end through a REAL import + the manager, and contributes its surfaces', async () => {
-    // import.meta.url is an http:-style URL under vitest's module runner —
-    // build a real file:// URL so the native ESM loader handles it.
-    const examplePath = `file://${process.cwd()}/docs/plugins/example-plugin.js`
+    // The same steps the app takes, with data: URLs standing in for the
+    // browser's blob: URLs (Node's native loader imports those): publish
+    // the offered modules, point the file's imports at shims, import it.
+    const offered = installPluginModules()
+    const dataUrl = (source: string) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+    const source = readFileSync(`${process.cwd()}/docs/plugins/example-plugin.js`, 'utf8')
+    const examplePath = dataUrl(rewritePluginImports(source,
+      specifier => offered[specifier] ? dataUrl(moduleShimSource(specifier, offered[specifier])) : null, Object.keys(offered)))
     const store = new AnnotationStore()
     store.addAnnotation('press', [{ type: 'time', start: 1, end: 1 }], {}, 'p1')
     store.addAnnotation('press', [{ type: 'time', start: 5, end: 5 }], {}, 'p2')
     const host = new PluginHost(store, fakeTime)
     let statuses: UserPluginStatus[] = []
     const manager = new UserPluginManager({
-      host, runtime,
+      host,
       importModule: () => import(/* @vite-ignore */ examplePath),
       persist: () => {},
       onStatusChange: (s) => { statuses = s },
@@ -230,7 +246,12 @@ describe('the shipped example plugin (docs/plugins/example-plugin.js)', () => {
     expect(host.activeIds()).toEqual(['example-word-count'])
     const lane = host.lanes().find(l => l.id === 'example:count')!
     expect(lane.segments.map(s => s.label)).toEqual(['1', '2'])
-    expect(host.panels().map(p => p.id)).toContain('example-word-count-panel')  // `when` holds: 2 annotations
+    // Its tab is on offer (`when` holds: 2 annotations) and draws at the playhead.
+    const tab = host.toolPanels().find(p => p.key === 'example-word-count:example-word-count-panel')!
+    const el = document.createElement('div')
+    const unmount = tab.mount(el)
+    expect(el.textContent).toContain('2 time-anchored annotation(s)')
+    unmount()
     expect(host.commands().map(c => c.id)).toContain('example-word-count:log')
   })
 })

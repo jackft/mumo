@@ -49,9 +49,9 @@
     <input bind:value={name} placeholder="e.g. gesture" autofocus />
   </label>
   {#if nameError}
-    <p class="name-error">{nameError}</p>
+    <p class="field-note error">{nameError}</p>
   {:else if !isBlockTier && finalName && finalName !== name.trim()}
-    <p class="name-preview">Will be created as <b>{finalName}</b></p>
+    <p class="field-note">Will be created as <b>{finalName}</b></p>
   {/if}
 
   {#if !isChild}
@@ -118,14 +118,4 @@
 
 <style>
   .dlg { min-width: 380px; }
-  .name-error {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-danger, #FF0000);
-  }
-  .name-preview {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-text-2, #444);
-  }
 </style>

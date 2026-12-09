@@ -1,26 +1,44 @@
 // The mumo plugin contract (design: docs/design/symbolic-state.md §4) — the
 // host↔plugin seam ONLY: lifecycle, context, and contributed UI surfaces
 // (timeline lanes, inspector/display panels, entity renderers, diagnostics,
-// commands). Term evaluation lives in @mumo/symbolic (EvalEnv et al.), not
+// commands). Term evaluation lives in @mumo/symbolic-parser (EvalEnv et al.), not
 // here — a plugin that never evaluates terms never sees them.
 //
-// Ground rules the host enforces by API shape:
-//  · Plugins READ the document freely and WRITE only core-typed data
-//    (annotations, relations, entities) plus their own pluginData blob.
+// Ground rules:
+//  · Plugins READ the document freely (`ctx.store`, which has no way to
+//    change it) and WRITE only core-typed data (annotations, relations,
+//    entities) through `ctx.write`, plus their own blob through
+//    `ctx.config`. Going through `ctx.write` is what keeps a plugin's
+//    changes inside change tracking, ownership and undo. Plugins are still
+//    full-trust code — this guards against mistakes, it is not a sandbox.
 //  · Derived state is never persisted — plugins recompute it from the
 //    document, deterministically, so collaborators always agree.
 //  · A document whose plugins are absent must open fully; everything a plugin
 //    stores degrades to visible, editable plain annotations and strings.
 
-import type { AnnotationStore, EntityJSON, ID } from '@mumo/core'
+import type { AnchorJSON, AnnotationFeatures, AnnotationJSON, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core'
 
 // ── Plugin shape ─────────────────────────────────────────────────────────────
+
+/** The version of this contract. Bumped whenever a change here can break
+ *  a plugin written against the previous one (a member removed or given a
+ *  different meaning); additions do not bump it. A plugin declares the
+ *  version it was written for, and the host refuses any other — so an old
+ *  plugin fails at load with a message, not later in some callback. */
+export const PLUGIN_API_VERSION = 3
 
 export interface MumoPlugin {
   /** Unique id; also the plugin's key in the document's pluginData map. */
   id: string
+  /** The PLUGIN_API_VERSION this plugin was written for. */
+  apiVersion: number
   /** Human-readable name for the plugins UI. */
   name?: string
+  /** This plugin's own version, as dotted numbers ("1.2.0"). A document
+   *  the plugin writes to records it, so that opening the document without
+   *  the plugin — or with an older one — says so instead of failing
+   *  silently. Raise it whenever older code would misread your data. */
+  version?: string
   /** Called when the plugin is activated for a document. Register surfaces
    *  via ctx; return a cleanup function (or use the Unsubs you collected). */
   activate(ctx: PluginContext): void | (() => void)
@@ -31,15 +49,36 @@ export type Unsub = () => void
 // ── Context handed to activate() ────────────────────────────────────────────
 
 export interface PluginContext {
-  /** The document store: full read access; writes are core-typed only. */
-  store: AnnotationStore
+  /** The document, read-only: every query the store has, and its events.
+   *  To change the document use `write` (and `config` for your own data). */
+  store: StoreReader
   /** Batched post-transaction change notification (any collection —
    *  INCLUDING this plugin's own config blob, so a plugin recomputing
    *  everything on any change needs only this one subscription;
    *  `config.onChange` exists for reacting to config changes ONLY). */
   onStoreChange(cb: () => void): Unsub
+  /** The transcript itself changed (text, utterance order, marks) — which
+   *  no store collection records. Batched like onStoreChange; `doc` is the
+   *  latest document. Surfaces refresh afterwards. */
+  onDocumentChange(cb: (doc: PMNode) => void): Unsub
+  /** Something a plugin can read has changed — the store, the transcript,
+   *  or what other plugins show (their lanes) — delivered ONCE per batch of
+   *  changes, after `onStoreChange` and `onDocumentChange`. The one
+   *  subscription for a plugin that recomputes everything it shows.
+   *  Updating your own surfaces from here (`ui.refresh`, `diagnostics.set`)
+   *  is safe: it does not notify plugins again. */
+  onChange(cb: () => void): Unsub
+  /** Every change a plugin makes to the document. While the document is
+   *  in suggest mode (change tracking) these become pending suggestions
+   *  for review instead of edits. */
+  write: WriteApi
+  /** Services plugins offer one another, by name. */
+  services: ServicesApi
   /** Playhead / media time. */
   time: TimeApi
+  /** The transcript: read it, ask the user to point at part of it, and
+   *  mark spans of it. */
+  transcript: TranscriptApi
   /** This plugin's config blob (its pluginData key), typed by the caller. */
   config: ConfigApi
   /** UI surfaces. All return an Unsub; surfaces vanish on deactivate. */
@@ -48,6 +87,131 @@ export interface PluginContext {
   diagnostics: { set(items: Diagnostic[]): void }
   /** Commands (hotkey-bindable actions, e.g. event stamping). */
   commands: { register(cmd: Command): Unsub }
+}
+
+export interface WriteApi {
+  /** Add an annotation (or suggest adding it). Returns its id either way. */
+  add(type: string, anchors: AnchorJSON[], features?: AnnotationFeatures): ID
+  /** Patch an annotation; `undefined` feature values clear them. */
+  update(id: ID, patch: { features?: Record<string, unknown>; anchors?: AnchorJSON[] }): void
+  /** Remove an annotation with everything that belongs to it (see
+   *  `registerOwner`), and take out the transcript marks that leaves
+   *  unused. While suggesting it is ONE suggested removal; what belongs to
+   *  it goes when a reviewer accepts. */
+  remove(id: ID): void
+  /** Relate two annotations or entities (or suggest it). Either end may
+   *  itself still be a suggestion. The same edge is never added twice. */
+  addRelation(type: string, source: ID, target: ID): void
+  /** Remove a relation (or suggest removing it). */
+  removeRelation(relationId: ID): void
+  /** Add an entity (or suggest adding it). Returns its id either way. */
+  addEntity(type: string, name: string, props?: Record<string, unknown>): ID
+  /** Patch an entity: each field given replaces that field whole. */
+  updateEntity(id: ID, patch: EntityPatch): void
+  /** Remove an entity (or suggest removing it). */
+  removeEntity(id: ID): void
+  /** Make several writes one step: one undo, one change notification. */
+  transact(writes: () => void): void
+  /** Whether writes are currently suggestions (change tracking is on):
+   *  for a plugin that words its interface differently while suggesting. */
+  suggesting(): boolean
+  /** Say that an annotation of yours BELONGS TO another and cannot exist
+   *  without it — e.g. "a grounding act belongs to its proposition".
+   *  Return the owner's id, or null. From this one statement the document
+   *  keeps itself consistent, whoever makes the change:
+   *   - removing the owner removes what belongs to it, in one undo step;
+   *   - accepting a suggested annotation whose owner is still only
+   *     suggested accepts the owner first;
+   *   - rejecting a suggested owner rejects what belongs to it.
+   *  The annotation may be live or only suggested: read what you are
+   *  given, not the store. Ownership chains. */
+  registerOwner(rule: (annotation: AnnotationJSON) => ID | null): Unsub
+}
+
+// ── Transcript ──────────────────────────────────────────────────────────────
+
+/** What the user pointed at while a pick was armed. Positions (`from`,
+ *  `to`) are document positions in `transcript.doc()`. */
+export type TranscriptPick =
+  /** A drag-selected span of text. */
+  | { kind: 'text'; from: number; to: number; utteranceId: ID | null }
+  /** A click on an existing marked span (a textlet). */
+  | { kind: 'mark'; markId: ID; utteranceId: ID | null }
+  /** A click on one word. */
+  | { kind: 'token'; tokenId: ID; utteranceId: ID; from: number; to: number }
+  /** A click on an utterance's line number: the whole utterance. */
+  | { kind: 'utterance'; utteranceId: ID; from: number; to: number }
+  /** Existing annotations: bars clicked or drag-selected on the timeline. */
+  | { kind: 'annotations'; ids: ID[] }
+  /** A region of an artifact (an image, a document page): one clicked, or
+   *  one just drawn — it is an annotation either way. */
+  | { kind: 'artifact'; annotationId: ID }
+
+export interface PickRequest {
+  /** Shown to the user while armed, e.g. "supporting evidence for p1". */
+  prompt: string
+  /** The kinds of pick this request can use (default: all). Pointing at
+   *  anything else leaves the pick armed and does what it normally does. */
+  accepts?: readonly TranscriptPick['kind'][]
+  /** Called once with what the user pointed at; the pick is then disarmed.
+   *  Arm again for another. */
+  onPick(pick: TranscriptPick): void
+  /** Called when the pick ends without a result: the user pressed Escape,
+   *  or another pick replaced it. Not called after onPick or after the
+   *  Unsub returned by requestPick. */
+  onCancel?(): void
+}
+
+/** An entry in the menu shown for a transcript selection. */
+export interface SelectionMenuItem {
+  id: string
+  title: string
+  /** Run with the selected range (document positions, like a text pick).
+   *  Nothing has been written: `transcript.anchorText(from, to)` gives an
+   *  anchor for it. */
+  run(selection: { from: number; to: number; utteranceId: ID | null }): void
+}
+
+export interface TranscriptApi {
+  /** The current transcript document, or null before the editor is up. */
+  doc(): PMNode | null
+  /** Arm a one-shot pick: the next thing the user points at — text, a
+   *  word, an utterance, timeline bars, an artifact region — goes to
+   *  `onPick` instead of doing what it normally does. One pick is armed at
+   *  a time across all plugins; arming replaces any other. The returned
+   *  Unsub disarms it silently. */
+  requestPick(request: PickRequest): Unsub
+  /** An anchor for a range of text, right for the current editing mode:
+   *  when writing live it marks the span and returns `{ type: 'mark' }`;
+   *  while suggesting it leaves the transcript alone and returns a word
+   *  range, which becomes a mark if the suggestion is accepted. Null when
+   *  the range holds no words. */
+  anchorText(from: number, to: number): AnchorJSON | null
+  /** The words a text anchor covers — a mark, a word range, a token or a
+   *  whole utterance — and the utterance they are in. Null for any other
+   *  anchor, or one that no longer resolves. */
+  textAt(anchor: AnchorJSON): { utteranceId: ID; text: string } | null
+  /** Take a mark out of the transcript — when the last annotation on it is
+   *  removed. (`write.remove` does this itself.) */
+  removeMark(markId: ID): void
+  /** The participant label of an utterance. */
+  speakerOf(utteranceId: ID): string | null
+  /** Bring an annotation into view: seek to its time, scroll to its span,
+   *  open its artifact. `atSeconds` overrides the annotation's own time. */
+  reveal(target: { annotationId?: ID; markId?: ID; atSeconds?: number }): void
+  /** Highlight a marked span (null clears) — for hover feedback. */
+  highlightMark(markId: ID | null): void
+}
+
+export interface ServicesApi {
+  /** Offer a service to other plugins. One provider per name (a second
+   *  `provide` replaces the first); withdrawn on deactivate. */
+  provide(name: string, service: unknown): Unsub
+  /** Use another plugin's service. `cb` runs now if the service is provided
+   *  and again whenever it (re)appears, so activation order does not matter.
+   *  Whatever `cb` returns is called when the service is withdrawn or this
+   *  plugin deactivates — the place to undo what was done with it. */
+  use<T>(name: string, cb: (service: T) => void | Unsub): Unsub
 }
 
 export interface TimeApi {
@@ -91,7 +255,7 @@ export interface StateLane {
   segments: StateSegment[]
 }
 
-export interface InspectorPanel {
+export interface DisplayPanel {
   id: string
   title: string
   /** Render current content for the playhead time; host decides framework.
@@ -105,11 +269,41 @@ export interface InspectorPanel {
   when?(): boolean
 }
 
+/** A tab of its own in the tool panel, beside Patterns, Textlets, etc. */
+export interface ToolPanel {
+  id: string
+  title: string
+  /** Where the tab sits by default: lower is further left. Built-in tabs
+   *  use 0–99; plugin tabs default to 100. The user can drag tabs into any
+   *  order, and that choice then wins. */
+  order?: number
+  /** Whether the tab is offered right now (default: always). Re-read on
+   *  every store change and `ui.refresh()`. */
+  when?(): boolean
+  /** Build the panel into `el`, a box the height of the tab that scrolls
+   *  when its content is taller. Called when the tab is opened; whatever it
+   *  returns is called when the tab is closed or the plugin deactivates. */
+  mount(el: HTMLElement): void | Unsub
+}
+
+/** The app menus a command can be listed in. `debug` is the Debug menu,
+ *  which exists in development builds only. */
+export type CommandMenu = 'file' | 'edit' | 'selection' | 'view' | 'tier' | 'type' | 'debug'
+
 export interface Command {
   id: string
   title: string
   /** Suggested default hotkey (user-remappable by the host). */
   hotkey?: string
+  /** List the command in this app menu, after the app's own entries.
+   *  Without it the command is reachable by its hotkey only. */
+  menu?: CommandMenu
+  /** Whether the command can run now (default: always). While false it is
+   *  greyed in its menu and its hotkey does nothing. */
+  enabled?(): boolean
+  /** For a command that switches something on and off: whether it is on.
+   *  Its menu entry then shows a tick. */
+  checked?(): boolean
   run(): void
 }
 
@@ -119,23 +313,18 @@ export interface Diagnostic {
   /** Jump target: a time and/or an annotation. */
   atSeconds?: number
   annId?: ID
-  /** Optional path into this plugin's collaborative config. Generic hosts may
-   * focus a contributed authoring control with a matching data-config-path. */
-  configPath?: string[]
 }
 
 export interface UiApi {
   /** Contribute timeline lanes; called again whenever the provider signals
    *  change (host re-pulls on store/config changes). */
   registerLaneProvider(provide: () => StateLane[]): Unsub
-  /** A playhead-synced inspector panel, shown in the tool panel's State tab —
-   *  for managing/inspecting state (values, transition log, diagnostics). */
-  registerInspectorPanel(panel: InspectorPanel): Unsub
-  /** A playhead-synced display panel, shown as its own tile next to the video
-   *  — for WATCHING state (a diagram, a derived view), the way you'd watch a
-   *  second camera monitor. Same contract as an inspector panel; different
-   *  surface. A plugin registers whichever (or both) fit what it's showing. */
-  registerDisplayPanel(panel: InspectorPanel): Unsub
+  /** A playhead-synced display panel, shown in the media pane's Artifacts
+   *  tab — for WATCHING state (a diagram, a reconstructed device), beside
+   *  the task's artifact documents. The app redraws it as the playhead
+   *  moves. For a panel in the tool panel, see `registerToolPanel` (and
+   *  `playheadToolPanel` for one that just redraws with the playhead). */
+  registerDisplayPanel(panel: DisplayPanel): Unsub
   /** Renderer for an entity wherever it's visualized inline (e.g. the
    *  transcript's entity-viz badges). Write into `el` and return true if
    *  this entity is one the plugin knows how to draw (a keypad button, a
@@ -143,10 +332,87 @@ export interface UiApi {
    *  the host can fall back to a generic text badge. Tried in registration
    *  order; the first renderer to return true wins. */
   registerEntityRenderer(render: (entity: EntityJSON, el: HTMLElement) => boolean): Unsub
+  /** Say what events mean: given an annotation, the schema of the event it
+   *  is (its predicate, the entity arguments and literal values it is
+   *  expected to carry), or null when this plugin has nothing to say about
+   *  it. The event dialog asks; the first provider to answer wins. */
+  registerEventSchemaProvider(provide: (annotation: AnnotationJSON) => EventSchema | null): Unsub
+  /** A tab of its own in the tool panel. */
+  registerToolPanel(panel: ToolPanel): Unsub
+  /** Open one of this plugin's tool-panel tabs. */
+  showToolPanel(panelId: string): void
+  /** An entry in the menu shown for a transcript selection. */
+  registerSelectionMenuItem(item: SelectionMenuItem): Unsub
+  /** Name an annotation of a type this plugin owns, for wherever the app
+   *  lists annotations it does not itself understand — the Suggestions
+   *  panel above all (e.g. "proposition p1", "Ana acknowledges p1").
+   *  Return null for annotations that are not this plugin's. */
+  registerAnnotationLabel(describe: (annotation: AnnotationJSON) => string | null): Unsub
+  /** Every active plugin's state lanes, as the timeline shows them (see
+   *  `stateAtFromLanes` for reading a lane's value at a time). `onChange`
+   *  says when to read them again. */
+  lanes(): StateLane[]
   /** Tell the host this plugin's contributed surfaces changed OUTSIDE a
    *  store/config event — e.g. async work (a fetch, a worker) finished and
    *  the lanes a registered provider returns are now different. Store and
    *  config changes already refresh surfaces automatically; this is only
    *  for changes the host can't see coming. */
   refresh(): void
+}
+
+// ── Helpers over the contract's own types ───────────────────────────────────
+
+/** A tool-panel tab that simply shows "how things stand at the playhead":
+ *  give it a `render(el, atSeconds)` and it is redrawn when the tab opens,
+ *  as the playhead moves, and when anything it could show changes. The simplest way
+ *  to get a tab:
+ *
+ *      ctx.ui.registerToolPanel(playheadToolPanel(ctx, {
+ *        id: 'counts', title: 'Counts',
+ *        render(el, atSeconds) { el.textContent = `at ${atSeconds}s: …` },
+ *      }))
+ */
+export function playheadToolPanel(
+  ctx: Pick<PluginContext, 'time' | 'onChange'>,
+  panel: Omit<ToolPanel, 'mount'> & { render(el: HTMLElement, atSeconds: number): void },
+): ToolPanel {
+  return {
+    ...panel,
+    mount(el) {
+      let drawnAt = Number.NaN
+      const draw = (): void => { drawnAt = ctx.time.now(); panel.render(el, drawnAt) }
+      // A tick does not always mean the playhead moved (a seek to where it
+      // already is); redrawing then would only disturb the panel.
+      const offTick = ctx.time.onTick((seconds) => { if (seconds !== drawnAt) draw() })
+      const offChange = ctx.onChange(draw)
+      draw()
+      return () => { offTick(); offChange() }
+    },
+  }
+}
+
+/** The step-function lookup behind `state "machine.var"` (evaluator's `state`
+ *  builtin): the value in force at `atSeconds` is the last segment whose
+ *  `start` is `<= atSeconds`. Reads `segment.value` (the raw value lane
+ *  producers attach) rather than `label` — `label` is already
+ *  display-stringified (entity ids -> names, lists -> joined text), which
+ *  would silently break `nth`/`last` over a real list. Falls back to `label`
+ *  for a lane that never populated `value` (e.g. one built by hand). */
+function segmentValueAt(segments: StateSegment[], atSeconds: number): unknown {
+  let v: unknown = segments[0] ? (segments[0].value ?? segments[0].label) : undefined
+  for (const s of segments) {
+    if (s.start <= atSeconds) v = s.value ?? s.label
+    else break
+  }
+  return v
+}
+
+/** Builds the `stateAt` an EvalEnv needs for time-indexed terms, from a
+ *  document's actual computed lanes — not a hand-rolled history. */
+export function stateAtFromLanes(lanes: StateLane[]): (laneId: string, atSeconds: number) => unknown {
+  const byId = new Map(lanes.map(l => [l.id, l]))
+  return (laneId, atSeconds) => {
+    const lane = byId.get(laneId)
+    return lane ? segmentValueAt(lane.segments, atSeconds) : undefined
+  }
 }

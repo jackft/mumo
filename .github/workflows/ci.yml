@@ -26,7 +26,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -38,3 +38,63 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
       - run: pnpm test --run
       - run: pnpm knip
+      - run: pnpm lint
+
+  # The app actually boots: every page opens in a real browser with no
+  # console errors.
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - run: pnpm install --ignore-scripts
+      - run: pnpm build:wasm
+      - run: pnpm --filter @mumo/profiling exec playwright install --with-deps chromium
+      - run: pnpm --filter @mumo/profiling smoke
+
+  # The desktop shell, on every OS an installer is released for: it bundles,
+  # its collection database passes its tests, and the built app starts, saves
+  # a document and reopens it. The database tests run under Electron, because
+  # the SQLite module is a native one built for Electron's Node ABI.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # As in release.yml, the audio WASM module is not built on Windows.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+        if: runner.os != 'Windows'
+      - run: cargo install wasm-pack --locked
+        if: runner.os != 'Windows'
+      - run: pnpm install --ignore-scripts
+      - run: pnpm build:wasm
+        if: runner.os != 'Windows'
+      - run: pnpm --filter @mumo/desktop build
+      # --ignore-scripts skipped Electron's binary download and the native build
+      - run: node node_modules/electron/install.js
+        working-directory: packages/desktop
+      - run: pnpm --filter @mumo/desktop rebuild-native
+      - run: pnpm --filter @mumo/desktop test
+      # Linux runners have no display; Electron needs one.
+      - run: xvfb-run -a pnpm --filter @mumo/desktop e2e
+        if: runner.os == 'Linux'
+      - run: pnpm --filter @mumo/desktop e2e
+        if: runner.os != 'Linux'

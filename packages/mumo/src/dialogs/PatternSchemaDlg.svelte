@@ -413,7 +413,7 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
   }
   .schema-row:hover { background: var(--color-bg-2); }
   .schema-row.selected { background: var(--color-primary-light); }
@@ -430,7 +430,7 @@
     gap: 0.3rem;
     padding: 0.4rem 0.5rem 0.2rem;
     margin-top: auto;
-    border-top: 1px solid #eee;
+    border-top: 1px solid var(--color-divider);
   }
   .new-row input { flex: 1; min-width: 0; }
 
@@ -448,9 +448,9 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
   }
-  .field-row label { width: 76px; flex-shrink: 0; color: var(--color-text-3); font-size: 0.78rem; }
+  .field-row label { width: 76px; flex-shrink: 0; color: var(--color-text-3); font-size: var(--font-sm); }
   .field-row input:not([type]) { flex: 1; }
   .field-row input[type="color"] { width: 36px; height: 24px; padding: 1px 2px; cursor: pointer; border: 1px solid var(--color-border); border-radius: var(--radius-xs); }
 
@@ -475,8 +475,8 @@
 
   /* Slot drag-reorder — matches the lane-reorder styling in Timeline.svelte */
   .slot-block.panel-dragging { opacity: 0.35; }
-  .slot-block.panel-drop-before { box-shadow: 0 -2px 0 0 var(--color-primary, #5BBCD6); }
-  .slot-block.panel-drop-after  { box-shadow: 0 2px 0 0 var(--color-primary, #5BBCD6); }
+  .slot-block.panel-drop-before { box-shadow: 0 -2px 0 0 var(--color-primary); }
+  .slot-block.panel-drop-after  { box-shadow: 0 2px 0 0 var(--color-primary); }
 
   .slot-header-row {
     display: flex;
@@ -489,12 +489,12 @@
     flex-shrink: 0;
     padding: 0 5px;
     cursor: grab;
-    color: var(--color-text-faint, #bbb);
-    font-size: 11px;
+    color: var(--color-text-faint);
+    font-size: var(--font-2xs);
     line-height: 1;
     user-select: none;
   }
-  .drag-handle:hover { color: var(--color-text-light, #888); }
+  .drag-handle:hover { color: var(--color-text-light); }
   .drag-handle:active { cursor: grabbing; }
 
   .slot-name  { width: 90px; flex-shrink: 0; }
@@ -547,7 +547,7 @@
   }
 
   .style-fmt {
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     min-width: 28px;
     justify-content: center;
   }

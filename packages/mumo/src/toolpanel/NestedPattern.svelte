@@ -206,13 +206,13 @@
 <style>
   .nested-pattern {
     margin-left: 0.55rem;
-    border-left: 2px solid var(--color-bg-5, #ddd);
+    border-left: 2px solid var(--color-bg-5);
     padding-left: 0.45rem;
     margin-bottom: 0.2rem;
   }
 
   .slot-block { padding: 0.1rem 0; }
-  .slot-block.filling { background: var(--color-bg-2, #f5f5f5); }
+  .slot-block.filling { background: var(--color-bg-2); }
 
   .slot-header {
     display: flex;
@@ -220,29 +220,18 @@
     gap: 0.35rem;
     min-height: 1.3rem;
   }
-  .slot-label { font-weight: 500; font-size: 0.76rem; }
-  .slot-kind  { font-size: 0.68rem; color: var(--color-text-faint, #aaa); }
+  .slot-label { font-weight: 500; font-size: var(--font-xs); }
+  .slot-kind  { font-size: var(--font-2xs); color: var(--color-text-faint); }
 
   .slot-btns { display: flex; gap: 0.2rem; }
-  .slot-btn {
-    font-size: 0.68rem;
-    padding: 0 0.35rem;
-    border: 1px solid var(--color-bg-5, #ddd);
-    border-radius: 3px;
-    background: var(--color-bg-2, #f5f5f5);
-    color: var(--color-text-2, #555);
-    cursor: pointer;
-  }
-  .slot-btn:hover { background: var(--color-bg-4, #e8e8e8); }
-  .slot-btn.active { border-color: var(--color-primary); color: var(--color-primary); }
 
-  .slot-empty { font-size: 0.74rem; color: var(--color-text-faint, #aaa); padding: 0.05rem 0 0.05rem 0.2rem; }
+  .slot-empty { font-size: var(--font-xs); color: var(--color-text-faint); padding: 0.05rem 0 0.05rem 0.2rem; }
 
   .value-row {
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    font-size: 0.78rem;
+    font-size: var(--font-sm);
     min-height: 1.25rem;
     padding-left: 0.2rem;
   }
@@ -258,15 +247,17 @@
     border: none;
     background: none;
     padding: 0 0.15rem;
-    font-size: 0.72rem;
-    color: var(--color-text-muted, #888);
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
     cursor: pointer;
     flex-shrink: 0;
   }
-  .icon-btn.danger:hover { color: var(--color-danger, #c33); }
+  .icon-btn.danger:hover { color: var(--color-danger); }
 
   .metrics { padding: 0 0 0.15rem 1.1rem; display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; }
   .metric-row { display: flex; align-items: center; gap: 0.3rem; }
-  .metric-row .metric-label { font-size: 0.68rem; color: var(--color-text-muted, #888); }
-  .metric-row select, .metric-row input[type="text"] { font-size: 0.72rem; max-width: 9rem; }
+  .metric-row .metric-label { font-size: var(--font-2xs); color: var(--color-text-muted); }
+  .metric-row select, .metric-row input[type="text"] { font-size: var(--font-xs); max-width: 9rem; }
+  /* Nested slots are denser than top-level ones. */
+  .slot-btn { padding: 0 0.35rem; font-size: var(--font-2xs); line-height: inherit; }
 </style>

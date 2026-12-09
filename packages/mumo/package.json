@@ -3,6 +3,13 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "exports": {
+    "./App.svelte": "./src/App.svelte",
+    "./nativeMenu": "./src/nativeMenu.ts",
+    "./desktopApi": "./src/desktopApi.ts",
+    "./collectionTypes": "./src/collectionTypes.ts",
+    "./css/cmu-serif.css": "./src/css/cmu-serif.css"
+  },
   "scripts": {
     "dev": "vite",
     "build": "pnpm run build:web && pnpm run build:lib",
@@ -12,16 +19,16 @@
   },
   "dependencies": {
     "@annotorious/annotorious": "^3.9.5",
-    "@joint/core": "^4.3.4",
-    "@joint/router-avoid": "^4.3.3",
     "@mumo/core": "workspace:*",
     "@mumo/editor": "workspace:*",
+    "@mumo/plugin-logic": "workspace:*",
     "@mumo/media-player": "workspace:*",
     "@mumo/plugin-api": "workspace:*",
     "@mumo/plugin-host": "workspace:*",
     "@mumo/plugin-state-machines": "workspace:*",
     "@mumo/serialization": "workspace:*",
-    "@mumo/symbolic": "workspace:*",
+    "@mumo/symbolic-parser": "workspace:*",
+    "@mumo/theme": "workspace:*",
     "@mumo/timeline": "workspace:*",
     "computer-modern": "^0.1.3",
     "d3": "^7.9.2",

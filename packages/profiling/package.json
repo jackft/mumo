@@ -6,6 +6,7 @@
   "description": "Playback bottleneck analysis harness: drives the real PlayerController in Chromium via Playwright and captures a Chrome performance trace + decode/audio stats.",
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "smoke": "tsx src/smoke.ts",
     "profile": "sh -c '[ -n \"$DISPLAY\" ] && exec tsx src/run.ts \"$@\" || exec xvfb-run -a tsx src/run.ts \"$@\"' sh"
   },
   "dependencies": {

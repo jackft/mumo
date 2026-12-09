@@ -5,7 +5,7 @@
   // so filling several slots never requires closing and reopening anything.
   import { untrack } from 'svelte'
   import type { EntityJSON } from '@mumo/core'
-  import { entityColorHex } from '../mentionStyles.js'
+  import { entityColorHex } from '@mumo/core'
 
   const { entities, value, placeholder = 'Find or name an entity…', preferredType, onpick, oncreate, onclear }: {
     entities: EntityJSON[]
@@ -111,15 +111,15 @@
     background: none; border: none; padding: 4px 8px; font: inherit; color: inherit; cursor: pointer;
   }
   .opt:hover { background: var(--color-bg-menu-hover); }
-  .dropdown-hint { padding: 3px 8px; font-size: 10px; color: var(--color-text-muted); font-style: italic; }
+  .dropdown-hint { padding: 3px 8px; font-size: var(--font-2xs); color: var(--color-text-muted); font-style: italic; }
   .opt.create { display: flex; gap: 6px; cursor: default; }
   .opt.create:hover { background: none; }
   .swatch { flex: none; width: 9px; height: 9px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .type { flex: none; font-size: 10.5px; color: var(--color-text-muted); }
+  .type { flex: none; font-size: var(--font-2xs); color: var(--color-text-muted); }
   .type-in { flex: none; width: 80px; }
-  .none { color: var(--color-text-muted); font-size: 12px; padding: 4px 8px; margin: 0; }
-  .cancel { flex: none; background: none; border: none; color: var(--color-text-muted); cursor: pointer; font-size: 11px; }
+  .none { color: var(--color-text-muted); font-size: var(--font-xs); padding: 4px 8px; margin: 0; }
+  .cancel { flex: none; background: none; border: none; color: var(--color-text-muted); cursor: pointer; font-size: var(--font-2xs); }
   .chip {
     display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
     background: var(--color-bg-menu-hover); border: 1px solid var(--color-border);
@@ -127,5 +127,5 @@
   }
   .chip .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clear { flex: none; background: none; border: none; color: var(--color-text-muted); cursor: pointer; padding: 0 4px; }
-  .clear:hover { color: #c0392b; }
+  .clear:hover { color: var(--color-danger-text); }
 </style>

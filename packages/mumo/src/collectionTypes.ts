@@ -1,11 +1,37 @@
+/** Who, in a query: a participant's label ('MOT'), or everyone a document
+ *  describes a certain way — built with participantAttr('role', 'Mother').
+ *  Labels are per document (CHI is a different child in each transcript);
+ *  an attribute picks out, in every document, whoever has it there. */
+export type ParticipantRef = string
+
+const ATTR_PREFIX = '@'
+
+/** Everyone whose participant record has this attribute value. */
+export function participantAttr(key: string, value: string): ParticipantRef {
+  return `${ATTR_PREFIX}${key}=${value}`
+}
+
+export function parseParticipantRef(ref: ParticipantRef): { label: string } | { key: string; value: string } {
+  const split = ref.startsWith(ATTR_PREFIX) ? ref.indexOf('=') : -1
+  return split > 1 ? { key: ref.slice(ATTR_PREFIX.length, split), value: ref.slice(split + 1) } : { label: ref }
+}
+
+/** What there is to pick participants by: the labels that speak, and the
+ *  attributes (role, age, …) documents record about their participants. */
+export interface ParticipantFacets {
+  labels: string[]
+  attrs: Array<{ key: string; values: string[] }>
+}
+
 export interface CollectionQuery {
   text?:          string
   folder?:        string
   docPath?:       string
   participants?:  string[]   // document-level: docs containing these participants
-  speakers?:      string[]   // utterance-level: rows spoken by these speakers
+  speakers?:      ParticipantRef[]   // utterance-level: rows spoken by any of these
   schemaNames?:   string[]   // pattern-level: instances of these schemas
   metrics?:       Array<{ name: string; values: string[] }>   // pattern-level: metric equals one of values (AND across entries)
+  slotSpeakers?:  Array<{ slot: string; speakers: ParticipantRef[] }> // pattern-level: this part (slot) is spoken by one of these (AND across entries)
   tierNames?:     string[]   // annotation-level: annotations on these tiers
   useRegex?:      boolean    // text fields are regexes (table scan) instead of FTS expressions
   codes?:         string[]
@@ -80,8 +106,8 @@ export interface SequenceQuery {
   textB:      string
   withinUtts: number       // max distance in utterance positions (1 = adjacent)
   useRegex?:  boolean
-  speakersA?: string[]
-  speakersB?: string[]
+  speakersA?: ParticipantRef[]
+  speakersB?: ParticipantRef[]
   folder?:    string
   docPath?:   string
   limit?:     number
@@ -98,7 +124,7 @@ export interface SequenceHit {
 
 export interface UttCondition {
   text?:    string
-  speaker?: string
+  speaker?: ParticipantRef
   pattern?: { schemaName?: string; slotName?: string }
   tier?:    { tierName?: string; text?: string }   // has annotation on tier (optionally matching text)
 }

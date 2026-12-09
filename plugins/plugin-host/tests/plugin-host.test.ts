@@ -3,7 +3,8 @@
 // writes its scoped config, surfaces diagnostics, and cleans up on deactivate.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { AnnotationStore } from '@mumo/core'
-import { T, isTerm } from '@mumo/symbolic'
+import type { PMNode } from '@mumo/core'
+import { T, isTerm } from '@mumo/core'
 import type { MumoPlugin, PluginContext, StateLane, TimeApi } from '@mumo/plugin-api'
 import { PluginHost } from '../src/host.js'
 
@@ -13,7 +14,7 @@ const fakeTime: TimeApi = { now: () => 0, seek: () => {}, onTick: () => () => {}
 
 function makePressPlugin(): MumoPlugin & { wakes: number } {
   const self = {
-    id: 'mini-machine',
+    id: 'mini-machine', apiVersion: 3,
     wakes: 0,
     activate(ctx: PluginContext) {
       const lane = (): StateLane[] => {
@@ -107,7 +108,7 @@ describe('PluginHost', () => {
   it('config.onChange fires when pluginData is written (e.g. by a collaborator)', async () => {
     let configChanges = 0
     host.use({
-      id: 'watcher',
+      id: 'watcher', apiVersion: 3,
       activate(ctx) { ctx.config.onChange(() => configChanges++) },
     })
     store.setPluginData('watcher', { v: 2 })
@@ -121,7 +122,7 @@ describe('PluginHost', () => {
 
   it('a config write wakes onStoreChange too — one subscription covers everything', async () => {
     let wakes = 0
-    host.use({ id: 'p', activate(ctx) { ctx.onStoreChange(() => wakes++) } })
+    host.use({ id: 'p', apiVersion: 3, activate(ctx) { ctx.onStoreChange(() => wakes++) } })
     store.setPluginData('p', { v: 1 })
     await flush()
     expect(wakes).toBe(1)
@@ -130,22 +131,22 @@ describe('PluginHost', () => {
   it("a panel's `when` gates its presence declaratively — no register/unregister toggling", () => {
     let on = false
     host.use({
-      id: 'p',
+      id: 'p', apiVersion: 3,
       activate(ctx) {
-        ctx.ui.registerInspectorPanel({ id: 'x', title: 'X', when: () => on, render: () => {} })
+        ctx.ui.registerDisplayPanel({ id: 'x', title: 'X', when: () => on, render: () => {} })
       },
     })
-    expect(host.panels()).toHaveLength(0)
+    expect(host.displayPanels()).toHaveLength(0)
     on = true
-    expect(host.panels().map(p => p.id)).toEqual(['x'])
+    expect(host.displayPanels().map(p => p.id)).toEqual(['x'])
   })
 
   it('one throwing plugin is contained — other contributions still work', () => {
     host.use({
-      id: 'bad',
+      id: 'bad', apiVersion: 3,
       activate(ctx) {
         ctx.ui.registerLaneProvider(() => { throw new Error('boom') })
-        ctx.ui.registerInspectorPanel({ id: 'bad-panel', title: 'B', render: () => { throw new Error('boom') } })
+        ctx.ui.registerDisplayPanel({ id: 'bad-panel', title: 'B', render: () => { throw new Error('boom') } })
       },
     })
     host.use(makePressPlugin())
@@ -153,12 +154,12 @@ describe('PluginHost', () => {
     expect(host.lanes().map(l => l.id)).toEqual(['mini:count'])
     // the throwing panel render is contained
     const el = document.createElement('div')
-    expect(() => host.panels().find(p => p.id === 'bad-panel')!.render(el, 0)).not.toThrow()
+    expect(() => host.displayPanels().find(p => p.id === 'bad-panel')!.render(el, 0)).not.toThrow()
   })
 
   it('a plugin whose activate throws is fully deactivated, not left half-registered', () => {
     host.use({
-      id: 'half',
+      id: 'half', apiVersion: 3,
       activate(ctx) {
         ctx.ui.registerLaneProvider(() => [{ id: 'half:lane', label: 'x', segments: [] }])
         throw new Error('activation failure')
@@ -170,7 +171,7 @@ describe('PluginHost', () => {
 
   it('destroy detaches ALL store listeners — including the config listener', async () => {
     let configChanges = 0
-    host.use({ id: 'p', activate(ctx) { ctx.config.onChange(() => configChanges++) } })
+    host.use({ id: 'p', apiVersion: 3, activate(ctx) { ctx.config.onChange(() => configChanges++) } })
     host.destroy()
     store.setPluginData('p', { v: 1 })
     await flush()
@@ -216,5 +217,113 @@ describe('matchesHotkey', () => {
     expect(matchesHotkey(ev('r'), 'shift+r')).toBe(false)              // plain r ≠ shift+r
     expect(matchesHotkey(ev('r', { shiftKey: true }), 'r')).toBe(false) // shift+r ≠ r
     expect(matchesHotkey(ev('r', { ctrlKey: true, shiftKey: true }), 'shift+r')).toBe(false)
+  })
+})
+
+describe('PluginHost: the wider contract', () => {
+  let store: AnnotationStore
+  beforeEach(() => { store = new AnnotationStore() })
+  const docOf = (label: string) => ({ label }) as unknown as PMNode
+
+  it('onDocumentChange: one call per batch with the latest transcript, and no store wake', async () => {
+    const host = new PluginHost(store, fakeTime)
+    const seen: unknown[] = []
+    let storeWakes = 0
+    let surfaceRefreshes = 0
+    host.use({ id: 'reader', apiVersion: 3, activate(ctx) {
+      ctx.onDocumentChange(doc => { seen.push(doc) })
+      ctx.onStoreChange(() => { storeWakes++ })
+    } })
+    await flush(); await flush()
+    host.onSurfacesChanged(() => { surfaceRefreshes++ })
+    store.emit('doc:change', docOf('one'))
+    store.emit('doc:change', docOf('two'))
+    await flush(); await flush()
+    expect(seen).toEqual([{ label: 'two' }])
+    expect(storeWakes).toBe(0)
+    expect(surfaceRefreshes).toBe(1)
+    host.deactivate('reader')
+    store.emit('doc:change', docOf('three'))
+    await flush()
+    expect(seen).toHaveLength(1)
+  })
+
+  it('a throwing document listener is contained', async () => {
+    const host = new PluginHost(store, fakeTime)
+    const seen: unknown[] = []
+    host.use({ id: 'bad', apiVersion: 3, activate(ctx) { ctx.onDocumentChange(() => { throw new Error('boom') }) } })
+    host.use({ id: 'good', apiVersion: 3, activate(ctx) { ctx.onDocumentChange(doc => { seen.push(doc) }) } })
+    const error = console.error
+    console.error = () => {}
+    store.emit('doc:change', docOf('x'))
+    await flush()
+    console.error = error
+    expect(seen).toHaveLength(1)
+  })
+
+  it('services: use works whichever plugin activates first, and is undone when either side goes', () => {
+    const host = new PluginHost(store, fakeTime)
+    const log: string[] = []
+    const user = (id: string): MumoPlugin => ({ id, apiVersion: 3, activate(ctx) {
+      ctx.services.use<{ name: string }>('greeter', service => {
+        log.push(`${id} got ${service.name}`)
+        return () => { log.push(`${id} released ${service.name}`) }
+      })
+    } })
+    const provider = (id: string, name: string): MumoPlugin => ({ id, apiVersion: 3, activate(ctx) { ctx.services.provide('greeter', { name }) } })
+
+    host.use(user('early'))                       // before any provider: waits
+    expect(log).toEqual([])
+    host.use(provider('p1', 'first'))
+    host.use(user('late'))
+    expect(log).toEqual(['early got first', 'late got first'])
+
+    host.deactivate('late')                       // the user goes
+    expect(log.at(-1)).toBe('late released first')
+    host.deactivate('p1')                         // the provider goes
+    expect(log.at(-1)).toBe('early released first')
+    host.use(provider('p2', 'second'))            // and comes back
+    expect(log.at(-1)).toBe('early got second')
+  })
+
+  it('write: live by default; suggestions while the document is in suggest mode', () => {
+    let suggest = false
+    const host = new PluginHost(store, fakeTime, { writeMode: () => ({ suggest }) })
+    let context!: PluginContext
+    host.use({ id: 'writer', apiVersion: 3, activate(ctx) { context = ctx } })
+
+    const live = context.write.add('press', [{ type: 'time', start: 1, end: 1 }], { button: '1' })
+    expect(store.getAnnotation(live)).toMatchObject({ type: 'press', features: { button: '1' } })
+
+    suggest = true
+    const pending = context.write.add('press', [{ type: 'time', start: 2, end: 2 }])
+    context.write.update(pending, { features: { button: '2' } })   // folds into the pending add
+    context.write.update(live, { features: { button: '9' } })
+    context.write.remove(live)
+    context.write.remove(live)                                     // asked twice, suggested once
+    expect(store.getAnnotation(pending)).toBeUndefined()
+    expect(store.getAnnotation(live)?.features['button']).toBe('1')
+    expect(store.allSuggestions().map(suggestion => suggestion.change)).toEqual([
+      { type: 'annotation:add', annotation: { id: pending, type: 'press', anchors: [{ type: 'time', start: 2, end: 2 }], features: { button: '2' } } },
+      { type: 'annotation:update', annotationId: live, patch: { features: { button: '9' } } },
+      { type: 'annotation:delete', annotationId: live },
+    ])
+    context.write.remove(pending)                                  // withdraws the pending add
+    expect(store.allSuggestions().some(suggestion => suggestion.change.type === 'annotation:add')).toBe(false)
+  })
+
+  it('eventSchemaFor: the first plugin that knows the event answers', () => {
+    const host = new PluginHost(store, fakeTime)
+    const press = store.addAnnotation('press', [{ type: 'time', start: 1, end: 1 }])
+    const note = store.addAnnotation('note', [])
+    expect(host.eventSchemaFor(press)).toBeNull()
+    host.use({ id: 'knows-presses', apiVersion: 3, activate(ctx) {
+      ctx.ui.registerEventSchemaProvider(annotation => annotation.type === 'press'
+        ? { name: 'press', slots: [{ name: 'button', entityType: 'button' }], values: [] } : null)
+    } })
+    expect(host.eventSchemaFor(press)).toEqual({ name: 'press', slots: [{ name: 'button', entityType: 'button' }], values: [] })
+    expect(host.eventSchemaFor(note)).toBeNull()
+    host.deactivate('knows-presses')
+    expect(host.eventSchemaFor(press)).toBeNull()
   })
 })

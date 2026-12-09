@@ -216,7 +216,7 @@
   .prefs-input {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     font-size: var(--font-sm);
     font-family: inherit;
     background: var(--color-bg-0);
@@ -226,7 +226,7 @@
   .prefs-input:focus { outline: 2px solid var(--color-primary); outline-offset: -1px; border-color: transparent; }
 
   .prefs-hint {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     margin: 0;
     line-height: 1.4;
@@ -235,7 +235,7 @@
   .prefs-select {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     font-size: var(--font-sm);
     font-family: inherit;
     background: var(--color-bg-0);
@@ -245,7 +245,7 @@
   .prefs-select:focus { outline: 2px solid var(--color-primary); outline-offset: -1px; border-color: transparent; }
 
   .prefs-preview {
-    font-size: 0.9rem;
+    font-size: var(--font-base);
     color: var(--color-text-2);
     font-family: 'CMU Serif', 'Computer Modern', Georgia, serif;
   }
@@ -255,11 +255,11 @@
   .shortcuts-header { display: flex; align-items: center; justify-content: space-between; }
 
   .reset-all-btn {
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     color: var(--color-text-muted);
     background: none;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 2px 6px;
     cursor: pointer;
   }
@@ -272,7 +272,7 @@
   }
 
   .shortcut-group-label {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     color: var(--color-text-muted);
     text-transform: uppercase;
@@ -289,7 +289,7 @@
     padding: 3px 0;
     flex-wrap: wrap;
   }
-  .shortcut-row.conflict .shortcut-chip { border-color: var(--color-danger, #FF0000); }
+  .shortcut-row.conflict .shortcut-chip { border-color: var(--color-danger); }
 
   .shortcut-label {
     flex: 1;
@@ -301,11 +301,11 @@
   .shortcut-controls { display: flex; align-items: center; gap: 3px; }
 
   .shortcut-chip {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     font-family: monospace;
     padding: 2px 7px;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     background: var(--color-bg-1);
     color: var(--color-text-1);
     cursor: pointer;
@@ -321,14 +321,14 @@
   }
   .shortcut-chip.empty { color: var(--color-text-muted); font-family: inherit; font-style: italic; }
 
-  .listening-text { font-family: inherit; font-style: italic; font-size: 0.68rem; }
+  .listening-text { font-family: inherit; font-style: italic; font-size: var(--font-2xs); }
 
   .shortcut-clear {
     background: none;
     border: none;
     color: var(--color-text-muted);
     cursor: pointer;
-    font-size: 0.9rem;
+    font-size: var(--font-base);
     line-height: 1;
     padding: 0 2px;
   }
@@ -336,8 +336,8 @@
 
   .conflict-label {
     flex-basis: 100%;
-    font-size: 0.68rem;
-    color: var(--color-danger, #FF0000);
+    font-size: var(--font-2xs);
+    color: var(--color-danger);
     padding-left: calc(160px + 0.5rem);
   }
 </style>

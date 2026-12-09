@@ -199,6 +199,10 @@ export interface ParseResult {
   doc: unknown
   /** Token records — load into TokenStore before creating the editor. */
   tokens: TokenRecord[]
+  /** True when the tokens (and their ids) were stored in the file; false
+   *  when the file kept none and they were re-derived from the text, with
+   *  ids that are new on every parse. */
+  tokensStored?: boolean
   /** Token times keyed by token ID — load into AnnotationStore via loadTokenTimes(). */
   tokenTimes: Record<string, { start: number | null; end: number | null }>
   annotations: AnnotationJSON[]

@@ -1,55 +1,41 @@
 /**
- * The store-extra sidecar in the .mumo archive: pluginData, the one store
- * collection the MMEAF XML doesn't represent (an opaque, plugin-owned
- * config blob, not a property of any annotation). Entities, relations, and
- * per-annotation extra features all moved into the .mmeaf itself — see
- * mmeaf-ann-feature.test.ts for their round-trip coverage.
- * packMumo writes store-extra.json; unpackMumo returns it; the
- * store<->sidecar bridge (storeExtraFromStore / applyStoreExtra) round-trips
- * a live store's pluginData. Files predating the sidecar must still unpack
- * with storeExtra === null.
+ * Plugin data used to sit beside the MMEAF in a store-extra.json sidecar of
+ * the .mumo archive. It is part of the MMEAF now (mm:plugin_data — see
+ * third-party-plugin-data.test.ts); archives written before that must still
+ * open with their plugin data intact.
  */
 
 import { describe, it, expect } from 'vitest'
-import { packMumo, unpackMumo, storeExtraFromStore, applyStoreExtra } from '../src/index.js'
+import { strToU8, zipSync } from 'fflate'
+import { packMumo, unpackMumo, applyStoreExtra } from '../src/index.js'
 import { AnnotationStore } from '@mumo/core'
 
 const MMEAF = '<?xml version="1.0"?><ANNOTATION_DOCUMENT/>'
 
-describe('.mumo store-extra sidecar (pluginData)', () => {
-  it('round-trips pluginData through pack + unpack', () => {
-    const packed = packMumo({
-      mmeaf: MMEAF,
-      storeExtra: { pluginData: { machines: { keypad: { source: 'machine keypad' } } } },
-    })
-    const unpacked = unpackMumo(packed)
-    expect(unpacked.manifest.storeExtra).toBe('store-extra.json')
-    expect(unpacked.storeExtra?.pluginData).toEqual({ machines: { keypad: { source: 'machine keypad' } } })
+/** An archive as older versions wrote it: plugin data in a sidecar. */
+function olderArchive(pluginData: Record<string, unknown>): Uint8Array {
+  return zipSync({
+    'manifest.json': strToU8(JSON.stringify({ version: 1, mmeaf: 'project.mmeaf', images: [], spectrograms: [], storeExtra: 'store-extra.json' })),
+    'project.mmeaf': strToU8(MMEAF),
+    'store-extra.json': strToU8(JSON.stringify({ pluginData })),
+  })
+}
+
+describe('.mumo store-extra sidecar (older archives)', () => {
+  it('reads an older archive\'s plugin data into a store', () => {
+    const unpacked = unpackMumo(olderArchive({ machines: { keypad: { source: 'machine keypad' } } }))
+    const store = new AnnotationStore()
+    applyStoreExtra(store, unpacked.storeExtra)
+    expect(store.getPluginData('machines')).toEqual({ keypad: { source: 'machine keypad' } })
   })
 
-  it('omits the sidecar when there is nothing to write', () => {
+  it('is no longer written', () => {
     const unpacked = unpackMumo(packMumo({ mmeaf: MMEAF }))
     expect(unpacked.manifest.storeExtra).toBeUndefined()
     expect(unpacked.storeExtra).toBeNull()
-
-    const empty = unpackMumo(packMumo({ mmeaf: MMEAF, storeExtra: { pluginData: {} } }))
-    expect(empty.manifest.storeExtra).toBeUndefined()
-    expect(empty.storeExtra).toBeNull()
   })
 
-  it('bridges a live store\'s pluginData through the archive', () => {
-    const store = new AnnotationStore()
-    store.setPluginData('machines', { k: 1 })
-
-    const packed = packMumo({ mmeaf: MMEAF, storeExtra: storeExtraFromStore(store) })
-    const unpacked = unpackMumo(packed)
-
-    const store2 = new AnnotationStore()
-    applyStoreExtra(store2, unpacked.storeExtra)
-    expect(store2.getPluginData('machines')).toEqual({ k: 1 })
-  })
-
-  it('applyStoreExtra is a no-op when extra is null/undefined', () => {
+  it('applyStoreExtra is a no-op when there is no sidecar', () => {
     const store = new AnnotationStore()
     applyStoreExtra(store, null)
     applyStoreExtra(store, undefined)

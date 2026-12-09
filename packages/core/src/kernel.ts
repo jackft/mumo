@@ -2,8 +2,8 @@
 // Standalone consumers (scripts, servers) can use stores/tokenizer/query without the editor stack.
 // The full @mumo/core entry re-exports everything here plus the PM schema and plugins.
 
-export { importCoco, importMot } from './importers/index.js'
-export type { CocoImportOpts, MotImportOpts } from './importers/index.js'
+export { importCoco, importMot, importMotInto } from './importers/index.js'
+export type { CocoImportOpts, MotImportOpts, MotImportIntoOpts } from './importers/index.js'
 export { TrackSetStore } from './track-store.js'
 export type {
   TrackSet, Track, CoordinateFrame,
@@ -35,16 +35,27 @@ export type {
   MetricValue, SlotInstance, Pattern,
   PatternGroupType, PatternGroupNode, PatternGroup,
   ConstraintViolation,
-  SuggestedChange, Suggestion,
+  SuggestedChange, Suggestion, OwnerRule,
   Bookmark,
 } from './store.js'
 export { applySuggestedChange } from './suggestions.js'
+export {
+  LOCAL_SUGGESTION_AUTHOR, pendingAddSuggestion, suggestAnnotationPatch,
+  writeAnnotationAdd, writeAnnotationRemove, writeAnnotationUpdate,
+  entitiesWithPending, pendingEntityAdd, writeEntityAdd, writeEntityRemove, writeEntityUpdate,
+  relationsWithPending, suggestRelationAdd, writeRelationAdd, writeRelationRemove, writeModeFor, marksFreedByRemoving,
+} from './suggested-writes.js'
+export type { AnnotationPatch, EntityPatch, WriteMode } from './suggested-writes.js'
+export { STORE_READS, readOnlyStore } from './store-reader.js'
+export { PLUGIN_USES_KEY, describeUnmetPluginUses, pluginUses, recordPluginUse, unmetPluginUses } from './plugin-uses.js'
+export type { PluginUse, UnmetPluginUses } from './plugin-uses.js'
+export type { StoreReader } from './store-reader.js'
 export { TypedEmitter } from './events.js'
 export { TimeIntervalTree } from './interval-tree.js'
 export { TimeKeeper } from './time-keeper.js'
 export type { SlotTextStyle } from './types.js'
 export type * from './types.js'
-export { MENTION_TYPE, REL_MENTIONS } from './mentions.js'
+export { MENTION_TYPE, REL_MENTIONS, entityColor, entityColorHex } from './mentions.js'
 export { baseTextContent, patternLabel, getMarkText, getMarkRawText, markAnchorOf, getWordRangeText, getTokenText, getUttLabel, patternDocPos, patternLineNums, sortPatternsByDocPos } from './utils.js'
 export type { PMNode } from './utils.js'
 export { MumoContext, TokenView, AnnotationView, SlotView, PatternView, utteranceRefOf, isAnnotationReferenced } from './query.js'

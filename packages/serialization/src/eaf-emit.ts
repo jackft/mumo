@@ -69,6 +69,8 @@ export function buildEAFDocumentObject(
   store: AnnotationStore,
   opts: EmitEAFOptions = {},
   idMap: IdMap = new IdMap(),
+  /** Filled with the ids of annotations EAF could not hold — see pruneOrphanRefs. */
+  unrepresentable: Set<string> = new Set(),
 ): { '?xml': Record<string, unknown>; ANNOTATION_DOCUMENT: Record<string, unknown> } {
   const {
     includeWords = false,
@@ -473,6 +475,11 @@ export function buildEAFDocumentObject(
     tierElems.push(tierObj)
   }
 
+  for (const eafId of pruneOrphanRefs(tierElems)) {
+    const mumoId = idMap.mumoId(eafId)
+    if (mumoId) unrepresentable.add(mumoId)
+  }
+
   // TIME_ORDER (after tier emission so all slots are registered in the pool)
 
   const timeOrderObj = !isTemplate
@@ -586,6 +593,37 @@ export function buildEAFDocumentObject(
     '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
     ANNOTATION_DOCUMENT: annotationDoc,
   }
+}
+
+/**
+ * Remove REF_ANNOTATIONs whose parent is not in the document, and return
+ * their ids. EAF can only hang a dependent annotation off an annotation that
+ * exists, and an utterance with no times yet has none — so a gloss on an
+ * untimed utterance cannot be written as EAF. Leaving it in would produce a
+ * file ELAN rejects (ANNOTATION_REF is an IDREF). Repeats until stable, since
+ * a removed annotation may itself be the parent of another.
+ */
+function pruneOrphanRefs(tierElems: Record<string, unknown>[]): string[] {
+  type Elem = Record<string, Record<string, string> | undefined>
+  const annsOf = (tier: Record<string, unknown>): Elem[] => (tier['ANNOTATION'] as Elem[] | undefined) ?? []
+  const idOf = (el: Elem): string => (el['REF_ANNOTATION'] ?? el['ALIGNABLE_ANNOTATION'])?.['@_ANNOTATION_ID'] ?? ''
+  const present = new Set(tierElems.flatMap(tier => annsOf(tier).map(idOf)))
+  const removed: string[] = []
+  for (let changed = true; changed;) {
+    changed = false
+    for (const tier of tierElems) {
+      const anns = annsOf(tier)
+      const kept = anns.filter(el => {
+        const ref = el['REF_ANNOTATION']
+        if (!ref || present.has(ref['@_ANNOTATION_REF'] ?? '')) return true
+        present.delete(idOf(el))
+        removed.push(idOf(el))
+        return false
+      })
+      if (kept.length !== anns.length) { tier['ANNOTATION'] = kept; changed = true }
+    }
+  }
+  return removed
 }
 
 // emitEAF / emitETF

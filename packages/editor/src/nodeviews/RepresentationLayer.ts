@@ -1,6 +1,6 @@
 import type { EntityJSON } from '@mumo/core'
-import { isTerm } from '@mumo/symbolic'
-import type { TermJSON } from '@mumo/symbolic'
+import { isTerm } from '@mumo/core'
+import type { TermJSON } from '@mumo/core'
 
 export interface ResolvedMention { entity: EntityJSON }
 /** Resolve a mark id to the entity it mentions, if any — same shape as
@@ -31,7 +31,7 @@ const GAP = 3  // px between the top of a mention span and its badge
  * Interpretations/notebook cells have no display here at all — authoring,
  * editing, and reading them lives entirely in the Notebook panel now; the
  * transcript only carries the grounding mark itself (stamped via
- * UtteranceNodeView's "Add representation…"), invisible until the panel
+ * UtteranceNodeView's "Add proposition…"), invisible until the panel
  * resolves it into an actual cell. This was a deliberate removal, not an
  * oversight — the inline chip was found too noisy to read alongside mentions.
  */

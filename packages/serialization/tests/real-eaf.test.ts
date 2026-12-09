@@ -1,13 +1,14 @@
 /**
- * Tests against a real ACLEW EAF file (011_42M_JOINT_C2_MIN1.ACLEW.eaf).
+ * Tests against a real ACLEW EAF file: VanFJ11-0GS0.eaf, a gold-standard
+ * training file from the ACLEW annotation scheme's public tutorial materials
+ * (https://osf.io/b2jep, Gold_Standard_Training_Files/English_Files/
+ * gs_comparison_files).
  *
  * Structure of the file:
- *   CHI / FA1           — time-aligned speech tiers (CHAT-style naming, NOT participant:X)
- *   xds@FA1             — symbolic_association REF tier, child of FA1 (speech direction codes)
+ *   CHI / FA1 / FA2 / UC1–3 — time-aligned speech tiers (CHAT-style naming, NOT participant:X)
+ *   xds@FA1 (and @FA2, @UC*) — symbolic_association REF tiers (speech direction codes)
  *   lex@CHI             — symbolic_association REF tier, child of CHI (lexical status)
  *   mwu@CHI             — symbolic_association REF tier, child of lex@CHI (3-level hierarchy)
- *   @Transcriber / @Duration — utility tiers with alignable annotations
- *   FA2, @Situation, …  — empty tiers
  *   4 linguistic types: XDS, VCM, MWU, LEX (all Symbolic_Association with external CVs)
  *   4 controlled vocabularies: all external (no embedded entries in this file)
  */
@@ -20,7 +21,7 @@ import { emitEAF } from '../src/eaf-emit.js'
 import { AnnotationStore } from '@mumo/core'
 import type { EAFDocument } from '../src/types.js'
 
-const fixturePath = resolve(__dirname, 'fixtures/011_42M_JOINT_C2_MIN1.ACLEW.eaf')
+const fixturePath = resolve(__dirname, 'fixtures/VanFJ11-0GS0.eaf')
 const fixtureExists = existsSync(fixturePath)
 let xml: string
 
@@ -38,31 +39,28 @@ describe.skipIf(!fixtureExists)('parseXML — real ACLEW file', () => {
     expect(eaf).toBeDefined()
   })
 
-  it('parses all 62 time slots', () => {
-    expect(eaf.timeSlots).toHaveLength(62)
+  it('parses all 592 time slots', () => {
+    expect(eaf.timeSlots).toHaveLength(592)
   })
 
-  it('first time slot is ts1 = 0ms', () => {
-    expect(eaf.timeSlots[0]).toMatchObject({ id: 'ts1', value: 0 })
+  it('first time slot is ts1 = 3150ms', () => {
+    expect(eaf.timeSlots[0]).toMatchObject({ id: 'ts1', value: 3150 })
   })
 
-  it('parses all tiers (14 total)', () => {
-    // CHI, FA1, xds@FA1, FA2, xds@FA2, @Situation, @Comment, @Transcriber,
-    // lex@CHI, mwu@CHI, @Duration, sit@CHI, act@CHI, com@CHI,
-    // sit@FA1, act@FA1, com@FA1, sit@FA2, act@FA2, com@FA2
-    expect(eaf.tiers.length).toBeGreaterThanOrEqual(14)
+  it('parses all tiers (13 total)', () => {
+    expect(eaf.tiers).toHaveLength(13)
   })
 
-  it('CHI tier has 11 annotations', () => {
+  it('CHI tier has 134 annotations', () => {
     const chi = eaf.tiers.find(t => t.id === 'CHI')!
     expect(chi).toBeDefined()
-    expect(chi.annotations).toHaveLength(11)
+    expect(chi.annotations).toHaveLength(134)
   })
 
-  it('FA1 tier has 17 annotations', () => {
+  it('FA1 tier has 91 annotations', () => {
     const fa1 = eaf.tiers.find(t => t.id === 'FA1')!
     expect(fa1).toBeDefined()
-    expect(fa1.annotations).toHaveLength(17)
+    expect(fa1.annotations).toHaveLength(91)
   })
 
   it('xds@FA1 annotations are REF kind', () => {
@@ -119,14 +117,12 @@ describe.skipIf(!fixtureExists)('parseXML — real ACLEW file', () => {
 
   it('parses media descriptors', () => {
     expect(eaf.media.length).toBeGreaterThanOrEqual(1)
-    expect(eaf.media[0]!.mimeType).toBe('video/mp4')
+    expect(eaf.media[0]!.mimeType).toBe('audio/x-wav')
   })
 
-  it('unescapes XML entities in annotation values', () => {
-    // a7: "<Lego> [<] . [+ SR] " — was encoded as &lt;Lego&gt; [&lt;]
-    const chi = eaf.tiers.find(t => t.id === 'CHI')!
-    const a7 = chi.annotations.find(a => a.id === 'a7')!
-    expect(a7.value).toContain('<Lego>')
+  it('keeps annotation text exactly, minCHAT markup included', () => {
+    const fa1 = eaf.tiers.find(t => t.id === 'FA1')!
+    expect(fa1.annotations.find(a => a.id === 'a319')!.value).toBe("d'you [: did you]?")
   })
 })
 
@@ -159,7 +155,7 @@ describe.skipIf(!fixtureExists)('eafTomumo — real ACLEW file', () => {
     const chiTierDef = result.tiers.find(t => t.name === 'CHI')!
     expect(chiTierDef).toBeDefined()
     const chiAnns = result.annotations.filter(a => a.features['tierId'] === chiTierDef.id)
-    expect(chiAnns).toHaveLength(11)
+    expect(chiAnns).toHaveLength(134)
   })
 
   it('CHI annotations have time anchors', () => {
@@ -289,5 +285,28 @@ describe.skipIf(!fixtureExists)('real ACLEW file: import → emit → re-import'
       expect(Math.abs(s1! - s2!)).toBeLessThan(0.001)
       expect(Math.abs(e1! - e2!)).toBeLessThan(0.001)
     }
+  })
+})
+
+// The ACLEW file happens to contain no XML entities, so this is covered apart.
+describe('parseXML — XML entities', () => {
+  it('unescapes entities in annotation values and writes them back escaped', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<ANNOTATION_DOCUMENT AUTHOR="" DATE="2020-01-01T00:00:00+00:00" FORMAT="3.0" VERSION="3.0">
+  <HEADER MEDIA_FILE="" TIME_UNITS="milliseconds"/>
+  <TIME_ORDER><TIME_SLOT TIME_SLOT_ID="ts1" TIME_VALUE="0"/><TIME_SLOT TIME_SLOT_ID="ts2" TIME_VALUE="1000"/></TIME_ORDER>
+  <TIER LINGUISTIC_TYPE_REF="transcription" TIER_ID="CHI">
+    <ANNOTATION><ALIGNABLE_ANNOTATION ANNOTATION_ID="a1" TIME_SLOT_REF1="ts1" TIME_SLOT_REF2="ts2">
+      <ANNOTATION_VALUE>&lt;Lego&gt; [&lt;] &amp; more</ANNOTATION_VALUE>
+    </ALIGNABLE_ANNOTATION></ANNOTATION>
+  </TIER>
+  <LINGUISTIC_TYPE GRAPHIC_REFERENCES="false" LINGUISTIC_TYPE_ID="transcription" TIME_ALIGNABLE="true"/>
+</ANNOTATION_DOCUMENT>`
+    const eaf = parseXML(xml)
+    expect(eaf.tiers[0]!.annotations[0]!.value).toBe('<Lego> [<] & more')
+    const r1 = parseEAF(xml)
+    const store = new AnnotationStore()
+    store.loadJSON({ annotations: r1.annotations, relations: [], tiers: r1.tiers, linguisticTypes: r1.linguisticTypes, vocabularies: r1.vocabularies })
+    expect(emitEAF(r1.doc as never, store)).toContain('&lt;Lego&gt; [&lt;] &amp; more')
   })
 })

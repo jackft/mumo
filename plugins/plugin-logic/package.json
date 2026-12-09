@@ -1,0 +1,30 @@
+{
+  "name": "@mumo/plugin-logic",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ui": "./src/ui/index.ts"
+  },
+  "scripts": {
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@joint/core": "^4.3.4",
+    "@joint/router-avoid": "^4.3.3",
+    "@mumo/core": "workspace:*",
+    "@mumo/editor": "workspace:*",
+    "@mumo/plugin-api": "workspace:*",
+    "@mumo/symbolic-parser": "workspace:*",
+    "prosemirror-model": "1.25.9"
+  },
+  "devDependencies": {
+    "@mumo/plugin-host": "workspace:*",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
+    "typescript": "^6.0.3",
+    "yjs": "^13.6.33"
+  }
+}

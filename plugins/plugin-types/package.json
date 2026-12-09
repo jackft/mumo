@@ -1,0 +1,29 @@
+{
+  "name": "@mumo/plugin-types",
+  "version": "3.0.0",
+  "description": "Type definitions for the modules mumo offers to plugins: @mumo/plugin-api, @mumo/core and @mumo/symbolic-parser.",
+  "license": "MIT",
+  "type": "module",
+  "types": "./index.d.ts",
+  "files": [
+    "index.d.ts"
+  ],
+  "scripts": {
+    "generate": "tsx src/write.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "prosemirror-model": "1.25.9",
+    "prosemirror-state": "^1.4.4",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@mumo/core": "workspace:*",
+    "@mumo/plugin-api": "workspace:*",
+    "@mumo/plugin-host": "workspace:*",
+    "@types/node": "^26.6.6",
+    "dts-bundle-generator": "^10.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3"
+  }
+}

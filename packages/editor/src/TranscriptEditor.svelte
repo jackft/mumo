@@ -39,6 +39,7 @@
   import { buildSelectionSpacerPlugin, setSelectionMarkSpacers as _setSelectionMarkSpacers } from './plugins/selection-spacer.js'
   import { setUttTiersVisible } from './utt-tier.js'
   import { UtteranceNodeView } from './nodeviews/UtteranceNodeView.js'
+  import type { SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
   import { ImageNodeView } from './nodeviews/ImageNodeView.js'
   import { VisualizationNodeView } from './nodeviews/VisualizationNodeView.js'
   import { buildAnchorPlugin, buildAnchorAlignmentPlugin } from './plugins/anchor.js'
@@ -74,7 +75,8 @@
     onLinkEntity?: (clientX: number, clientY: number) => void
     resolveMention?: ResolveMention
     renderEntityWidget?: RenderEntityWidget
-    onRepresentationCreated?: (markId: string) => void
+    /** Entries added to the menu for a selected span (see SelectionMenuEntry). */
+    selectionMenuItems?: SelectionMenuEntry[]
     renderTermPreview?: RenderTermPreview
     editable?: boolean
     tokenClickMode?: boolean
@@ -123,7 +125,7 @@
     onLinkEntity,
     resolveMention,
     renderEntityWidget,
-    onRepresentationCreated,
+    selectionMenuItems = [],
     renderTermPreview,
     editable = true,
     tokenClickMode = false,
@@ -495,7 +497,7 @@
       },
       nodeViews: {
         utterance: (node, editorView, getPos) =>
-          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity, resolveMention, renderEntityWidget, onRepresentationCreated, renderTermPreview),
+          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity, resolveMention, renderEntityWidget, () => selectionMenuItems, renderTermPreview),
         visualization: (node, editorView, getPos) =>
           new VisualizationNodeView(node, editorView, getPos, onSeek, onVizContextMenu),
         image: (node, editorView, getPos) =>
@@ -866,7 +868,10 @@
     const from = uttPos + 1 + fromTok.startOffset
     const to   = uttPos + 1 + toTok.endOffset
     const markId = newId()
-    addAnnotationMarkToRange(markId, from, to)
+    // Accepting a suggestion is an annotation write, not a text edit — it
+    // must land even when the transcript is read-only (annotate/code mode),
+    // same as the live grounding gestures.
+    addAnnotationMarkToRange(markId, from, to, true)
     return markId
   }
 
@@ -1200,11 +1205,11 @@
     --g-r-inner: calc(100% - var(--ln-gutter));
     --g-r-outer: 100%;
     background:
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-l-outer) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-l-inner) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-sep)     / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-r-inner) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-r-outer) / 1px 100% no-repeat;
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-l-outer) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-l-inner) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-sep)     / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-r-inner) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-r-outer) / 1px 100% no-repeat;
   }
   /* One time column visible: gutter + gap + time + half-gap */
   .hide-start { --sep-x: calc(var(--ln-gutter) + var(--time-w, 6.5rem) + 0.75rem); }
@@ -1243,7 +1248,7 @@
   :global(.comment-row) {
     font-style: italic;
     font-family: var(--transcript-font, 'CMU Serif', 'Computer Modern', Georgia, serif);
-    color: #4a7c59;
+    color: var(--color-success-text);
     padding: 0.05rem 0.5rem 0.05rem var(--utt-meta-w, 21rem);
     line-height: 1.5;
     counter-increment: utt-line;
@@ -1263,12 +1268,12 @@
   }
 
   :global(.continuation-tooltip) {
-    z-index: var(--z-tooltip, 9500);
+    z-index: var(--z-tooltip);
     background: var(--color-tooltip-bg);
     color: var(--color-tooltip-text);
     font-size: 0.75rem;
     padding: 2px 7px;
-    border-radius: var(--radius-sm, 4px);
+    border-radius: var(--radius-sm);
     white-space: nowrap;
     pointer-events: none;
   }
@@ -1284,14 +1289,14 @@
      UtteranceNodeView. */
   :global(.utt-row[data-has-continuation] .utt-content::after) {
     content: '\2060⤦';
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     margin-left: 0.2em;
     user-select: none;
     pointer-events: none;
   }
 
   :global(.utt-continuation-mark) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-weight: 400;
     cursor: default;
   }
@@ -1302,7 +1307,7 @@
     margin: 0 var(--ln-margin, 0.25rem);
     text-align: right;
     font-size: 0.75em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     user-select: none;
     font-variant-numeric: tabular-nums;
   }
@@ -1329,12 +1334,12 @@
 
   :global(.token-hover) {
     background: color-mix(in srgb, var(--color-accent) 20%, transparent);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     cursor: pointer;
   }
 
   :global(.token-slot-highlight) {
-    text-decoration: underline wavy 2px #555;
+    text-decoration: underline wavy 2px var(--color-text-3);
     text-underline-offset: 3px;
     text-decoration-skip-ink: none;
   }
@@ -1344,7 +1349,7 @@
     flex-shrink: 0;
     width: var(--time-w, 6.5rem);
     font-size: 0.72em;
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     cursor: pointer;
@@ -1352,14 +1357,14 @@
   }
 
   :global(.utt-time:hover) {
-    color: var(--color-primary, #5BBCD6);
+    color: var(--color-primary);
   }
 
   :global(.utt-participant) {
     flex-shrink: 0;
     width: var(--participant-w, 4rem);
     font-weight: 400;
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
     cursor: text;
     user-select: none;
     text-align: right;
@@ -1374,30 +1379,30 @@
     display: inline-block;
     width: 1em;
     text-align: center;
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-weight: 400;
     user-select: none;
   }
 
   :global(.utt-participant[contenteditable="true"]) {
-    background: #fffbe6;
-    outline: 1px solid #f0c040;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-warn-bg);
+    outline: 1px solid var(--color-warn-border);
+    border-radius: var(--radius-2xs);
     cursor: text;
     user-select: text;
   }
 
   :global(.utt-participant--conflict) {
-    background: var(--color-danger-light, #FFE8E8) !important;
-    outline: 2px solid var(--color-danger, #FF0000) !important;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-danger-light) !important;
+    outline: 2px solid var(--color-danger) !important;
+    border-radius: var(--radius-2xs);
     transition: background 0.7s, outline 0.7s;
   }
 
   :global(.utt-ctx-menu) {
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: 5px;
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-menu);
     box-shadow: 0 4px 16px rgba(0,0,0,0.15);
     min-width: 140px;
     padding: 3px 0;
@@ -1411,18 +1416,18 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
   }
 
   :global(.utt-ctx-sep) {
     height: 1px;
-    background: var(--color-border, #ccc);
+    background: var(--color-border);
     margin: 3px 0;
   }
 
   :global(.utt-ctx-empty) {
     padding: 4px 12px;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
     font-size: 0.78rem;
   }
@@ -1435,23 +1440,23 @@
     background: none;
     border: none;
     cursor: pointer;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     font-size: 0.82rem;
     font-family: inherit;
   }
 
   :global(.utt-ctx-item:hover) {
-    background: var(--color-bg-2, #f5f5f5);
-    color: var(--color-primary, #5BBCD6);
+    background: var(--color-bg-2);
+    color: var(--color-primary);
   }
 
   :global(.utt-ctx-new) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
   }
 
   :global(.utt-ctx-new:hover) {
-    color: var(--color-primary, #5BBCD6);
+    color: var(--color-primary);
   }
 
   :global(.utt-ctx-check) {
@@ -1463,15 +1468,15 @@
   :global(.utt-ctx-box) {
     width: 12px;
     height: 12px;
-    border: 1.5px solid #aaa;
-    border-radius: var(--radius-xs, 3px);
+    border: 1.5px solid var(--color-text-placeholder);
+    border-radius: var(--radius-xs);
     box-sizing: border-box;
     flex-shrink: 0;
     position: relative;
   }
   :global(.utt-ctx-box.on) {
-    background: var(--color-primary, #5BBCD6);
-    border-color: var(--color-primary, #5BBCD6);
+    background: var(--color-primary);
+    border-color: var(--color-primary);
   }
   :global(.utt-ctx-box.on::after) {
     content: '';
@@ -1489,14 +1494,14 @@
   :global(.utt-ctx-radio) {
     width: 12px;
     height: 12px;
-    border: 1.5px solid #aaa;
+    border: 1.5px solid var(--color-text-placeholder);
     border-radius: 50%;
     box-sizing: border-box;
     flex-shrink: 0;
     position: relative;
   }
   :global(.utt-ctx-radio.on) {
-    border-color: var(--color-primary, #5BBCD6);
+    border-color: var(--color-primary);
   }
   :global(.utt-ctx-radio.on::after) {
     content: '';
@@ -1506,7 +1511,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--color-primary, #5BBCD6);
+    background: var(--color-primary);
     transform: translate(-50%, -50%);
   }
 
@@ -1518,7 +1523,7 @@
   }
 
   :global(.utt-ctx-arrow) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-size: 1rem;
     line-height: 1;
     margin-left: auto;
@@ -1529,29 +1534,29 @@
     width: var(--tier-col-w, 0rem);
     text-align: right;
     font-size: 0.7em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: text;
     user-select: none;
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
   }
 
   :global(.utt-tier:not(:empty):hover) {
-    box-shadow: 0 0 0 1px var(--color-border, #ccc);
-    color: var(--color-text-2, #444);
+    box-shadow: 0 0 0 1px var(--color-border);
+    color: var(--color-text-2);
   }
 
   :global(.utt-tier[contenteditable="true"]) {
-    background: #fffbe6;
-    outline: 1px solid #f0c040;
+    background: var(--color-warn-bg);
+    outline: 1px solid var(--color-warn-border);
     cursor: text;
     user-select: text;
     overflow: visible;
     max-width: none;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
   }
 
   :global(.utt-content) {
@@ -1612,7 +1617,7 @@
   }
   /* Entity mention badges only now — interpretations/notebook cells have no
      display in the transcript at all (removed; too noisy alongside
-     mentions), only the grounding mark itself, resolved entirely in the
+     mentions), only the anchor mark itself, resolved entirely in the
      Notebook panel. Every badge RepresentationLayer draws carries both
      classes together (there is no other producer), so this is one rule
      set, not two layered to win a specificity fight that no longer exists. */
@@ -1624,8 +1629,8 @@
     padding: 1px 6px;
     border-radius: 0;
     background: none;
-    border: 1px dashed var(--color-border-strong, #999);
-    color: var(--color-text-1, #222);
+    border: 1px dashed var(--color-border-strong);
+    color: var(--color-text-1);
     max-width: 160px;
     white-space: nowrap;
     overflow: hidden;
@@ -1656,7 +1661,7 @@
     padding-left: var(--utt-meta-w, 21rem);
     padding-bottom: 0.15em;
     font-family: var(--transcript-font, 'CMU Serif', 'Computer Modern', Georgia, serif);
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
     line-height: 1.4;
     min-height: 1.2em;
@@ -1666,17 +1671,17 @@
 
   :global(.utt-gloss:empty::before) {
     content: '(empty gloss)';
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     opacity: 0.45;
     font-style: italic;
   }
 
 
   :global(.utt-gloss[contenteditable="true"]) {
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     font-style: normal;
-    background: var(--color-bg-1, #fafafa);
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-bg-1);
+    border-radius: var(--radius-2xs);
   }
 
 
@@ -1685,11 +1690,11 @@
   }
 
   :global(.tok-punct) {
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
   }
 
   :global(.tok-gap) {
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-style: italic;
   }
 
@@ -1718,9 +1723,9 @@
   }
 
   :global(.viz-type-tag[contenteditable="true"]) {
-    background: #f1f8e9;
-    outline: 1px solid #81c784;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-success-light);
+    outline: 1px solid var(--color-success-border);
+    border-radius: var(--radius-2xs);
     cursor: text;
     user-select: text;
   }
@@ -1731,10 +1736,10 @@
     justify-content: center;
     width: 150px;
     height: 52px;
-    border: 1px dashed #ccc;
-    border-radius: var(--radius-xs, 3px);
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius-xs);
     font-size: 0.7em;
-    color: var(--color-text-faint, #bbb);
+    color: var(--color-text-faint);
     font-style: italic;
     pointer-events: none;
     user-select: none;
@@ -1767,7 +1772,7 @@
     position: absolute;
     top: -2px;
     width: 20px;
-    border-top: 1px solid #555;
+    border-top: 1px solid var(--color-text-3);
     animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
   }
   @keyframes ProseMirror-cursor-blink {
@@ -1800,7 +1805,7 @@
     white-space: nowrap;
     padding: 1px 4px;
     color: white;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     border-bottom-left-radius: 0;
     z-index: 10;
   }
@@ -1844,17 +1849,17 @@
     justify-content: center;
     width: 150px;
     height: 100px;
-    border: 2px dashed #888;
-    border-radius: var(--radius-sm, 4px);
-    color: #888;
+    border: 2px dashed var(--color-text-light);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-light);
     font-size: 0.75rem;
     cursor: pointer;
     background: rgba(128,128,128,0.06);
   }
 
   :global(.img-node__placeholder:hover) {
-    border-color: #aaa;
-    color: #aaa;
+    border-color: var(--color-text-placeholder);
+    color: var(--color-text-placeholder);
     background: rgba(128,128,128,0.12);
   }
 
@@ -1862,9 +1867,9 @@
     position: absolute;
     width: 8px;
     height: 8px;
-    background: #fff;
-    border: 1px solid #666;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-text-3);
+    border-radius: var(--radius-2xs);
     opacity: 0;
   }
 
@@ -1878,20 +1883,20 @@
   :global(.suggestion-insert) {
     font-family: inherit;
     font-size: inherit;
-    color: #15803d;
+    color: var(--color-success-text);
     white-space: pre-wrap;
     text-decoration-line: underline;
-    text-decoration-color: #16a34a;
+    text-decoration-color: var(--color-success);
     text-decoration-style: solid;
     text-decoration-thickness: 1.5px;
   }
   :global(.suggestion-delete) {
     font-family: inherit;
     font-size: inherit;
-    color: #b91c1c;
+    color: var(--color-danger-text);
     white-space: pre-wrap;
     text-decoration-line: line-through;
-    text-decoration-color: #dc2626;
+    text-decoration-color: var(--color-danger-text);
     text-decoration-style: solid;
     text-decoration-thickness: 1.5px;
   }

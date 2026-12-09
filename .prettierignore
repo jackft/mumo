@@ -1,0 +1,22 @@
+# Build output and generated files
+dist/
+dist-lib/
+out/
+build/
+target/
+pkg/
+coverage/
+pnpm-lock.yaml
+plugins/plugin-types/index.d.ts
+packages/mumo/public/
+*.mumo
+*.mmeaf
+*.eaf
+
+# Scratch and vendored checkouts
+/tmp/
+/wg/
+/providence/
+.venv/
+pymumo/
+experiments/**/data/

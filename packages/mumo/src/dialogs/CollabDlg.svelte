@@ -88,16 +88,22 @@
     return email ? { name: identName.trim(), email } : { name: identName.trim() }
   }
 
+  // Peer-to-peer needs a signaling server, and there is no built-in one:
+  // the user names it (the public Yjs one is offered, never assumed).
+  const PUBLIC_SIGNAL_SERVER = 'wss://signaling.yjs.dev'
+  const hostNeedsSignal = $derived(hostMode === 'webrtc' && !hostSigUrl.trim())
+  const joinNeedsSignal = $derived(joinMode === 'webrtc' && !joinSigUrl.trim())
+
   function host() {
     nameTouched = true
-    if (!identName.trim()) return
-    onhost(hostMode, { serverUrl: hostSrvUrl, signalingUrl: hostSigUrl }, identity())
+    if (!identName.trim() || hostNeedsSignal) return
+    onhost(hostMode, { serverUrl: hostSrvUrl, signalingUrl: hostSigUrl.trim() }, identity())
   }
 
   function join() {
     nameTouched = true
-    if (!joinRoomId || !identName.trim()) return
-    onjoin(joinRoomId, joinMode, { serverUrl: joinSrvUrl, signalingUrl: joinSigUrl }, identity())
+    if (!joinRoomId || !identName.trim() || joinNeedsSignal) return
+    onjoin(joinRoomId, joinMode, { serverUrl: joinSrvUrl, signalingUrl: joinSigUrl.trim() }, identity())
   }
 </script>
 
@@ -175,20 +181,27 @@
             {/if}
             <span class="option-title">Peer-to-peer (WebRTC)</span>
           </div>
-          <p class="option-desc">Direct sync, no server required. Uses a signaling server only to establish the connection.</p>
+          <p class="option-desc">The document is sent directly between participants. A signaling server introduces them to each other: it learns who joins which session, not what the document contains.</p>
           {#if hostMode === 'webrtc'}
             <div class="option-field">
-              <label for="collab-signal-url" class="field-label">Signaling URL</label>
+              <label for="collab-signal-url" class="field-label">Signaling server <span class="req">*</span></label>
               <input id="collab-signal-url" class="field-input" type="text"
-                bind:value={hostSigUrl} placeholder="wss://signaling.yjs.dev" spellcheck={false} />
+                bind:value={hostSigUrl} placeholder="wss://…" spellcheck={false} />
             </div>
+            {#if !hostSigUrl.trim()}
+              <p class="option-desc">
+                Enter your own, or
+                <button type="button" class="link-btn" onclick={() => hostSigUrl = PUBLIC_SIGNAL_SERVER}>use the public one run by the Yjs project</button>
+                (a third party).
+              </p>
+            {/if}
           {/if}
         </label>
       {/if}
     </div>
     <div class="dlg-actions">
       <button onclick={onclose}>Cancel</button>
-      <button class="primary" onclick={host} disabled={!identName.trim()}>Start session</button>
+      <button class="primary" onclick={host} disabled={!identName.trim() || hostNeedsSignal}>Start session</button>
     </div>
 
   <!-- Join flow -->
@@ -221,16 +234,16 @@
           </div>
         {:else}
           <div class="join-field">
-            <label for="join-signal-url" class="field-label">Signaling URL</label>
+            <label for="join-signal-url" class="field-label">Signaling server <span class="req">*</span></label>
             <input id="join-signal-url" class="field-input" type="text"
-              bind:value={joinSigUrl} placeholder="wss://signaling.yjs.dev" spellcheck={false} />
+              bind:value={joinSigUrl} placeholder="wss://… (the one the host chose)" spellcheck={false} />
           </div>
         {/if}
       {/if}
     </div>
     <div class="dlg-actions">
       <button onclick={onclose}>Cancel</button>
-      <button class="primary" onclick={join} disabled={!joinRoomId}>Join session</button>
+      <button class="primary" onclick={join} disabled={!joinRoomId || joinNeedsSignal}>Join session</button>
     </div>
   {/if}
 </div>
@@ -296,11 +309,9 @@
   }
 
   .ident-field { display: flex; flex-direction: column; gap: 0.3rem; flex: 1; min-width: 0; }
-
-  .optional { font-weight: 400; text-transform: none; letter-spacing: normal; color: var(--color-text-muted); font-size: 0.75rem; }
-
-  .field-error { border-color: var(--color-danger) !important; }
-  .field-hint-err { font-size: 0.75rem; color: var(--color-danger); }
+  .field-hint-err { font-size: var(--font-xs); color: var(--color-danger); }
+  .link-btn { all: unset; cursor: pointer; text-decoration: underline; color: var(--color-accent); }
+  .link-btn:focus-visible { outline: 1px solid var(--color-accent); }
 
   /* ── Transport options (host flow) ────────────────────────────────────── */
   .options { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -323,6 +334,7 @@
   .option-desc {
     font-size: var(--font-sm); color: var(--color-text-muted);
     line-height: 1.45; margin: 0 0 0 1.4rem;
+    text-transform: none; letter-spacing: normal; font-weight: normal;
   }
 
   .option-field {
@@ -351,7 +363,7 @@
     flex: 1;
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     font-size: var(--font-sm);
     font-family: monospace;
     background: var(--color-bg-0);

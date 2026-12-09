@@ -112,6 +112,7 @@ export function getMarkText(doc: PMNode, markId: ID): string {
       node.isText && node.marks?.some(m => m.type.name === 'annotation' && m.attrs['id'] === markId)
     let found = false
     block.descendants?.(node => { if (hasMark(node)) found = true; return true })
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set inside the callback above, which control-flow analysis cannot see
     if (found) tag = blockTag(block)
   })
   const text = getMarkRawText(doc, markId)

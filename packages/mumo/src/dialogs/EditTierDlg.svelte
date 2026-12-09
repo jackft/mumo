@@ -29,9 +29,9 @@
     <input bind:value={nameVal} placeholder="e.g. gesture" autofocus />
   </label>
   {#if nameError}
-    <p class="name-error">{nameError}</p>
+    <p class="field-note error">{nameError}</p>
   {:else if finalName && finalName !== nameVal.trim()}
-    <p class="name-preview">Will be renamed to <b>{finalName}</b></p>
+    <p class="field-note">Will be renamed to <b>{finalName}</b></p>
   {/if}
   <label>
     Participant
@@ -47,7 +47,7 @@
   </label>
   <div class="dlg-actions">
     <button onclick={onclose}>Cancel</button>
-    <button class="confirm-btn"
+    <button class="primary"
       onclick={() => onconfirm({ name: nameVal.trim(), participant: participantVal })}
       disabled={!nameVal.trim() || !!nameError}>Apply</button>
   </div>
@@ -55,14 +55,4 @@
 
 <style>
   .dlg { min-width: 380px; }
-  .name-error {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-danger, #FF0000);
-  }
-  .name-preview {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-text-2, #444);
-  }
 </style>

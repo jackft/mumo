@@ -20,7 +20,9 @@
     "pack": "electron-vite build && pnpm run rebuild-native && electron-builder --config electron-builder.config.cjs --dir",
     "dist": "electron-vite build && pnpm run rebuild-native && electron-builder --config electron-builder.config.cjs",
     "rebuild-native": "cross-env JOBS=1 electron-rebuild -f -w better-sqlite3",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "cross-env ELECTRON_RUN_AS_NODE=1 electron ../../node_modules/vitest/vitest.mjs run",
+    "e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1"
@@ -29,6 +31,8 @@
     "@electron/rebuild": "^4.2.1",
     "@mumo/core": "workspace:*",
     "@mumo/media-player": "workspace:*",
+    "@mumo/mumo": "workspace:*",
+    "@mumo/plugin-host": "workspace:*",
     "@mumo/serialization": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/better-sqlite3": "^7.6.13",
@@ -36,6 +40,7 @@
     "electron": "43.0.0",
     "electron-builder": "26.15.3",
     "electron-vite": "^6.0.0",
+    "playwright": "^1.65.1",
     "svelte": "^5.57.3",
     "typescript": "^6.0.3",
     "vite": "^8.3.8",

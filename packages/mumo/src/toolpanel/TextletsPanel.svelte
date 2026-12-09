@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { askConfirm } from '../ask.svelte.js'
   import { onMount } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
-  import { getMarkText, getWordRangeText, REL_MENTIONS } from '@mumo/core'
+  import { entitiesWithPending, getMarkText, getWordRangeText, REL_MENTIONS, relationsWithPending, writeEntityAdd, writeRelationAdd, writeRelationRemove } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
-  import { entityColorHex } from '../mentionStyles.js'
+  import { entityColorHex } from '@mumo/core'
   import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
 
   const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
@@ -26,31 +27,46 @@
   // otherwise touch the `annotations` prop this component already reacts to.
   let _entities = $state<EntityJSON[]>([])
   let _relVersion = $state(0)
+  // In Track changes the panel shows what a reviewer would see once pending
+  // changes land, so a link just suggested is visible straight away.
+  const mode = $derived({ suggest: suggestMode })
+  const visibleEntities = () => suggestMode ? entitiesWithPending(store) : store.allEntities()
   onMount(() => {
-    _entities = store.allEntities()
-    const bump = () => { _entities = store.allEntities(); _relVersion++ }
+    const bump = () => { _entities = visibleEntities(); _relVersion++ }
+    bump()
     store.on('entities:changed', bump)
     store.on('relation:add', bump)
     store.on('relation:remove', bump)
+    store.on('suggestions:changed', bump)
     return () => {
       store.off('entities:changed', bump)
       store.off('relation:add', bump)
       store.off('relation:remove', bump)
+      store.off('suggestions:changed', bump)
     }
   })
+  $effect(() => { void suggestMode; _entities = visibleEntities() })
+  function mentionRelations(annId: string) {
+    const relations = suggestMode ? relationsWithPending(store) : store.relationsFor(annId)
+    return relations.filter(r => r.type === REL_MENTIONS && r.source === annId)
+  }
   function entitiesForTextlet(annId: string): EntityJSON[] {
     void _relVersion  // reactivity dependency
-    return store.entitiesFor(annId)
+    const byId = new Map(_entities.map(entity => [entity.id, entity]))
+    return mentionRelations(annId).flatMap(r => byId.get(r.target) ?? [])
   }
   function linkEntity(t: Annotation, entityId: string) {
-    store.addRelation(REL_MENTIONS, t.id, entityId)
+    if (mentionRelations(t.id).some(r => r.target === entityId)) return
+    writeRelationAdd(store, mode, REL_MENTIONS, t.id, entityId)
   }
   function createAndLinkEntity(t: Annotation, type: string, name: string) {
-    const ent = store.addEntity(type, name)
-    linkEntity(t, ent.id)
+    store.transact(() => {
+      const ent = writeEntityAdd(store, mode, type, name)
+      linkEntity(t, ent.id)
+    })
   }
   function unlinkEntity(t: Annotation, entityId: string) {
-    store.unlinkEntity(t.id, entityId)
+    for (const r of mentionRelations(t.id)) if (r.target === entityId) writeRelationRemove(store, mode, r.id)
   }
 
   let _suggestions = $state<Suggestion[]>([])
@@ -124,7 +140,7 @@
     return patterns.filter(f => f.slots.some(s => s.annotationId === annId))
   }
 
-  function deleteTextlet(t: Annotation) {
+  async function deleteTextlet(t: Annotation) {
     if (suggestMode) {
       store.addSuggestion({ type: 'textlet:delete', textletId: t.id }, 'user:local')
       return
@@ -135,7 +151,7 @@
         const schema = store.getPatternSchema(f.schemaId)
         return schema?.name ?? f.id.slice(0, 6)
       }).join(', ')
-      if (!confirm(`This textlet is referenced by: ${names}.\nDelete anyway?`)) return
+      if (!await askConfirm(`This textlet is referenced by: ${names}.\nDelete anyway?`, { confirmLabel: 'Delete', danger: true })) return
     }
     const markAnchor = t.anchors.find(a => a.type === 'mark')
     if (markAnchor && markAnchor.type === 'mark') {
@@ -667,7 +683,7 @@
   .textlet-row {
     display: flex;
     align-items: baseline;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
   }
   .textlet-row:hover { background: var(--color-bg-2); }
   .textlet-item.expanded > .textlet-row { background: var(--color-active-light); }
@@ -678,9 +694,13 @@
     cursor: pointer; font: inherit; color: inherit; text-align: left; min-width: 0;
   }
 
+  /* Same hardcoded color/font as PatternsPanel's .slot-text and
+   * LogicPanel's quoted-evidence text — a quote should look the same
+   * wherever it's cited from. */
   .textlet-text {
     flex: 1;
-    color: var(--color-text-2);
+    color: var(--color-quote);
+    font-family: 'CMU Serif', 'Computer Modern', Georgia, serif;
     font-style: italic;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -719,21 +739,13 @@
   .code-tag.entity-tag .code-remove { color: var(--color-text-1); }
   .code-tag.entity-tag .code-remove:hover { color: var(--color-danger); }
 
-  .note-popup-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay-panel, 1000);
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: default;
-  }
-
   .note-popup {
+    min-width: 0;
+    overflow: visible;
     position: fixed;
-    z-index: calc(var(--z-overlay-panel, 1000) + 1);
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
+    z-index: calc(var(--z-overlay-panel) + 1);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
     border-radius: 5px;
     padding: 0.5rem 0.65rem;
     box-shadow: 0 3px 10px rgba(0,0,0,0.14);
@@ -761,34 +773,16 @@
   }
 
   .section-label {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--color-text-muted);
   }
 
-  .note-header { display: flex; align-items: center; justify-content: space-between; }
-  .note-add-btn { font-size: 0.65rem; padding: 0.1rem 0.4rem; border: 1px solid var(--color-active); border-radius: var(--radius-xs, 3px); background: transparent; color: var(--color-active-dark); cursor: pointer; font-weight: 600; }
-  .note-add-btn:hover { background: var(--color-active-light); }
-  .note-entry { display: flex; flex-direction: column; gap: 0.15rem; }
-  .note-entry-meta { display: flex; align-items: center; gap: 0.4em; }
-  .note-entry-meta .note-delete-btn { margin-left: auto; }
-  .note-entry-author { font-size: 0.65rem; font-weight: 600; color: var(--color-text-muted); }
-  .note-entry-date { font-size: 0.65rem; color: var(--color-text-muted); }
-  .note-delete-btn { background: none; border: none; cursor: pointer; font-size: 0.8rem; color: #bbb; padding: 0 0.2rem; line-height: 1; border-radius: var(--radius-2xs, 2px); }
-  .note-delete-btn:hover { color: #c44; background: #fde; }
-  .note-entry-text { resize: vertical; width: 100%; box-sizing: border-box; }
-  .note-empty { font-size: 0.68rem; color: var(--color-text-muted); margin: 0; font-style: italic; }
-  .note-other { font-size: 0.68rem; color: var(--color-text-muted); padding: 0.2rem 0.35rem; background: #f5f5f5; border-radius: var(--radius-xs, 3px); white-space: pre-wrap; word-break: break-word; display: flex; flex-direction: column; gap: 0.1rem; }
-  .note-other-meta { display: flex; align-items: baseline; gap: 0.4em; }
-  .note-other-author { font-weight: 600; }
-  .note-other-date { font-size: 0.62rem; color: #bbb; }
-  .note-other-text { display: block; }
-
   .textlet-body textarea {
     resize: vertical;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     min-height: 44px;
   }
 
@@ -810,7 +804,7 @@
     border: 1px solid var(--color-primary-border);
     border-radius: var(--radius-xs);
     padding: 1px 6px 1px 8px;
-    font-size: 0.76rem;
+    font-size: var(--font-xs);
     font-weight: 500;
   }
 
@@ -827,7 +821,7 @@
     border: none;
     padding: 0 1px;
     cursor: pointer;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     color: var(--color-primary-dark);
     line-height: 1;
     opacity: 0.6;
@@ -838,48 +832,35 @@
     display: flex;
     gap: 0.3rem;
   }
-  .code-input { flex: 1; min-width: 0; font-size: 0.8rem; }
+  .code-input { flex: 1; min-width: 0; font-size: var(--font-sm); }
 
   .vocab-row { margin-top: 0.15rem; }
-  .vocab-row select { width: 100%; font-size: 0.8rem; }
+  .vocab-row select { width: 100%; font-size: var(--font-sm); }
 
   /* ── Suggestion boxes ────────────────────────────────────────── */
 
   .sug-box {
-    border-top: 1px solid #ffc107;
-    border-bottom: 1px solid #ffc107;
-    background: #fffbf0;
+    border-top: 1px solid var(--color-warn-border);
+    border-bottom: 1px solid var(--color-warn-border);
+    background: var(--color-warn-bg);
     padding: 0.18rem 0.75rem;
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
   }
   .sug-box-label {
-    font-size: 0.63rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #b45309;
+    color: var(--color-warn-text);
     padding-top: 0.1rem;
   }
-  .sug-row { display: flex; flex-direction: column; gap: 0.08rem; padding-top: 0.12rem; border-top: 1px solid #fde68a; }
+  .sug-row { display: flex; flex-direction: column; gap: 0.08rem; padding-top: 0.12rem; border-top: 1px solid var(--color-warn-light); }
   .sug-row:first-of-type { border-top: none; }
-  .sug-row-author { display: flex; justify-content: space-between; font-size: 0.65rem; font-weight: 600; color: var(--color-text-3); }
-  .sug-timestamp { font-weight: 400; color: var(--color-text-muted); }
-  .sug-row-main { display: flex; align-items: center; gap: 0.3rem; font-size: 0.78rem; }
-  .sug-note-btn { background: none; border: none; padding: 0; font-size: 0.65rem; font-style: italic; color: var(--color-text-muted); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sug-note-btn:global(.truncated) { cursor: pointer; }
-  .sug-note-btn:global(.truncated):hover { color: var(--color-text-2); text-decoration: underline; }
-  .sug-btn { padding: 0 0.28rem; border-radius: var(--radius-xs); border: 1px solid; background: none; cursor: pointer; font-size: 0.78rem; line-height: 1.5; }
-  .sug-check { color: var(--color-active-dark); border-color: var(--color-active); }
-  .sug-check:hover { background: var(--color-active-light); }
-  .sug-x { color: var(--color-danger); border-color: var(--color-danger); }
-  .sug-x:hover { background: var(--color-danger-light); }
-  .sug-arrow { color: #b45309; font-size: 0.72rem; flex-shrink: 0; }
   .sug-trash { display: flex; align-items: center; }
-  .sug-val { font-size: 0.77rem; color: var(--color-text-1); flex: 1; min-width: 0; }
 
-  .note-popup-author { font-size: 0.72rem; font-weight: 600; color: var(--color-text-3); margin-bottom: 0.2rem; }
+  .note-popup-author { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-3); margin-bottom: 0.2rem; }
 
   .ghost-item { opacity: 0.85; }
   .ghost-label {

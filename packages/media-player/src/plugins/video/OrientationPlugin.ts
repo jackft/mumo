@@ -32,7 +32,7 @@ const RADIUS_STEP = 16
 const PALETTE = [0xffa07a, 0x45b7d1, 0xbb8fce, 0x58d68d, 0xf7dc6f, 0xff6b6b, 0x98d8c8, 0x26a69a]
 const GUESS_COLOR = 0x999999
 const DEFAULT_DEG = 0
-const HIT_PX = 10
+const HIT_PX = 14
 
 export class OrientationPlugin implements VideoPlugin {
   readonly id = 'orientation-gizmo'
@@ -44,18 +44,47 @@ export class OrientationPlugin implements VideoPlugin {
   private _dragging: string | null = null
   private _dragDeg = 0
   private _enabled = true
+  /** Which level's handle the pointer is currently near enough to grab (hover, not drag) — null when none. Drives both the handle-circle's visibility (see _redraw) and the cursor hint; a passive affordance, not an active gesture. */
+  private _hoverLevelId: string | null = null
 
   /** Fired once on pointer-up, with the final angle — callers write the keyframe (and record undo) here, not on every move. */
   onCommit: ((levelId: string, deg: number) => void) | null = null
+  /**
+   * Fired on pointer-down/up around a successful drag — lets callers
+   * temporarily disable other plugins sharing this canvas (e.g.
+   * TrackOverlayPlugin's click-to-seek/drag-to-scrub) for the drag's
+   * duration, so a cursor that strays near a detection's trajectory
+   * mid-drag can't also be interpreted as "seek the video" by that other
+   * plugin. preventDefault() on the initiating pointerdown already
+   * suppresses the compat mousedown/click for THIS gesture on its own —
+   * these callbacks are defense-in-depth for the rest of the drag.
+   */
+  onDragStart: (() => void) | null = null
+  onDragEnd: (() => void) | null = null
+
+  /**
+   * Overrides where the handle (and the spoke's far hit-test endpoint)
+   * renders — called with the anchor (display px) and the level's current
+   * degree, index — instead of the default fixed-screen-pixel-radius
+   * formula. For e.g. placing the handle on a calibration-projected
+   * ground-plane circle rather than an arbitrary screen distance. Return
+   * null (or leave this unset) to fall back to the default formula —
+   * e.g. while no calibration is loaded yet.
+   */
+  getHandlePosition: ((anchorPx: [number, number], deg: number, index: number) => [number, number] | null) | null = null
 
   private readonly _onPointerDown: (e: PointerEvent) => void
   private readonly _onPointerMove: (e: PointerEvent) => void
   private readonly _onPointerUp: (e: PointerEvent) => void
+  private readonly _onHoverMove: (e: PointerEvent) => void
+  private readonly _onHoverLeave: () => void
 
   constructor() {
     this._onPointerDown = (e) => { this._handleDown(e) }
     this._onPointerMove = (e) => { this._handleMove(e) }
     this._onPointerUp = () => { this._handleUp() }
+    this._onHoverMove = (e) => { this._handleHover(e) }
+    this._onHoverLeave = () => { this._setHover(null) }
   }
 
   onAttach(renderer: VideoRenderer): void {
@@ -65,10 +94,18 @@ export class OrientationPlugin implements VideoPlugin {
     this._container.addChild(this._gfx)
     renderer.stage.addChild(this._container)
     renderer.canvas.addEventListener('pointerdown', this._onPointerDown)
+    // Passive — always listening (not just mid-drag, unlike _onPointerMove
+    // below), purely to know which handle (if any) the cursor is near
+    // enough to grab right now: drives the handle-circle's hover-only
+    // visibility and the cursor hint (see _redraw / getCursorHint).
+    renderer.canvas.addEventListener('pointermove', this._onHoverMove)
+    renderer.canvas.addEventListener('pointerleave', this._onHoverLeave)
   }
 
   onDetach(renderer: VideoRenderer): void {
     renderer.canvas.removeEventListener('pointerdown', this._onPointerDown)
+    renderer.canvas.removeEventListener('pointermove', this._onHoverMove)
+    renderer.canvas.removeEventListener('pointerleave', this._onHoverLeave)
     window.removeEventListener('pointermove', this._onPointerMove)
     window.removeEventListener('pointerup', this._onPointerUp)
     this._container?.destroy({ children: true })
@@ -108,6 +145,10 @@ export class OrientationPlugin implements VideoPlugin {
   private _handlePx(index: number, deg: number): [number, number] | null {
     const a = this._anchorPx()
     if (!a) return null
+    if (this.getHandlePosition) {
+      const custom = this.getHandlePosition(a, deg, index)
+      if (custom) return custom
+    }
     const [dx, dy] = angleToDir(deg)
     const r = this._radiusFor(index)
     return [a[0] + dx * r, a[1] + dy * r]
@@ -128,25 +169,50 @@ export class OrientationPlugin implements VideoPlugin {
 
   // Interaction
 
-  private _handleDown(e: PointerEvent): void {
-    if (e.button !== 0 || !this._enabled || !this._data || !this._renderer) return
-    const pt = this._cssCoords(e)
+  /** Which level's handle (if any) sits under point `pt` — shared by drag-start hit-testing, hover tracking, and the cursor hint, so all three agree on exactly the same hit region. */
+  private _hitHandleAt(pt: [number, number]): string | null {
+    if (!this._data) return null
     const anchor = this._anchorPx()
-    if (!anchor) return
+    if (!anchor) return null
     for (let i = 0; i < this._data.levels.length; i++) {
       const level = this._data.levels[i]!
-      const deg = level.deg ?? DEFAULT_DEG
+      const deg = this._dragging === level.id ? this._dragDeg : (level.deg ?? DEFAULT_DEG)
       const handle = this._handlePx(i, deg)
       if (!handle) continue
-      if (this._distToSegment(pt, anchor, handle) <= HIT_PX) {
-        e.preventDefault()
-        this._dragging = level.id
-        this._dragDeg = deg
-        window.addEventListener('pointermove', this._onPointerMove)
-        window.addEventListener('pointerup', this._onPointerUp)
-        return
-      }
+      if (this._distToSegment(pt, anchor, handle) <= HIT_PX) return level.id
     }
+    return null
+  }
+
+  private _setHover(levelId: string | null): void {
+    if (this._hoverLevelId === levelId) return
+    this._hoverLevelId = levelId
+    this._redraw()
+    this._renderer?.requestRender()
+  }
+
+  private _handleHover(e: PointerEvent): void {
+    if (this._dragging || !this._enabled || !this._data || !this._renderer) return
+    this._setHover(this._hitHandleAt(this._cssCoords(e)))
+  }
+
+  /** Pure hit-test for cursor hinting (see TrackOverlayPlugin.getCursorHint's doc for why this exists as a separate, side-effect-free method rather than just setting canvas.style.cursor directly from _handleHover: callers juggling several plugins on one shared canvas need to combine hints from all of them into a single decision). */
+  getCursorHint(e: PointerEvent): string | null {
+    if (!this._enabled || !this._data || this._dragging) return null
+    return this._hitHandleAt(this._cssCoords(e)) !== null ? 'grab' : null
+  }
+
+  private _handleDown(e: PointerEvent): void {
+    if (e.button !== 0 || !this._enabled || !this._data || !this._renderer) return
+    const hit = this._hitHandleAt(this._cssCoords(e))
+    if (!hit) return
+    const level = this._data.levels.find(l => l.id === hit)!
+    e.preventDefault()
+    this._dragging = hit
+    this._dragDeg = level.deg ?? DEFAULT_DEG
+    window.addEventListener('pointermove', this._onPointerMove)
+    window.addEventListener('pointerup', this._onPointerUp)
+    this.onDragStart?.()
   }
 
   private _handleMove(e: PointerEvent): void {
@@ -165,6 +231,7 @@ export class OrientationPlugin implements VideoPlugin {
     this._dragging = null
     window.removeEventListener('pointermove', this._onPointerMove)
     window.removeEventListener('pointerup', this._onPointerUp)
+    this.onDragEnd?.()
   }
 
   // Drawing
@@ -202,6 +269,7 @@ export class OrientationPlugin implements VideoPlugin {
       }
 
       const dragging = this._dragging === level.id
+      const hovering = this._hoverLevelId === level.id
       const deg = dragging ? this._dragDeg : (level.deg ?? DEFAULT_DEG)
       const known = dragging || level.deg !== null
       const handle = this._handlePx(i, deg)
@@ -213,8 +281,16 @@ export class OrientationPlugin implements VideoPlugin {
       else this._dashedLine(g, anchor[0], anchor[1], handle[0], handle[1])
       g.stroke({ width: dragging ? 3 : 2, color, alpha })
 
-      g.circle(handle[0], handle[1], dragging ? 6.5 : 5).fill({ color, alpha }).stroke({ width: 1.25, color: 0xffffff })
-      if (level.hasKeyframeHere) g.circle(handle[0], handle[1], 2).fill({ color: 0xffffff, alpha: 1 })
+      // The handle circle itself is a grab affordance, not a permanent
+      // decoration — only draw it once the pointer is actually near enough
+      // to drag it (or already dragging it). The spoke/arrow above still
+      // always shows the current facing direction; this only hides the
+      // "here's exactly where to click" marker until it's relevant, so a
+      // resting gizmo doesn't look like a chain of fixed dots.
+      if (dragging || hovering) {
+        g.circle(handle[0], handle[1], dragging ? 6.5 : 5).fill({ color, alpha }).stroke({ width: 1.25, color: 0xffffff })
+        if (level.hasKeyframeHere) g.circle(handle[0], handle[1], 2).fill({ color: 0xffffff, alpha: 1 })
+      }
     }
   }
 }

@@ -23,6 +23,13 @@ class MumoDoc(pympi.Elan.Eaf):
         self._mmeaf_path = file_path
         self._elan       = self           # alias so views can reach pympi internals
         self._raw        = parse_mumo_data(file_path)
+        #: Each plugin's own document data by plugin id (mm:plugin_data) —
+        #: e.g. the document's grounding policy. Opaque: its shape is the
+        #: plugin's. from_mumo adds an older archive's sidecar.
+        #: The format version the file was written in (None for a plain EAF).
+        self.format_version: int | None = self._raw['format_version']
+        self.plugin_data: dict = dict(self._raw['plugin_data'])
+
 
         # indexes
         self._utt_by_id:      dict[str, dict] = {u['id']: u for u in self._raw['utterances']}
@@ -50,6 +57,32 @@ class MumoDoc(pympi.Elan.Eaf):
     # Primary collections
     # -----------------------------------------------------------------------
 
+
+    @classmethod
+    def from_mumo(cls, mumo_path: str) -> 'MumoDoc':
+        """Load a packed .mumo container: extracts project.mmeaf (and, from
+        an older archive, the store-extra.json sidecar that used to hold
+        ``doc.plugin_data``)."""
+        import json as _json
+        import tempfile
+        import zipfile
+        from pathlib import Path as _Path
+        with zipfile.ZipFile(mumo_path) as zf:
+            names = set(zf.namelist())
+            if 'project.mmeaf' not in names:
+                raise ValueError(f'{mumo_path}: no project.mmeaf in container')
+            tmpdir = tempfile.mkdtemp(prefix='pymumo_')
+            mmeaf_path = _Path(tmpdir) / 'project.mmeaf'
+            mmeaf_path.write_bytes(zf.read('project.mmeaf'))
+            doc = cls(str(mmeaf_path))
+            if 'store-extra.json' in names:
+                try:
+                    extra = _json.loads(zf.read('store-extra.json'))
+                    doc.plugin_data.update(extra.get('pluginData', {}) or {})
+                except ValueError:
+                    pass
+            return doc
+
     @property
     def utterances(self) -> list[Utterance]:
         """All utterance blocks, sorted by order."""
@@ -72,6 +105,82 @@ class MumoDoc(pympi.Elan.Eaf):
     @property
     def pattern_schemas(self) -> list[PatternSchema]:
         return [PatternSchema(s) for s in self._raw['pattern_schemas'].values()]
+
+    @property
+    def plugins_used(self) -> dict:
+        """The plugins this document has data from: ``{plugin_id: {'version':
+        '1.2.0', 'types': [...]}}`` — the plugin's version when it last wrote,
+        and the annotation, relation and entity types it wrote. Recorded by
+        the app (packages/core/src/plugin-uses.ts); empty for documents no
+        plugin has written to since this was introduced."""
+        raw = self.plugin_data.get('mumo:plugins')
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            plugin_id: {
+                'version': use.get('version') if isinstance(use.get('version'), str) else '',
+                'types': [t for t in use.get('types', []) if isinstance(t, str)],
+            }
+            for plugin_id, use in raw.items() if isinstance(use, dict)
+        }
+
+    def all_annotations(self, ann_type: str | None = None) -> list[dict]:
+        """Every annotation in the document, whatever made it — built-in
+        tools or a plugin — as ``{id, type, features, anchors, tier, time}``.
+        Optionally only those of one ``ann_type``.
+
+        This is the generic view: a plugin's own annotation types appear
+        here with all their features, with no support needed in this
+        package. ``tier`` and ``time`` (start, end seconds) are set for
+        annotations that sit on a timeline tier, where ``type`` is the
+        annotation's value (its bar label). Utterances and tokens are not
+        included; see ``utterances``."""
+        from . import symbolic
+        out: list[dict] = []
+        for ann in symbolic._symbolic_annotations(self).values():
+            out.append({'id': ann['id'], 'type': ann['type'], 'features': ann['features'],
+                        'anchors': ann['anchors'], 'tier': None, 'time': None})
+        mumo_id_of = {eaf_id: mumo_id for mumo_id, eaf_id in self._raw['_id_map'].items()}
+        transcript = set(self._raw['utt_ann_ref'].values()) | set(self._raw['tok_ann_ref'].values())
+        seen = {ann['id'] for ann in out}
+        for eaf_id in self._elan.annotations:
+            ann_id = mumo_id_of.get(eaf_id, eaf_id)
+            if eaf_id in transcript or ann_id in seen:
+                continue
+            view = EafAnnotation(eaf_id, self)
+            extra = self._raw['ann_features'].get(ann_id, {})
+            out.append({'id': ann_id, 'type': view.value, 'features': dict(extra.get('features', {})),
+                        'anchors': list(extra.get('anchors', [])), 'tier': view.tier_name, 'time': view.time})
+        return [ann for ann in out if ann_type is None or ann['type'] == ann_type]
+
+    # -- first-class symbolic layer (see mumo.symbolic) ----------------------
+
+    def entities(self) -> list[dict]:
+        from . import symbolic
+        return symbolic.entities(self)
+
+    def relations(self, rel_type: str | None = None) -> list[dict]:
+        from . import symbolic
+        return symbolic.relations(self, rel_type)
+
+    def interpretations(self) -> list[dict]:
+        from . import symbolic
+        return symbolic.interpretations(self)
+
+    def grounding_acts(self) -> list[dict]:
+        """One row per grounding act (see mumo.symbolic.grounding_acts)."""
+        from . import symbolic
+        return symbolic.grounding_acts(self)
+
+    def grounding_measures(self) -> list[dict]:
+        """Per-proposition introduction / common-ground / latency measures."""
+        from . import symbolic
+        return symbolic.grounding_measures(self)
+
+    @property
+    def grounding_policy(self) -> dict:
+        from . import symbolic
+        return symbolic.grounding_policy(self)
 
     @property
     def overlap_groups(self) -> list[OverlapGroup]:

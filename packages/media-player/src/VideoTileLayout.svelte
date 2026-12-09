@@ -8,7 +8,6 @@
   import { zoomAt, clampPan, type ZoomState } from './zoomMath.js'
   import MediaPlayerView from './MediaPlayerView.svelte'
 
-  const ZOOM_LIMITS = { min: 1, max: 20 }
   // Display tiles (a plugin's state viz) can be LARGER than the tile on a
   // small screen — so they allow zooming OUT below 1 to shrink oversized
   // content to fit, unlike video (whose canvas is already fit-scaled, so
@@ -17,7 +16,7 @@
   const PAN_THRESHOLD_PX = 4
   const ZOOM_TOOLTIP = 'ctrl+scroll to zoom at cursor · ctrl+drag to pan'
 
-  // Structurally identical to @mumo/plugin-api's InspectorPanel — media-player
+  // Structurally identical to @mumo/plugin-api's DisplayPanel — media-player
   // stays independent of the plugin system; this is just the render contract,
   // so a plugin's "display panel" (e.g. derived-state views) can be passed in
   // and tiled/focused exactly like a second camera, not bolted on separately.
@@ -139,8 +138,8 @@
     return tiles
   }
 
-  // Display panels render imperatively into their mount point, same
-  // playhead/render(el, atSeconds) contract as StatePanel's inspector panels.
+  // Display panels render imperatively into their mount point,
+  // through the playhead/render(el, atSeconds) contract.
   const displayMounts = new Map<string, HTMLElement>()
   $effect(() => {
     const t = playhead
@@ -491,35 +490,35 @@
     position: relative;
     display: flex; align-items: center; gap: 3px; flex-wrap: wrap;
     padding: 4px 6px;
-    background: var(--color-bg-2, #f5f5f5);
-    border-top: 1px solid var(--color-border, #ccc);
-    color: var(--color-text-1, #222);
+    background: var(--color-bg-2);
+    border-top: 1px solid var(--color-border);
+    color: var(--color-text-1);
   }
-  .mc-sep { width: 1px; height: 14px; background: var(--color-border, #ccc); margin: 0 2px; flex-shrink: 0; }
+  .mc-sep { width: 1px; height: 14px; background: var(--color-border); margin: 0 2px; flex-shrink: 0; }
   .mc-btn {
     background: none;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px);
-    padding: 2px 6px; cursor: pointer; font-size: 12px;
-    color: var(--color-text-1, #222); opacity: 0.8;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs);
+    padding: 2px 6px; cursor: pointer; font-size: var(--font-xs);
+    color: var(--color-text-1); opacity: 0.8;
     white-space: nowrap;
   }
-  .mc-btn:hover { opacity: 1; background: var(--color-bg-menu-hover, #ECF7FB); }
-  .mc-active { opacity: 1; background: var(--color-bg-menu-hover, #ECF7FB); font-weight: 600; }
+  .mc-btn:hover { opacity: 1; background: var(--color-bg-menu-hover); }
+  .mc-active { opacity: 1; background: var(--color-bg-menu-hover); font-weight: 600; }
   .mc-play { min-width: 28px; }
   .mc-speed {
-    font-size: 12px;
-    background: var(--color-bg-2, #f5f5f5);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px); padding: 2px 4px;
-    color: var(--color-text-1, #222);
+    font-size: var(--font-xs);
+    background: var(--color-bg-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs); padding: 2px 4px;
+    color: var(--color-text-1);
   }
   .mc-vol-wrap { position: relative; }
   .mc-popup {
     position: absolute; bottom: 100%; left: 0;
-    background: var(--color-bg-1, #fafafa);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-sm, 4px); z-index: var(--z-dropdown, 300);
+    background: var(--color-bg-1);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-menu); z-index: var(--z-dropdown);
     box-shadow: 0 -2px 8px rgba(0,0,0,0.15);
   }
   .mc-vol-popup { display: none; padding: 8px 6px 6px; align-items: center; justify-content: center; }
@@ -535,25 +534,25 @@
   .mc-mix-wrap { position: relative; }
   .mc-mix-btn { min-width: 48px; }
   .mc-mix-panel { padding: 6px 10px 8px; min-width: 180px; max-width: 260px; }
-  .mc-mix-sep { height: 1px; background: var(--color-border, #ccc); margin: 5px 0; }
-  .mc-mix-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; color: var(--color-text-1, #222); }
-  .mc-mix-row:hover { background: var(--color-bg-menu-hover, #ECF7FB); }
+  .mc-mix-sep { height: 1px; background: var(--color-border); margin: 5px 0; }
+  .mc-mix-row { display: flex; align-items: center; gap: 6px; font-size: var(--font-xs); cursor: pointer; color: var(--color-text-1); }
+  .mc-mix-row:hover { background: var(--color-bg-menu-hover); }
   .mc-mix-all { font-weight: 600; margin-bottom: 2px; }
   .mc-mix-file { font-weight: 500; }
   .mc-mix-fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
   .mc-mix-vol { display: flex; align-items: center; gap: 6px; padding: 3px 0 1px 18px; }
-  .mc-mix-vol-slider { flex: 1; accent-color: var(--color-primary, #5BBCD6); cursor: pointer; }
-  .mc-mix-vol-pct { font-size: 10px; color: var(--color-text-3, #666); min-width: 32px; text-align: right; flex-shrink: 0; }
+  .mc-mix-vol-slider { flex: 1; accent-color: var(--color-primary); cursor: pointer; }
+  .mc-mix-vol-pct { font-size: var(--font-2xs); color: var(--color-text-3); min-width: 32px; text-align: right; flex-shrink: 0; }
   .mc-mix-channels { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 3px 0 2px 18px; }
-  .mc-mix-ch { display: flex; align-items: center; gap: 4px; font-size: 11px; cursor: pointer; color: var(--color-text-1, #222); }
+  .mc-mix-ch { display: flex; align-items: center; gap: 4px; font-size: var(--font-2xs); cursor: pointer; color: var(--color-text-1); }
 
   .vtl-info-bar {
     display: flex; gap: 10px; flex-wrap: wrap;
-    font-size: 10px; font-family: monospace;
-    color: var(--color-text-light, #888);
+    font-size: var(--font-2xs); font-family: monospace;
+    color: var(--color-text-light);
     padding: 2px 6px;
-    background: var(--color-bg-2, #f5f5f5);
-    border-top: 1px solid var(--color-border, #ccc);
+    background: var(--color-bg-2);
+    border-top: 1px solid var(--color-border);
     flex-shrink: 0;
   }
 
@@ -567,8 +566,8 @@
     position: relative;
     flex: 1; min-height: 0; min-width: 0;
     display: flex;
-    background: var(--color-bg-0, #fff);
-    color: var(--color-text-1, #222);
+    background: var(--color-bg-0);
+    color: var(--color-text-1);
   }
   .vtl-display-label {
     position: absolute; top: 4px; right: 8px;
@@ -600,12 +599,12 @@
      affordance verbatim. */
   .vtl-zoom-badge {
     position: absolute; bottom: 6px; left: 6px; z-index: 2;
-    font-size: 10.5px; font-family: ui-monospace, monospace;
-    padding: 1px 6px; border-radius: var(--radius-xs, 3px);
-    border: 1px solid var(--color-border, #ccc);
+    font-size: var(--font-2xs); font-family: ui-monospace, monospace;
+    padding: 1px 6px; border-radius: var(--radius-xs);
+    border: 1px solid var(--color-border);
     background: var(--color-bg-0, rgba(255,255,255,.85));
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     cursor: pointer; opacity: 0.85;
   }
-  .vtl-zoom-badge:hover { opacity: 1; background: var(--color-bg-menu-hover, #ECF7FB); }
+  .vtl-zoom-badge:hover { opacity: 1; background: var(--color-bg-menu-hover); }
 </style>

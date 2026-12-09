@@ -1,8 +1,10 @@
 // Playback bottleneck harness. Drives the *real* PlayerController (same class used in the
 // app) against a video URL, using the existing DecodeDebugPlugin for frame/queue/audio stats
 // and the standard Long Tasks API for main-thread jank — no bespoke profiling code.
-import { PlayerController } from '../../media-player/src/PlayerController.js'
-import { DecodeDebugPlugin } from '../../media-player/src/plugins/video/DecodeDebugPlugin.js'
+// Per-module entries, not the package's main one: that also exports the
+// .svelte views, and this harness is built without the Svelte compiler.
+import { PlayerController } from '@mumo/media-player/PlayerController'
+import { DecodeDebugPlugin } from '@mumo/media-player/DecodeDebugPlugin'
 import type { LongTaskEntry, ProfileResult } from './types.js'
 import { summarizeFrameStats } from './stats.js'
 

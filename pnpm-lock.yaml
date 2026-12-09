@@ -59,12 +59,18 @@ importers:
 
   experiments/tracking-fixer:
     dependencies:
+      '@mumo/camera-calibration':
+        specifier: workspace:*
+        version: link:../../packages/camera-calibration
       '@mumo/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@mumo/media-player':
         specifier: workspace:*
         version: link:../../packages/media-player
+      '@mumo/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
       '@mumo/timeline':
         specifier: workspace:*
         version: link:../../packages/timeline
@@ -107,6 +113,9 @@ importers:
       '@mumo/media-player':
         specifier: workspace:*
         version: link:../media-player
+      '@mumo/theme':
+        specifier: workspace:*
+        version: link:../theme
       '@mumo/timeline':
         specifier: workspace:*
         version: link:../timeline
@@ -167,6 +176,12 @@ importers:
       '@mumo/media-player':
         specifier: workspace:*
         version: link:../media-player
+      '@mumo/mumo':
+        specifier: workspace:*
+        version: link:../mumo
+      '@mumo/plugin-host':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-host
       '@mumo/serialization':
         specifier: workspace:*
         version: link:../serialization
@@ -188,6 +203,9 @@ importers:
       electron-vite:
         specifier: ^6.0.0
         version: 6.0.0(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      playwright:
+        specifier: ^1.65.1
+        version: 1.65.1
       svelte:
         specifier: ^5.57.3
         version: 5.57.3(@typescript-eslint/types@8.72.2)
@@ -224,9 +242,6 @@ importers:
       '@mumo/core':
         specifier: workspace:*
         version: link:../core
-      '@mumo/symbolic':
-        specifier: workspace:*
-        version: link:../symbolic
       prosemirror-commands:
         specifier: ^1.7.2
         version: 1.7.2
@@ -301,12 +316,6 @@ importers:
       '@annotorious/annotorious':
         specifier: ^3.9.5
         version: 3.9.5
-      '@joint/core':
-        specifier: ^4.3.4
-        version: 4.3.4
-      '@joint/router-avoid':
-        specifier: ^4.3.3
-        version: 4.3.3
       '@mumo/core':
         specifier: workspace:*
         version: link:../core
@@ -322,15 +331,21 @@ importers:
       '@mumo/plugin-host':
         specifier: workspace:*
         version: link:../../plugins/plugin-host
+      '@mumo/plugin-logic':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-logic
       '@mumo/plugin-state-machines':
         specifier: workspace:*
-        version: link:../../plugins/plugin-machines
+        version: link:../../plugins/plugin-state-machines
       '@mumo/serialization':
         specifier: workspace:*
         version: link:../serialization
-      '@mumo/symbolic':
+      '@mumo/symbolic-parser':
         specifier: workspace:*
-        version: link:../symbolic
+        version: link:../symbolic-parser
+      '@mumo/theme':
+        specifier: workspace:*
+        version: link:../theme
       '@mumo/timeline':
         specifier: workspace:*
         version: link:../timeline
@@ -340,6 +355,9 @@ importers:
       d3:
         specifier: ^7.9.2
         version: 7.9.2
+      libavoid-js:
+        specifier: 0.4.5
+        version: 0.4.5
       pdfjs-dist:
         specifier: ^6.5.438
         version: 6.5.438
@@ -471,14 +489,11 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  packages/symbolic:
+  packages/symbolic-parser:
     dependencies:
       '@mumo/core':
         specifier: workspace:*
         version: link:../core
-      '@mumo/plugin-api':
-        specifier: workspace:*
-        version: link:../../plugins/plugin-api
       acorn:
         specifier: ^8.19.0
         version: 8.19.0
@@ -486,6 +501,8 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
+
+  packages/theme: {}
 
   packages/timeline:
     dependencies:
@@ -524,9 +541,9 @@ importers:
       '@mumo/plugin-api':
         specifier: workspace:*
         version: link:../plugin-api
-      '@mumo/symbolic':
+      '@mumo/symbolic-parser':
         specifier: workspace:*
-        version: link:../../packages/symbolic
+        version: link:../../packages/symbolic-parser
       '@mumo/timeline':
         specifier: workspace:*
         version: link:../../packages/timeline
@@ -535,7 +552,47 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  plugins/plugin-machines:
+  plugins/plugin-logic:
+    dependencies:
+      '@joint/core':
+        specifier: ^4.3.4
+        version: 4.3.4
+      '@joint/router-avoid':
+        specifier: ^4.3.3
+        version: 4.3.3
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mumo/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@mumo/symbolic-parser':
+        specifier: workspace:*
+        version: link:../../packages/symbolic-parser
+      prosemirror-model:
+        specifier: 1.25.9
+        version: 1.25.9
+    devDependencies:
+      '@mumo/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      svelte:
+        specifier: ^5.57.3
+        version: 5.57.3(@typescript-eslint/types@8.72.2)
+      svelte-check:
+        specifier: ^4.7.8
+        version: 4.7.8(picomatch@4.0.7)(svelte@5.57.3(@typescript-eslint/types@8.72.2))(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      yjs:
+        specifier: ^13.6.33
+        version: 13.6.33
+
+  plugins/plugin-state-machines:
     dependencies:
       '@mumo/core':
         specifier: workspace:*
@@ -544,6 +601,40 @@ importers:
         specifier: workspace:*
         version: link:../plugin-api
     devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  plugins/plugin-types:
+    dependencies:
+      prosemirror-model:
+        specifier: 1.25.9
+        version: 1.25.9
+      prosemirror-state:
+        specifier: ^1.4.4
+        version: 1.4.4
+      yjs:
+        specifier: ^13.6.33
+        version: 13.6.33
+    devDependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@mumo/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      dts-bundle-generator:
+        specifier: ^10.0.0
+        version: 10.0.0
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -2117,6 +2208,10 @@ packages:
     resolution: {integrity: sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==}
     engines: {node: '>= 0.8'}
 
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
+
   commander@5.1.0:
     resolution: {integrity: sha512-P0CysNDQ7rtVw4QIQtm+MRxV66vKFSvlsQvGYXZWR3qFU0jlMKHZZZgw8e+8DSah4UDKMqnknRDQz+xuQXQ/Zg==}
     engines: {node: '>= 6'}
@@ -2385,6 +2480,11 @@ packages:
   dotenv@16.6.1:
     resolution: {integrity: sha512-uBq4egWHTcTt33a72vpSG0z3HnPuIl6NqYcTrKEg2azoEyl2hpW0zqlxysq2pK9HlDIHyHyakeYaYnSAwd8bow==}
     engines: {node: '>=12'}
+
+  dts-bundle-generator@10.0.0:
+    resolution: {integrity: sha512-1K3NXbPWfAEVPqnNFprwsomTRK4BcL3hkjh4XosuUiPKq8Hf0oVmBVHtMeS303UsooDfD3q3//K5+OmhbxRqhg==}
+    engines: {node: '>=24.0.0'}
+    hasBin: true
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -5969,6 +6069,8 @@ snapshots:
     dependencies:
       delayed-stream: 1.0.0
 
+  commander@15.1.0: {}
+
   commander@5.1.0: {}
 
   commander@7.2.0: {}
@@ -6249,6 +6351,11 @@ snapshots:
       dotenv: 16.6.1
 
   dotenv@16.6.1: {}
+
+  dts-bundle-generator@10.0.0:
+    dependencies:
+      commander: 15.1.0
+      typescript: 6.0.3
 
   dunder-proto@1.0.1:
     dependencies:

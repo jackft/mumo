@@ -1,9 +1,13 @@
 import type { ArtifactRectangleJSON } from '@mumo/core'
 
-/** Same-origin access is needed to read selections. Active capabilities stay absent. */
-export const HTML_ARTIFACT_SANDBOX = 'allow-same-origin'
+// NOTE: deliberately NO iframe `sandbox` attribute anymore. Chromium (tested
+// both the current stable and Playwright's build) crashes the whole renderer
+// when drag-selecting text inside a `sandbox="allow-same-origin"` srcdoc
+// iframe — the exact gesture artifact text-anchoring is built on. The
+// security boundary is now active sanitization (below) plus the injected
+// CSP, instead of the sandbox attribute.
 
-const ARTIFACT_CSP = "default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; navigate-to 'none'; base-uri 'none'"
+const ARTIFACT_CSP = "default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
 const ARTIFACT_REFLOW_STYLE = `<style data-mumo-artifact-layout>
   html { min-width: 0 !important; color-scheme: light; }
   html, body { box-sizing: border-box; max-width: 100% !important; }
@@ -17,13 +21,44 @@ const ARTIFACT_REFLOW_STYLE = `<style data-mumo-artifact-layout>
   }
 </style>`
 
-/** Add a defense-in-depth CSP to an embedded document. The iframe sandbox still
- * supplies the primary script/form/navigation boundary. */
+/** Elements that can execute or embed active content. `script` by localName
+ * also catches `<svg><script>`; nested browsing contexts (iframe/frame/
+ * object/embed) go too since, without the sandbox attribute, a nested frame
+ * would inherit the app origin. */
+const ACTIVE_ELEMENTS = new Set(['script', 'iframe', 'frame', 'object', 'embed', 'base'])
+
+/** Build an inert document from untrusted artifact HTML. DOMParser never
+ * executes content while parsing, so stripping here is race-free: script
+ * elements, inline `on*` handlers, `javascript:` URLs, nested frames, and
+ * author `http-equiv` metas (refresh-based navigation, CSP overrides) are
+ * all removed before the markup ever reaches a live iframe. */
+function sanitizeArtifactDocument(source: string): Document {
+  const parsed = new DOMParser().parseFromString(source, 'text/html')
+  for (const element of [...parsed.querySelectorAll('*')]) {
+    if (ACTIVE_ELEMENTS.has(element.localName)) { element.remove(); continue }
+    if (element.localName === 'meta' && element.hasAttribute('http-equiv')) { element.remove(); continue }
+    for (const attribute of [...element.attributes]) {
+      const name = attribute.name.toLowerCase()
+      if (name.startsWith('on')) { element.removeAttribute(attribute.name); continue }
+      const value = attribute.value.trim().toLowerCase()
+      if (value.startsWith('javascript:') || value.startsWith('vbscript:')) element.removeAttribute(attribute.name)
+    }
+  }
+  return parsed
+}
+
+/** Sanitized srcdoc for an embedded HTML artifact: active content stripped,
+ * CSP + reflow style injected as the first head children (DOM insertion, not
+ * string splicing — markup inside comments/strings can't confuse it). */
 export function htmlArtifactSrcdoc(source: string): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">${ARTIFACT_REFLOW_STYLE}`
-  if (/<head(?:\s[^>]*)?>/i.test(source)) return source.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${policy}`)
-  if (/<html(?:\s[^>]*)?>/i.test(source)) return source.replace(/<html(?:\s[^>]*)?>/i, match => `${match}<head>${policy}</head>`)
-  return `<!doctype html><html><head>${policy}</head><body>${source}</body></html>`
+  const parsed = sanitizeArtifactDocument(source)
+  const policy = parsed.createElement('meta')
+  policy.setAttribute('http-equiv', 'Content-Security-Policy')
+  policy.setAttribute('content', ARTIFACT_CSP)
+  const styleTemplate = parsed.createElement('template')
+  styleTemplate.innerHTML = ARTIFACT_REFLOW_STYLE
+  parsed.head.prepend(policy, styleTemplate.content)
+  return `<!doctype html>${parsed.documentElement.outerHTML}`
 }
 
 function selectableTextNodes(root: Node): Text[] {

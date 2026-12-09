@@ -14,6 +14,8 @@ import { XMLParser } from 'fast-xml-parser'
 import { newId } from '@mumo/core'
 import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON } from '@mumo/core'
 import { parseEAF } from './eaf-parse.js'
+import { logicFromMM } from './mmeaf-logic.js'
+import { upgradeMumoData } from './format-version.js'
 import type { ParseResult } from './eaf-parse.js'
 import type { PMNodeJSON } from './types.js'
 import type { PitchConfigMeta, PitchSettingsMeta } from './mmeaf-emit.js'
@@ -33,10 +35,11 @@ const MM_ARRAY_TAGS = new Set([
   'mm:code', 'mm:feature', 'mm:ann_feature',
   'mm:participant', 'mm:attr',
   'mm:annotation',
+  'mm:proposition', 'mm:act', 'mm:evidence',
   'mm:bookmark',
   'mm:id', 'mm:vocab_id', 'mm:cve',
   'mm:pitch_channel',
-  'mm:entity', 'mm:relation', 'mm:artifact',
+  'mm:entity', 'mm:relation', 'mm:artifact', 'mm:plugin',
 ])
 
 const mmXmlParser = new XMLParser({
@@ -293,6 +296,8 @@ export interface MMEAFParseResult extends ParseResult {
   entities: EntityJSON[]
   artifacts: ArtifactJSON[]
   relations: RelationJSON[]
+  /** Each plugin's own document data, by plugin id (mm:plugin_data). */
+  pluginData: Record<string, unknown>
   /** Pitch-generation metadata from <mm:pitch_config>, if present. */
   pitchConfig?: PitchConfigMeta
 }
@@ -307,6 +312,19 @@ function parsePitchSettings(el: Rec): PitchSettingsMeta {
   }
 }
 
+/** One <mm:entity> element as an entity (none when it lacks id/type/name). */
+function entityFromMM(el: Rec): EntityJSON[] {
+  const id = ga(el, 'id'); const type = ga(el, 'type'); const name = ga(el, 'name')
+  if (!id || !type || !name) return []
+  const colorRaw = ga(el, 'color')
+  const trackSetId = ga(el, 'track_set_id'); const trackId = ga(el, 'track_id')
+  return [{
+    id, type, name, props: parseFeatureElems((el['mm:feature'] ?? []) as Rec[]),
+    ...(colorRaw !== undefined ? { color: Number(colorRaw) } : {}),
+    ...(trackSetId && trackId ? { trackRef: { trackSetId, trackId } } : {}),
+  }]
+}
+
 export function parseMMEAF(xml: string): MMEAFParseResult {
   const base = parseEAF(xml)
 
@@ -316,9 +334,10 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   if (!mmDataEl) {
     return {
       ...base, patternSchemas: [], patterns: [], symbolDefs: [], transcriptFont: '', suggestions: [], bookmarks: [],
-      entities: [], artifacts: [], relations: [],
+      entities: [], artifacts: [], relations: [], pluginData: {},
     }
   }
+  upgradeMumoData(mmDataEl)
 
   const tsEl = mmDataEl['mm:transcript_structure'] as Rec | undefined
 
@@ -417,6 +436,34 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
         }
       }
       imageMetaMap.set(id, { label, width, provenance })
+    }
+  }
+
+  // Untimed utterances have no EAF annotation, so the base parse never sees
+  // them: rebuild each from its mm:utt (which carries its text). The ordering
+  // pass below puts them back in place.
+  let restoredUntimed = false
+  if (tsEl) {
+    const baseIds = new Set(baseDoc.content.map(block => block.attrs['id'] as string | undefined))
+    const restored: Block[] = []
+    for (const el of ((tsEl['mm:utt'] ?? []) as Rec[])) {
+      const id = ga(el, 'block_id') ?? ''
+      if (!id || baseIds.has(id) || ga(el, 'start_ms') != null) continue
+      const text = ga(el, 'text')
+      if (text === undefined) continue
+      restored.push({
+        type: 'utterance',
+        attrs: { id, tier: ga(el, 'tier') ?? '', participant: ga(el, 'participant') || 'unknown', startTimeSeconds: null, endTimeSeconds: null },
+        content: text ? [{ type: 'text', text }] : [],
+      })
+    }
+    if (restored.length > 0) {
+      // Drop the placeholder the base parse adds to an otherwise empty transcript.
+      const only = baseDoc.content.length === 1 ? baseDoc.content[0] : undefined
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- parsed file content: a node may lack content
+      if (only?.type === 'utterance' && only.attrs['startTimeSeconds'] == null && (only.content ?? []).length === 0) baseDoc.content = []
+      baseDoc.content.push(...restored)
+      restoredUntimed = true
     }
   }
 
@@ -618,7 +665,8 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   const vizArr   = tsEl ? ((tsEl['mm:visualization'] ?? []) as Rec[]) : []
   const hasTsViz = vizArr.length > 0
 
-  if (hasTsViz) {
+  // Stored order matters when something has no time to sort by.
+  if (hasTsViz || restoredUntimed) {
     type TsChild = { order: number; tag: string; el: Rec }
     const allTsChildren: TsChild[] = [
       ...(((tsEl!['mm:utt'] ?? []) as Rec[]).map((el, i) => ({
@@ -841,6 +889,10 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     const id   = ga(el, 'id') ?? newId()
     const type = ga(el, 'type') ?? 'annotation'
     const features = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
+    // A tier annotation EAF could not hold (see pruneOrphanRefs in eaf-emit).
+    const tierName = ga(el, 'tier')
+    const tierId = tierName ? base.tiers.find(t => t.name === tierName)?.id : undefined
+    if (tierId) features['tierId'] = tierId
     const anchors = anchorsFromMM(el['mm:anchor'], blockIdToFreshId)
     // Legacy files carry anchors as annotation_ref attrs on mm:utt / mm:t instead
     if (anchors.length === 0) {
@@ -848,6 +900,20 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
       if (pending) anchors.push(pending)
     }
     uttTokAnnotations.push({ id, type, anchors, features })
+  }
+  // mm:logic — propositions and grounding acts in their own elements. Files
+  // written before this section existed carry them as mm:textlet /
+  // mm:annotation with the same feature names, and are read by the code above.
+  const logicEl = mmDataEl['mm:logic'] as Rec | undefined
+  for (const tag of ['mm:proposition', 'mm:act'] as const) {
+    for (const el of ((logicEl?.[tag] ?? []) as Rec[])) {
+      const { type, features } = logicFromMM(tag, el, parseFeatureElems((el['mm:feature'] ?? []) as Rec[]))
+      uttTokAnnotations.push({
+        id: ga(el, 'id') ?? newId(), type,
+        anchors: anchorsFromMM(el['mm:anchor'], blockIdToFreshId),
+        features,
+      })
+    }
   }
   // Remap stored block IDs in utteranceId/blockNodeId features to fresh PM IDs.
   // parseEAF assigns new IDs to utterances; the stored IDs are stale after round-trip.
@@ -976,7 +1042,16 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
 
       } else if (sugType === 'add_annotation') {
         const annEl  = el['mm:ann'] as Rec | undefined
-        if (annEl) {
+        const logicTag = (['mm:proposition', 'mm:act'] as const).find(tag => ((el[tag] ?? []) as Rec[]).length > 0)
+        if (logicTag) {
+          const logicEl = (el[logicTag] as Rec[])[0]!
+          const { type, features } = logicFromMM(logicTag, logicEl, parseFeatureElems((logicEl['mm:feature'] ?? []) as Rec[]))
+          const change: SuggestedChange = {
+            type: 'annotation:add',
+            annotation: { id: ga(logicEl, 'id') ?? newId(), type, anchors: anchorsFromMM(logicEl['mm:anchor']), features },
+          }
+          suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+        } else if (annEl) {
           const annId      = ga(annEl, 'id') ?? newId()
           const annType    = ga(annEl, 'ann_type') ?? ''
           const tierId     = ga(annEl, 'tier_id')
@@ -1007,6 +1082,57 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
         const annotationId = ga(el, 'annotation_id') ?? ''
         const annType      = ga(el, 'ann_type') ?? ''
         const change: SuggestedChange = { type: 'annotation:update', annotationId, patch: { type: annType } }
+        suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'update_annotation_anchors') {
+        const annotationId = ga(el, 'annotation_id') ?? ''
+        const change: SuggestedChange = { type: 'annotation:update', annotationId, patch: { anchors: anchorsFromMM(el['mm:anchor']) } }
+        suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'update_annotation_features') {
+        const annotationId = ga(el, 'annotation_id') ?? ''
+        const featureEls = (el['mm:feature'] ?? []) as Rec[]
+        const features = parseFeatureElems(featureEls.filter(f => ga(f, 'cleared') !== 'true'))
+        for (const f of featureEls) {
+          const name = ga(f, 'name')
+          if (name && ga(f, 'cleared') === 'true') features[name] = undefined
+        }
+        const change: SuggestedChange = { type: 'annotation:update', annotationId, patch: { features } }
+        suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'add_relation') {
+        const relEl = ((el['mm:rel'] ?? []) as Rec[])[0] ?? el['mm:rel'] as Rec | undefined
+        if (relEl) {
+          const change: SuggestedChange = { type: 'relation:add', relation: {
+            id: ga(relEl, 'id') ?? newId(), type: ga(relEl, 'rel_type') ?? '',
+            source: ga(relEl, 'source') ?? '', target: ga(relEl, 'target') ?? '',
+          } }
+          suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+        }
+
+      } else if (sugType === 'add_entity') {
+        const entity = ((el['mm:entity'] ?? []) as Rec[]).flatMap(entityFromMM)[0]
+        if (entity) suggestions.push({ id: storedId, authorId, createdAt, change: { type: 'entity:add', entity }, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'update_entity') {
+        const name = ga(el, 'name'); const type = ga(el, 'ent_type'); const colorRaw = ga(el, 'color')
+        const trackSetId = ga(el, 'track_set_id'); const trackId = ga(el, 'track_id')
+        const change: SuggestedChange = { type: 'entity:update', entityId: ga(el, 'entity_id') ?? '', patch: {
+          ...(name !== undefined ? { name } : {}),
+          ...(type !== undefined ? { type } : {}),
+          ...(colorRaw !== undefined ? { color: Number(colorRaw) } : {}),
+          ...(trackSetId && trackId ? { trackRef: { trackSetId, trackId } } : {}),
+          ...(ga(el, 'props') === 'true' ? { props: parseFeatureElems((el['mm:feature'] ?? []) as Rec[]) } : {}),
+        } }
+        suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'delete_entity') {
+        const change: SuggestedChange = { type: 'entity:delete', entityId: ga(el, 'entity_id') ?? '' }
+        suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
+
+      } else if (sugType === 'delete_relation') {
+        const relationId = ga(el, 'relation_id') ?? ''
+        const change: SuggestedChange = { type: 'relation:delete', relationId }
         suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
 
       } else if (sugType === 'delete_annotation') {
@@ -1193,20 +1319,8 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   // against mm:id_map needed (entities/relations aren't EAF-native, so
   // nothing ever mints a "fresh" id for them the way parseEAF does for
   // annotation ids).
-  const entities: EntityJSON[] = []
   const entitiesEl = mmDataEl['mm:entities'] as Rec | undefined
-  for (const el of ((entitiesEl?.['mm:entity'] ?? []) as Rec[])) {
-    const id = ga(el, 'id'); const type = ga(el, 'type'); const name = ga(el, 'name')
-    if (!id || !type || !name) continue
-    const colorRaw = ga(el, 'color')
-    const trackSetId = ga(el, 'track_set_id'); const trackId = ga(el, 'track_id')
-    const props = parseFeatureElems((el['mm:feature'] ?? []) as Rec[])
-    entities.push({
-      id, type, name, props,
-      ...(colorRaw !== undefined ? { color: Number(colorRaw) } : {}),
-      ...(trackSetId && trackId ? { trackRef: { trackSetId, trackId } } : {}),
-    })
-  }
+  const entities: EntityJSON[] = ((entitiesEl?.['mm:entity'] ?? []) as Rec[]).flatMap(entityFromMM)
 
   const relations: RelationJSON[] = []
   const relationsEl = mmDataEl['mm:relations'] as Rec | undefined
@@ -1216,6 +1330,15 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     relations.push({ id, type, source, target })
   }
 
+  const pluginData: Record<string, unknown> = {}
+  const pluginDataEl = mmDataEl['mm:plugin_data'] as Rec | undefined
+  for (const el of ((pluginDataEl?.['mm:plugin'] ?? []) as Rec[])) {
+    const id = ga(el, 'id')
+    if (!id) continue
+    // A blob that does not parse is dropped rather than failing the load.
+    try { pluginData[id] = JSON.parse(gt(el)) } catch { /* unreadable: skip */ }
+  }
+
   return {
     ...base,
     tiers,
@@ -1223,6 +1346,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     annotations: allAnnotations,
     tokens,
     tokenTimes,
+    tokensStored: recoveredTokens.length > 0,
     participants: mmParticipants.length > 0 ? mmParticipants : base.participants,
     patternSchemas,
     patterns,
@@ -1233,6 +1357,7 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     entities,
     artifacts,
     relations,
+    pluginData,
     ...(pitchConfig ? { pitchConfig } : {}),
   }
 }

@@ -68,15 +68,5 @@
 
   .field { display: flex; flex-direction: column; gap: 0.3rem; }
 
-  .optional {
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: normal;
-    color: var(--color-text-muted);
-    font-size: 0.75rem;
-  }
-
-  .err { font-size: 0.75rem; color: var(--color-danger); }
-
-  .field-error { border-color: var(--color-danger) !important; }
+  .err { font-size: var(--font-xs); color: var(--color-danger); }
 </style>

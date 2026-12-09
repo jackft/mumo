@@ -15,6 +15,7 @@ export type { EntityJSON }
 export type { ArtifactJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
+import { GROUNDING_ACT_TYPE, groundingActFields } from './symbolic.js'
 import type { TokenizeOpts } from './tokenize.js'
 export type { TokenizeOpts }
 import type { PMNode } from './utils.js'
@@ -207,9 +208,34 @@ export type SuggestedChange =
   | { type: 'annotation:add';      annotation: Annotation }
   | { type: 'annotation:delete';   annotationId: ID }
   | { type: 'annotation:update';   annotationId: ID; patch: Partial<Omit<Annotation, 'id'>> }
+  /** First-class symbolic edges (provenance, arg:*, uses:*) as reviewable
+   *  changes — a relation suggestion may point at an annotation that itself
+   *  only exists as a pending annotation:add; accepting it cascades. */
+  | { type: 'relation:add';        relation: Relation }
+  | { type: 'relation:delete';     relationId: ID }
+  /** Entities — things in the world, whose props hold their true values —
+   *  as reviewable changes. An update's patch replaces whole fields (a
+   *  `props` patch is the entity's complete new props), like updateEntity. */
+  | { type: 'entity:add';          entity: EntityJSON }
+  | { type: 'entity:update';       entityId: ID; patch: Partial<Omit<EntityJSON, 'id'>> }
+  | { type: 'entity:delete';       entityId: ID }
   | { type: 'pm:replace';          uttId: ID; fromOffset: number; toOffset: number; replacement: string }
   | { type: 'utt:set-participant'; uttId: ID; participant: string }
   | { type: 'utt:set-time';        uttId: ID; startTime: number; endTime: number }
+
+/** Says which annotation another BELONGS TO — cannot exist without — or
+ *  null. One statement, three consequences, all enforced here:
+ *   - removing the owner removes what belongs to it, in the same undo step;
+ *   - accepting a suggested annotation whose owner is still only suggested
+ *     accepts the owner first;
+ *   - rejecting a suggested owner rejects what was suggested to belong to it.
+ *  The annotation may be live or only suggested, so a rule reads what it is
+ *  given, not the store. The built-in rule: a grounding act belongs to the
+ *  proposition it is about. Plugins add their own (`ctx.write.registerOwner`). */
+export type OwnerRule = (annotation: AnnotationJSON) => ID | null | undefined
+
+const groundingActOwner: OwnerRule = annotation =>
+  (annotation.type === GROUNDING_ACT_TYPE ? groundingActFields(annotation.features).target : null)
 
 export interface Suggestion {
   id: ID
@@ -336,6 +362,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private yPatternNotes:      Y.Map<NoteEntry[]>
   private yPatternGroups:     Y.Map<PatternGroup>
   private ySuggestions:     Y.Map<Suggestion>
+  private ownerRules: OwnerRule[] = [groundingActOwner]
   private yBookmarks:           Y.Map<Bookmark>
   private yTokenTimes:      Y.Map<{ start: number | null; end: number | null}>
   // Ordered annotation lists: key = "${tierId}:${parentAnnId ?? ''}", value = Y.Array<annId>
@@ -1004,6 +1031,11 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       updated = { ...updated, features }
     }
     if (updated === ann) return null
+    // A patch that changes nothing must not write: a no-op write still
+    // lands on the undo stack (an Undo that visibly does nothing) and
+    // clears redo. Feature order is preserved by the merge above, so a
+    // structural compare is exact.
+    if (JSON.stringify(updated) === JSON.stringify(ann)) return null
     const oldTier   = ann.features.tierId
     const oldParent = ann.features.parentAnnId
     const newTier   = updated.features.tierId
@@ -1031,16 +1063,63 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   removeAnnotation(id: ID): void {
     if (!this.yAnnotations.get(id)) return
-    // Collect deletion order: leaves first, then ancestors (post-order DFS)
-    const order: ID[] = []
-    const visit = (annId: ID) => {
-      for (const child of this.childrenOf(annId)) visit(child.id)
-      order.push(annId)
-    }
-    visit(id)
+    // Same transaction, so one undo step restores everything that went.
+    const order = this.removedWith(id).reverse()
     this.ydoc.transact(() => {
-      for (const descId of order) this._removeSingle(descId)
+      for (const each of order) this._removeSingle(each)
     }, USER_ORIGIN)
+  }
+
+  // --- Ownership: annotations that cannot exist without another ---
+
+  /** Say which annotation another belongs to (see OwnerRule). Returns a
+   *  function that withdraws the rule. */
+  addOwnerRule(rule: OwnerRule): () => void {
+    this.ownerRules.push(rule)
+    return () => {
+      const index = this.ownerRules.indexOf(rule)
+      if (index !== -1) this.ownerRules.splice(index, 1)
+    }
+  }
+
+  /** The annotation `annotation` belongs to, or null — whether it is live
+   *  or still only suggested. */
+  ownerOf(annotation: AnnotationJSON): ID | null {
+    for (const rule of this.ownerRules) {
+      const owner = rule(annotation)
+      if (owner && owner !== annotation.id) return owner
+    }
+    return null
+  }
+
+  /** Everything that goes when `id` is removed, `id` first: its children
+   *  on dependent tiers and whatever belongs to any of them, all the way
+   *  down. Just `[id]` when it is not a live annotation. */
+  removedWith(id: ID): ID[] {
+    const out = [id]
+    const seen = new Set(out)
+    const take = (other: ID) => { if (!seen.has(other)) { seen.add(other); out.push(other) } }
+    const all = Array.from(this.yAnnotations.values())
+    for (let i = 0; i < out.length; i++) {
+      const current = out[i]!
+      for (const child of this.childrenOf(current)) take(child.id)
+      if (this.ownerRules.length === 0) continue
+      for (const annotation of all) {
+        if (!seen.has(annotation.id) && this.ownerOf(annotation) === current) take(annotation.id)
+      }
+    }
+    return out
+  }
+
+  /** Live grounding acts whose target is one of `targetIds`. */
+  groundingActsAbout(targetIds: ReadonlySet<ID>): Annotation[] {
+    const out: Annotation[] = []
+    for (const ann of this.yAnnotations.values()) {
+      if (ann.type !== GROUNDING_ACT_TYPE || targetIds.has(ann.id)) continue
+      const target = groundingActFields(ann.features).target
+      if (target !== null && targetIds.has(target)) out.push(ann)
+    }
+    return out
   }
 
   private _removeSingle(id: ID): void {
@@ -2089,6 +2168,45 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     if (!s) return
 
     // Cascade: ensure dependencies are accepted first.
+    // A relation endpoint, or the target of an update/delete, may itself be
+    // a PENDING annotation:add/textlet:add or entity:add — accept that first
+    // so the apply never dangles. (Participants always exist live.)
+    const pendingAddFor = (annotationId: ID) => this.allSuggestions().find(x =>
+      (x.change.type === 'annotation:add' || x.change.type === 'textlet:add') &&
+      x.change.annotation.id === annotationId)
+    const pendingEntityAddFor = (entityId: ID) => this.allSuggestions().find(x =>
+      x.change.type === 'entity:add' && x.change.entity.id === entityId)
+    if (s.change.type === 'relation:add') {
+      for (const endpoint of [s.change.relation.source, s.change.relation.target]) {
+        if (!this.getAnnotation(endpoint) && !this.yEntities.has(endpoint)) {
+          const dep = pendingAddFor(endpoint) ?? pendingEntityAddFor(endpoint)
+          if (dep) this.acceptSuggestion(dep.id)
+        }
+      }
+    }
+    if (s.change.type === 'entity:update' || s.change.type === 'entity:delete') {
+      if (!this.yEntities.has(s.change.entityId)) {
+        const dep = pendingEntityAddFor(s.change.entityId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
+    if (s.change.type === 'annotation:update' || s.change.type === 'annotation:delete') {
+      const targetId = s.change.annotationId
+      if (!this.getAnnotation(targetId)) {
+        const dep = pendingAddFor(targetId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
+    // A suggested annotation that belongs to a still-suggested one (a
+    // grounding act about a pending proposition): accept its owner first —
+    // it is meaningless alone.
+    if (s.change.type === 'annotation:add' || s.change.type === 'textlet:add') {
+      const owner = this.ownerOf(s.change.annotation)
+      if (owner !== null && !this.getAnnotation(owner)) {
+        const dep = pendingAddFor(owner)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
     if (s.change.type === 'pattern:fill-slot' || s.change.type === 'pattern:fill-metric') {
       const { patternId } = s.change
       if (!this.yPatterns.get(patternId)) {
@@ -2124,6 +2242,34 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   rejectSuggestion(id: ID): void {
     const s = this.getSuggestion(id)
     if (!s) return
+    // Cascade: rejecting a pending annotation also rejects everything that
+    // depended on it existing — relations touching it, updates/deletes of it.
+    if (s.change.type === 'annotation:add' || s.change.type === 'textlet:add') {
+      const annotationId = s.change.annotation.id
+      for (const dep of this.allSuggestions()) {
+        if (dep.id === id) continue
+        const c = dep.change
+        if ((c.type === 'relation:add' && (c.relation.source === annotationId || c.relation.target === annotationId))
+          || ((c.type === 'annotation:update' || c.type === 'annotation:delete') && c.annotationId === annotationId)
+          // suggested annotations that belong to the rejected (never-lived) one
+          || ((c.type === 'annotation:add' || c.type === 'textlet:add') && this.ownerOf(c.annotation) === annotationId)) {
+          this.rejectSuggestion(dep.id)
+        }
+      }
+    }
+    // Cascade: rejecting a pending entity rejects the links to it and the
+    // edits of it.
+    if (s.change.type === 'entity:add') {
+      const entityId = s.change.entity.id
+      for (const dep of this.allSuggestions()) {
+        if (dep.id === id) continue
+        const c = dep.change
+        if ((c.type === 'relation:add' && (c.relation.source === entityId || c.relation.target === entityId))
+          || ((c.type === 'entity:update' || c.type === 'entity:delete') && c.entityId === entityId)) {
+          this.rejectSuggestion(dep.id)
+        }
+      }
+    }
     // Cascade: rejecting a pattern:add also rejects all dependent fill-slot/fill-metric suggestions.
     if (s.change.type === 'pattern:add') {
       const { patternId } = s.change

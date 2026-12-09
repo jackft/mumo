@@ -85,4 +85,26 @@ describe('setEventArg / currentEventArgs — the multi-slot editing session', ()
     expect(currentEventArgs(store, 'ev1')).toEqual({ obs: a })
     expect(currentEventArgs(store, 'ev2')).toEqual({ obs: b })
   })
+
+  it('in Track changes, setting and correcting an argument only suggests it', () => {
+    const SUGGEST = { suggest: true }
+    const store = new AnnotationStore()
+    store.addAnnotation('press', [], {}, 'ev1')
+    const seven = store.addEntity('button', '7')
+    const eight = store.addEntity('button', '8')
+    setEventArg(store, 'ev1', 'button', seven.id)            // live, before tracking
+
+    setEventArg(store, 'ev1', 'button', eight.id, SUGGEST)
+    expect(currentEventArgs(store, 'ev1')).toEqual({ button: seven })           // document untouched
+    expect(currentEventArgs(store, 'ev1', SUGGEST)).toEqual({ button: eight })  // what review would give
+    expect(store.allSuggestions().map(s => s.change.type).sort()).toEqual(['relation:add', 'relation:delete'])
+
+    setEventArg(store, 'ev1', 'button', seven.id, SUGGEST)   // changed their mind: back to the live link
+    expect(currentEventArgs(store, 'ev1', SUGGEST)).toEqual({ button: seven })
+    expect(store.allSuggestions()).toEqual([])                // nothing left to review
+
+    setEventArg(store, 'ev1', 'button', eight.id, SUGGEST)
+    for (const s of store.allSuggestions()) store.acceptSuggestion(s.id)
+    expect(currentEventArgs(store, 'ev1')).toEqual({ button: eight })
+  })
 })

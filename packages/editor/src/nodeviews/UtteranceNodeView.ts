@@ -15,7 +15,14 @@ import { registerRepresentationView, unregisterRepresentationView } from '../rep
 import { RepresentationLayer } from './RepresentationLayer.js'
 import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './RepresentationLayer.js'
 import type { TokenStore } from '@mumo/core'
-import { newId } from '@mumo/core'
+
+/** An entry in the menu for a selected span of text. */
+export interface SelectionMenuEntry {
+  id: string
+  title: string
+  /** Run with the selected range (document positions). Nothing is written. */
+  run(selection: { from: number; to: number; utteranceId: string | null }): void
+}
 
 // Module-level singleton so at most one context menu is open at a time.
 let _activeContextMenu: HTMLElement | null = null
@@ -47,7 +54,7 @@ export class UtteranceNodeView implements NodeView {
   private onLinkEntity: ((clientX: number, clientY: number) => void) | undefined
   private resolveMention: ResolveMention | undefined
   private renderEntityWidget: RenderEntityWidget | undefined
-  private onRepresentationCreated: ((markId: string) => void) | undefined
+  private getSelectionMenuItems: (() => SelectionMenuEntry[]) | undefined
   private renderTermPreview: RenderTermPreview | undefined
   private _prosody: ProsodyLayer | null = null
   private _representation: RepresentationLayer | null = null
@@ -75,7 +82,7 @@ export class UtteranceNodeView implements NodeView {
     onLinkEntity?: (clientX: number, clientY: number) => void,
     resolveMention?: ResolveMention,
     renderEntityWidget?: RenderEntityWidget,
-    onRepresentationCreated?: (markId: string) => void,
+    getSelectionMenuItems?: () => SelectionMenuEntry[],
     renderTermPreview?: RenderTermPreview,
   ) {
     this.node = node
@@ -88,7 +95,7 @@ export class UtteranceNodeView implements NodeView {
     this.getAudioChannels = getAudioChannels
     this.getParticipantChannel = getParticipantChannel
     this.onLinkEntity = onLinkEntity
-    this.onRepresentationCreated = onRepresentationCreated
+    this.getSelectionMenuItems = getSelectionMenuItems
     this.resolveMention = resolveMention
     this.renderEntityWidget = renderEntityWidget
     this.renderTermPreview = renderTermPreview
@@ -181,7 +188,7 @@ export class UtteranceNodeView implements NodeView {
     // Right-click's own mousedown default action collapses whatever text
     // selection is active (confirmed empirically — it is NOT preserved the
     // way a left-click outside a selection would be), which would otherwise
-    // destroy the span "Add representation…" needs before 'contextmenu'
+    // destroy the span a selection-menu entry needs before 'contextmenu'
     // (fired after mousedown+mouseup) even runs. Suppress that default.
     this.dom.addEventListener('mousedown', (e) => {
       if (e.button === 2) e.preventDefault()
@@ -475,7 +482,7 @@ export class UtteranceNodeView implements NodeView {
 
     const menu = document.createElement('div')
     menu.className = 'utt-ctx-menu'
-    menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:var(--z-context-menu, 9000)`
+    menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:var(--z-context-menu)`
 
     if (this.onLinkEntity && this._canLinkEntity(x, y)) {
       const linkBtn = document.createElement('button')
@@ -493,23 +500,26 @@ export class UtteranceNodeView implements NodeView {
       menu.appendChild(linkSep)
     }
 
-    // A representation needs an actual selected span to attest it —
-    // unlike Link Entity, no existing-textlet fallback (a calculus claim
-    // is about what was SAID, not whatever's already annotated there).
-    if (this.onRepresentationCreated && !this.view.state.selection.empty) {
-      const reprBtn = document.createElement('button')
-      reprBtn.className = 'utt-ctx-item'
-      reprBtn.textContent = 'Add representation…'
-      reprBtn.addEventListener('mousedown', (e) => {
+    // Entries the host adds for a selected span (plugins register them).
+    // They need an actual selection — unlike Link Entity, there is no
+    // existing-textlet fallback.
+    const selectionItems = this.view.state.selection.empty ? [] : (this.getSelectionMenuItems?.() ?? [])
+    for (const item of selectionItems) {
+      const button = document.createElement('button')
+      button.className = 'utt-ctx-item'
+      button.textContent = item.title
+      button.addEventListener('mousedown', (e) => {
         e.preventDefault()
         _closeActiveContextMenu()
-        this._addRepresentation()
+        const { from, to } = this.view.state.selection
+        if (from !== to) item.run({ from, to, utteranceId: (this.node.attrs['id'] as string | undefined) ?? null })
       })
-      menu.appendChild(reprBtn)
-
-      const reprSep = document.createElement('div')
-      reprSep.className = 'utt-ctx-sep'
-      menu.appendChild(reprSep)
+      menu.appendChild(button)
+    }
+    if (selectionItems.length > 0) {
+      const separator = document.createElement('div')
+      separator.className = 'utt-ctx-sep'
+      menu.appendChild(separator)
     }
 
     const header = document.createElement('div')
@@ -576,7 +586,7 @@ export class UtteranceNodeView implements NodeView {
 
       const submenu = document.createElement('div')
       submenu.className = 'utt-ctx-menu utt-ctx-submenu'
-      submenu.style.cssText = 'position:fixed;z-index:calc(var(--z-context-menu, 9000) + 1);display:none'
+      submenu.style.cssText = 'position:fixed;z-index:calc(var(--z-context-menu) + 1);display:none'
 
       // Options: "Participant default" (clears the override) + one per channel.
       const participant = (this.node.attrs.participant as string | null) ?? ''
@@ -647,23 +657,6 @@ export class UtteranceNodeView implements NodeView {
     const pos = this.getPos()
     if (pos === undefined) return
     this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, intonation: on }))
-  }
-
-  /** "Add representation…" — stamps an 'annotation' mark over the current
-   *  selection directly (no host round-trip needed to create it, unlike
-   *  Link Entity: a representation's mark carries no meaning on its own
-   *  until a term is committed, so there's nothing for the host to decide
-   *  here), then hands off to the host — authoring happens in the Notebook
-   *  panel now, not inline (RepresentationLayer is display-only), so the
-   *  host is responsible for opening/focusing that editor there. */
-  private _addRepresentation(): void {
-    const { from, to } = this.view.state.selection
-    if (from === to) return
-    const markType = this.view.state.schema.marks['annotation']
-    if (!markType) return
-    const markId = newId()
-    this.view.dispatch(this.view.state.tr.addMark(from, to, markType.create({ id: markId })))
-    this.onRepresentationCreated?.(markId)
   }
 
   /** Pick the audio channel for this block's contour (null = participant default). Also turns it on. */

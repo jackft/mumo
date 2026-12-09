@@ -1,6 +1,6 @@
 import type { DocumentJSON } from '@mumo/core'
+import type { MumoPlugin } from '@mumo/plugin-api'
 import type { SnapPlugin } from '@mumo/timeline'
-import type { SignalPlugin } from '@mumo/media-player'
 
 export type { DocumentJSON }
 
@@ -35,11 +35,6 @@ export interface EmbedFeatures {
   fileOpen?: boolean
 }
 
-/** A plugin passed via EmbedConfig.plugins. */
-export type mumoPlugin =
-  | ({ kind: 'signal' } & SignalPlugin)
-  | ({ kind: 'snap'   } & SnapPlugin)
-
 export interface EmbedConfig {
   /** URL for the app icon shown in the menu bar. Default: '/mumo.svg' */
   appIconUrl?: string
@@ -52,11 +47,18 @@ export interface EmbedConfig {
   features?: EmbedFeatures
 
   /**
-   * Plugins to register.
-   * 'snap'   plugins extend timeline cursor snapping (main thread).
-   * 'signal' plugins run in the media worker (audio analysis).
+   * Timeline snap plugins: extra targets the timeline cursor snaps to
+   * (beyond the built-in audio and annotation snapping).
    */
-  plugins?: mumoPlugin[]
+  snapPlugins?: SnapPlugin[]
+
+  /**
+   * Document plugins (the @mumo/plugin-api contract: state lanes, panels,
+   * commands, code-defined state machines) to activate alongside the
+   * built-in ones. Documents never carry code, so a page that shows a
+   * document needing a plugin provides it here.
+   */
+  documentPlugins?: MumoPlugin[]
 
   /**
    * URL of the mumo.worker.js file for media analysis (waveform, spectrogram).

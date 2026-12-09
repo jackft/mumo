@@ -62,17 +62,6 @@ export interface TickMark {
   minPxPerSec?: number  // hide when viewport zoom is below this threshold
 }
 
-// Motion curves
-// Per-track dx/dy/velocity data rendered as inline curves inside lane bars.
-
-export interface MotionCurve {
-  laneId:   string
-  times:    Float32Array  // seconds, sorted ascending
-  dx:       Float32Array  // per-frame normalised delta-x (signed)
-  dy:       Float32Array  // per-frame normalised delta-y (signed)
-  velocity: Float32Array  // per-frame magnitude (always >= 0)
-}
-
 // Signal channels
 // Rows displayed above the utterance lanes for time-aligned signal data.
 

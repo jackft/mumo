@@ -195,6 +195,6 @@ export class OrientationStore {
 
   onChange(cb: () => void): () => void {
     this.y.observe(cb)
-    return () => this.y.unobserve(cb)
+    return () => { this.y.unobserve(cb); }
   }
 }

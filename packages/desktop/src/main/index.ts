@@ -1,12 +1,13 @@
-import { app, BrowserWindow, ipcMain, dialog, protocol, Menu } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, protocol, Menu, nativeTheme } from 'electron'
 import { execFile as _execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createHash } from 'node:crypto'
 import type { MenuItemConstructorOptions } from 'electron'
-import { NATIVE_MENU_TEMPLATE } from '../../../mumo/src/nativeMenu.js'
-import type { NativeMenuItem } from '../../../mumo/src/nativeMenu.js'
+import { NATIVE_MENU_TEMPLATE } from '@mumo/mumo/nativeMenu'
+import type { NativeMenuItem } from '@mumo/mumo/nativeMenu'
 import { promises as fsPromises, constants as fsConstants, createWriteStream, createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
-import { join, extname, basename, resolve } from 'node:path'
+import { join, extname, basename, resolve, dirname } from 'node:path'
 
 // Crash logging
 // Write to a log file before app is fully ready (userData not available yet),
@@ -22,10 +23,13 @@ function log(...args: unknown[]): void {
 
 process.on('uncaughtException', (err) => { log('uncaughtException', err); app.exit(1) })
 process.on('unhandledRejection', (reason) => { log('unhandledRejection', reason instanceof Error ? reason : String(reason)) })
-import { initDb, getDb, addFolder, removeFolder, getFolders, getFolderDocuments, search, searchUtterances, searchUtterancesComposite, searchUtteranceSequences, searchPatterns, searchAnnotations, searchAnnotationsComposite, searchTierOverlaps, createCollection, listCollections, deleteCollection, addCollectionItem, listCollectionItems, removeCollectionItem, getAllParticipantLabels, getAllSpeakers, getAllSchemaNames, getAllTierNames, getAllCodeValues, getMetricFacets, getSlotNames, upsertSavedQuery, listSavedQueries, deleteSavedQuery } from './collection-db.js'
-import type { CollectionQuery, CompositeUttQuery, CompositeAnnQuery, SequenceQuery, TierOverlapQuery } from './collection-db.js'
+import { initDb, getDb, addFolder, removeFolder, getFolders, getFolderDocuments, search, searchUtterances, searchUtterancesComposite, searchUtteranceSequences, searchPatterns, searchAnnotations, searchAnnotationsComposite, searchTierOverlaps, createCollection, listCollections, deleteCollection, addCollectionItem, listCollectionItems, removeCollectionItem, getAllParticipantLabels, getAllSpeakers, getParticipantFacets, getAllSchemaNames, getAllTierNames, getAllCodeValues, getMetricFacets, getSlotNames, upsertSavedQuery, listSavedQueries, deleteSavedQuery } from './collection-db.js'
+import type { CollectionQuery, CompositeUttQuery, CompositeAnnQuery, SequenceQuery, TierOverlapQuery } from '@mumo/mumo/collectionTypes'
+import { DESKTOP_CHANNELS, MENU_ACTION_CHANNEL } from '@mumo/mumo/desktopApi'
+import type { DesktopAPI, DesktopRequest, NewCollectionItem, RecoveryInfo } from '@mumo/mumo/desktopApi'
 import { resolvePermalinkDoc, resolvePermalinkTime } from './collection-db.js'
 import { parsePermalink } from '@mumo/core'
+import { failingModuleSource, moduleShimSource, rewritePluginImports } from '@mumo/plugin-host/modules'
 import { syncFolders } from './collection-sync.js'
 
 // registerSchemesAsPrivileged may only be called ONCE — a second call
@@ -51,6 +55,14 @@ function getIconPath(): string {
 }
 
 
+/** Title bar overlay colours — the theme's menubar background and text
+ *  (--color-menubar-bg / --color-text-1 in packages/theme/src/tokens.css). */
+const TITLE_BAR = {
+  light: { color: '#ffffff', symbolColor: '#222222' },
+  dark: { color: '#323233', symbolColor: '#cccccc' },
+} as const
+let titleBarTheme: 'light' | 'dark' = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+
 function createWindow(): BrowserWindow {
   const isMac = process.platform === 'darwin'
   const win = new BrowserWindow({
@@ -58,14 +70,19 @@ function createWindow(): BrowserWindow {
     height: 900,
     icon: getIconPath(),
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    ...(isMac ? {} : { titleBarOverlay: { color: '#ffffff', symbolColor: '#333333', height: 38 } }),
+    ...(isMac ? {} : { titleBarOverlay: { ...TITLE_BAR[titleBarTheme], height: 38 } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // Electron's default since v20, stated so it cannot lapse silently:
+      // the renderer (which runs user plugins) gets no Node or OS access
+      // except through the preload bridge.
+      sandbox: true,
     },
   })
   if (!isMac) win.setMenuBarVisibility(false)
+  guardUnsavedWork(win)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     // [PERF] temporary: mirror renderer [PERF] logs to the terminal for easy copy/paste
@@ -145,7 +162,7 @@ app.whenReady().then(() => {
   // Seed the plugin allowlist from the persisted registry — plugins the
   // user added in earlier sessions load again without any prompt.
   void fsPromises.readFile(join(app.getPath('userData'), 'prefs.json'), 'utf-8')
-    .then(text => refreshPluginAllowlist(JSON.parse(text)))
+    .then(text => { refreshPluginAllowlist(JSON.parse(text)); })
     .catch(() => { /* no prefs yet — allowlist stays empty */ })
   setupApplicationMenu()
 
@@ -249,30 +266,66 @@ function refreshPluginAllowlist(prefs: unknown): void {
   const entries = (prefs as { plugins?: Array<{ path?: string }> } | null)?.plugins
   if (!Array.isArray(entries)) return
   for (const e of entries) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- parsed prefs JSON: an entry may not match its type
     if (typeof e?.path === 'string') registeredPluginPaths.add(resolve(e.path))
   }
 }
 
+/** Answer one DesktopAPI request. Arguments and result are checked against
+ *  the interface the renderer calls through, so a handler that drifts from
+ *  it does not compile. */
+function handle<K extends DesktopRequest>(
+  method: K,
+  fn: (...args: Parameters<DesktopAPI[K]>) => ReturnType<DesktopAPI[K]> | Awaited<ReturnType<DesktopAPI[K]>>,
+): void {
+  ipcMain.handle(DESKTOP_CHANNELS[method], (_event, ...args: unknown[]) => fn(...(args as Parameters<DesktopAPI[K]>)))
+}
+
+/** The modules plugins may import and their export names, as the renderer
+ *  reported them (plugins:set-modules). A plugin's `import … from
+ *  '@mumo/core'` is rewritten to plugin://runtime/<specifier>, which serves
+ *  a shim re-exporting the renderer's own module — see
+ *  @mumo/plugin-host's pluginModules.ts. */
+let pluginModuleExports: Record<string, string[]> = {}
+const RUNTIME_HOST = 'runtime'
+const runtimeUrlFor = (specifier: string): string => `plugin://${RUNTIME_HOST}/${encodeURIComponent(specifier)}`
+
+function scriptResponse(body: string): Response {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      // Strict MIME checking applies to module scripts; ACAO * because
+      // module fetches are CORS-mode and the file:// page's serialized
+      // Origin is null. no-store so Reload (?v= bust) always re-reads.
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    },
+  })
+}
+
 async function handlePluginRequest(request: Request): Promise<Response> {
   const url = new URL(request.url)
+  if (url.hostname === RUNTIME_HOST) {
+    const specifier = decodeURIComponent(url.pathname.slice(1))
+    const names = pluginModuleExports[specifier]
+    return names ? scriptResponse(moduleShimSource(specifier, names)) : new Response('no such plugin module', { status: 404 })
+  }
   const rawPath = decodeURIComponent(url.pathname)
   const filePath = /^\/[A-Za-z]:/.test(rawPath) ? rawPath.slice(1) : rawPath
   if (!registeredPluginPaths.has(resolve(filePath))) {
     return new Response('plugin path not registered', { status: 403 })
   }
   try {
-    const body = await fsPromises.readFile(filePath)
-    return new Response(body, {
-      status: 200,
-      headers: {
-        // Strict MIME checking applies to module scripts; ACAO * because
-        // module fetches are CORS-mode and the file:// page's serialized
-        // Origin is null. no-store so Reload (?v= bust) always re-reads.
-        'Content-Type': 'text/javascript; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-store',
-      },
-    })
+    const source = await fsPromises.readFile(filePath, 'utf-8')
+    const offered = Object.keys(pluginModuleExports)
+    try {
+      return scriptResponse(rewritePluginImports(source, specifier => specifier in pluginModuleExports ? runtimeUrlFor(specifier) : null, offered))
+    } catch (err) {
+      // An import the plugin cannot have: answer with a module that throws
+      // the explanation, so it reaches the Plugins dialog through import().
+      return scriptResponse(failingModuleSource((err as Error).message))
+    }
   } catch {
     return new Response('Not found', { status: 404 })
   }
@@ -281,27 +334,38 @@ async function handlePluginRequest(request: Request): Promise<Response> {
 /** Environment level: read a project directory's mumo.plugins.json (next to
  *  the opened document). Scanning does NOT allowlist anything — the renderer
  *  asks the user to trust the directory first, then calls plugins:allow-env. */
-ipcMain.handle('plugins:scan-env', async (_, dirPath: string) => {
+handle('pluginsScanEnv', async (dirPath: string) => {
   try {
     const manifestPath = join(dirPath, 'mumo.plugins.json')
     const text = await fsPromises.readFile(manifestPath, 'utf-8')
     const manifest = JSON.parse(text) as { plugins?: Array<{ name?: string; file?: string }> }
     if (!Array.isArray(manifest.plugins)) return []
-    return manifest.plugins
+    const listed = manifest.plugins
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- parsed manifest JSON: an entry may not match its type
       .filter(p => typeof p?.file === 'string')
       .map(p => ({ name: p.name ?? basename(p.file!), path: resolve(dirPath, p.file!) }))
+    return await Promise.all(listed.map(async plugin => ({
+      ...plugin,
+      hash: await fsPromises.readFile(plugin.path).then(content => createHash('sha256').update(content).digest('hex'), () => ''),
+    })))
   } catch { return [] }
 })
 
-ipcMain.handle('plugins:allow-env', (_, paths: string[]) => {
+handle('pluginsAllowEnv', (paths: string[]) => {
   for (const p of paths) {
     if (typeof p === 'string') registeredPluginPaths.add(resolve(p))
   }
 })
 
-ipcMain.handle('new-window', () => { createWindow() })
+handle('pluginsSetModules', (exportNames: Record<string, string[]>) => {
+  pluginModuleExports = Object.fromEntries(Object.entries(exportNames)
+    .filter(([, names]) => Array.isArray(names))
+    .map(([specifier, names]) => [specifier, names.filter(name => typeof name === 'string')]))
+})
 
-ipcMain.handle('open-text-file', async (_, extensions: string[], label?: string) => {
+handle('newWindow', () => { createWindow() })
+
+handle('openTextFile', async (extensions: string[], label?: string) => {
   const { filePaths } = await dialog.showOpenDialog({
     filters: [
       { name: label ?? 'Files', extensions },
@@ -314,7 +378,7 @@ ipcMain.handle('open-text-file', async (_, extensions: string[], label?: string)
   return { text, path: filePaths[0], name: basename(filePaths[0]) }
 })
 
-ipcMain.handle('open-binary-file', async (_, extensions: string[], label?: string) => {
+handle('openBinaryFile', async (extensions: string[], label?: string) => {
   const { filePaths } = await dialog.showOpenDialog({
     filters: [
       { name: label ?? 'Files', extensions },
@@ -326,11 +390,11 @@ ipcMain.handle('open-binary-file', async (_, extensions: string[], label?: strin
   return { path: filePaths[0], name: basename(filePaths[0]) }
 })
 
-ipcMain.handle('read-file-bytes', async (_, filePath: string) => {
+handle('readFileAsBytes', async (filePath: string) => {
   return fsPromises.readFile(filePath)
 })
 
-ipcMain.handle('file-exists', async (_, filePath: string) => {
+handle('fileExists', async (filePath: string) => {
   try {
     await fsPromises.access(filePath, fsConstants.F_OK)
     return true
@@ -339,16 +403,114 @@ ipcMain.handle('file-exists', async (_, filePath: string) => {
   }
 })
 
-ipcMain.handle('show-save-dialog', async (_, defaultName: string) => {
+handle('showSaveDialog', async (defaultName: string) => {
   const { filePath } = await dialog.showSaveDialog({
     defaultPath: defaultName,
     filters: [{ name: 'mumo files', extensions: ['mumo'] }],
   })
-  return (filePath as string | undefined) ?? null
+  return filePath || null
 })
 
-ipcMain.handle('save-file', async (_, filePath: string, data: Uint8Array) => {
-  await fsPromises.writeFile(filePath, Buffer.from(data))
+/** Write a file so that it is either the old content or the new, never a
+ *  half-written mix: a crash or a full disk mid-save must not destroy the
+ *  document that was there. */
+async function writeFileAtomic(filePath: string, data: Uint8Array): Promise<void> {
+  const partial = join(dirname(filePath), `.${basename(filePath)}.${process.pid}.partial`)
+  try {
+    await fsPromises.writeFile(partial, Buffer.from(data))
+    await fsPromises.rename(partial, filePath)
+  } catch (err) {
+    await fsPromises.rm(partial, { force: true })
+    throw err
+  }
+}
+
+handle('saveFile', async (filePath: string, data: Uint8Array) => {
+  await writeFileAtomic(filePath, data)
+})
+
+// -- Unsaved work ------------------------------------------------------------
+
+/** Windows (by webContents id) whose document has unsaved changes. */
+const unsavedWindows = new Set<number>()
+
+/** A window with unsaved changes does not close: its page is asked first
+ *  (Save / Don't save / Cancel) and closes the window itself when done. */
+function guardUnsavedWork(win: BrowserWindow): void {
+  const id = win.webContents.id
+  win.on('close', event => {
+    if (!unsavedWindows.has(id)) return
+    event.preventDefault()
+    win.webContents.send(MENU_ACTION_CHANNEL, 'window:close-requested')
+  })
+  win.on('closed', () => { unsavedWindows.delete(id) })
+}
+
+ipcMain.handle(DESKTOP_CHANNELS.setUnsaved, (event, unsaved: boolean) => {
+  if (unsaved) unsavedWindows.add(event.sender.id)
+  else unsavedWindows.delete(event.sender.id)
+})
+
+ipcMain.handle(DESKTOP_CHANNELS.closeWindow, event => {
+  unsavedWindows.delete(event.sender.id)
+  BrowserWindow.fromWebContents(event.sender)?.close()
+})
+
+// Recovery copies: <userData>/recovery/<id>.mumo with <id>.json beside it.
+// A copy written by a window of THIS run belongs to that window; anything
+// else found in the folder was left by a run that ended badly.
+const recoveryDir = (): string => join(app.getPath('userData'), 'recovery')
+const ownedRecoveryIds = new Set<string>()
+const RECOVERY_ID = /^[0-9a-f-]{36}$/i
+function recoveryPath(id: string, ext: 'mumo' | 'json'): string {
+  if (!RECOVERY_ID.test(id)) throw new Error('bad recovery id')
+  return join(recoveryDir(), `${id}.${ext}`)
+}
+
+handle('recoveryWrite', async (info: RecoveryInfo, bytes: Uint8Array) => {
+  await fsPromises.mkdir(recoveryDir(), { recursive: true })
+  ownedRecoveryIds.add(info.id)
+  await writeFileAtomic(recoveryPath(info.id, 'mumo'), bytes)
+  await writeFileAtomic(recoveryPath(info.id, 'json'), Buffer.from(JSON.stringify(info)))
+})
+
+handle('recoveryClear', async (id: string) => {
+  await fsPromises.rm(recoveryPath(id, 'json'), { force: true })
+  await fsPromises.rm(recoveryPath(id, 'mumo'), { force: true })
+})
+
+handle('recoveryOrphans', async () => {
+  let names: string[]
+  try { names = await fsPromises.readdir(recoveryDir()) } catch { return [] }
+  const found: RecoveryInfo[] = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const id = name.slice(0, -'.json'.length)
+    if (!RECOVERY_ID.test(id) || ownedRecoveryIds.has(id)) continue
+    try {
+      const info = JSON.parse(await fsPromises.readFile(join(recoveryDir(), name), 'utf-8')) as Partial<RecoveryInfo>
+      found.push({
+        id,
+        filename: typeof info.filename === 'string' ? info.filename : null,
+        filePath: typeof info.filePath === 'string' ? info.filePath : null,
+        writtenAt: typeof info.writtenAt === 'number' ? info.writtenAt : 0,
+      })
+    } catch { /* an unreadable description: not offered */ }
+  }
+  return found.sort((a, b) => b.writtenAt - a.writtenAt)
+})
+
+handle('recoveryTake', async (id: string) => {
+  // Removing the description first is the claim: whichever window removes
+  // it gets the copy, and a second window asking finds nothing.
+  try { await fsPromises.unlink(recoveryPath(id, 'json')) } catch { return null }
+  try {
+    return await fsPromises.readFile(recoveryPath(id, 'mumo'))
+  } catch {
+    return null
+  } finally {
+    await fsPromises.rm(recoveryPath(id, 'mumo'), { force: true })
+  }
 })
 
 function mimeFor(filePath: string): string {
@@ -429,18 +591,25 @@ async function listSystemFonts(): Promise<SystemFonts> {
   return { defaults, system }
 }
 
-ipcMain.handle('list-system-fonts', () => listSystemFonts())
+handle('listSystemFonts', () => listSystemFonts())
 
 // --- User preferences (persistent across sessions) ---
 
-ipcMain.handle('read-prefs', async () => {
+handle('readPrefs', async () => {
   try {
     const text = await fsPromises.readFile(join(app.getPath('userData'), 'prefs.json'), 'utf-8')
-    return JSON.parse(text) as unknown
+    const prefs: unknown = JSON.parse(text)
+    return prefs !== null && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs as Record<string, unknown> : {}
   } catch { return {} }
 })
 
-ipcMain.handle('write-prefs', async (_, prefs: unknown) => {
+handle('setTitleBarTheme', (theme) => {
+  titleBarTheme = theme === 'dark' ? 'dark' : 'light'
+  if (process.platform === 'darwin') return
+  for (const win of BrowserWindow.getAllWindows()) win.setTitleBarOverlay(TITLE_BAR[titleBarTheme])
+})
+
+handle('writePrefs', async (prefs: unknown) => {
   // Allowlist first (synchronous, in-memory) so a just-registered plugin's
   // import can never race the disk write.
   refreshPluginAllowlist(prefs)
@@ -449,67 +618,68 @@ ipcMain.handle('write-prefs', async (_, prefs: unknown) => {
 
 // --- Collection ---
 
-ipcMain.handle('collection:get-folders', () => getFolders(getDb()))
+handle('collectionGetFolders', () => getFolders(getDb()))
 
-ipcMain.handle('collection:add-folder', async () => {
+handle('collectionAddFolder', async () => {
   const { filePaths } = await dialog.showOpenDialog({ properties: ['openDirectory'] })
   if (!filePaths[0]) return null
   addFolder(getDb(), filePaths[0])
   return filePaths[0]
 })
 
-ipcMain.handle('collection:remove-folder', (_, path: string) => {
+handle('collectionRemoveFolder', (path: string) => {
   removeFolder(getDb(), path)
 })
 
-ipcMain.handle('collection:sync', async (_, folders?: string[]) => {
+handle('collectionSync', async (folders?: string[]) => {
   return syncFolders(getDb(), folders)
 })
 
-ipcMain.handle('collection:search', (_, q: CollectionQuery) => {
+handle('collectionSearch', (q: CollectionQuery) => {
   return search(getDb(), q)
 })
 
-ipcMain.handle('collection:search-utterances', (_, q: CollectionQuery) => {
+handle('collectionSearchUtterances', (q: CollectionQuery) => {
   return searchUtterances(getDb(), q)
 })
 
-ipcMain.handle('collection:search-patterns', (_, q: CollectionQuery) => {
+handle('collectionSearchPatterns', (q: CollectionQuery) => {
   return searchPatterns(getDb(), q)
 })
 
-ipcMain.handle('collection:search-sequences', (_, q: SequenceQuery) => {
+handle('collectionSearchSequences', (q: SequenceQuery) => {
   return searchUtteranceSequences(getDb(), q)
 })
 
-ipcMain.handle('collection:search-utterances-composite', (_, q: CompositeUttQuery) => {
+handle('collectionSearchUtterancesComposite', (q: CompositeUttQuery) => {
   return searchUtterancesComposite(getDb(), q)
 })
 
-ipcMain.handle('collection:search-annotations', (_, q: CollectionQuery) => {
+handle('collectionSearchAnnotations', (q: CollectionQuery) => {
   return searchAnnotations(getDb(), q)
 })
 
-ipcMain.handle('collection:search-tier-overlaps', (_, q: TierOverlapQuery) => {
+handle('collectionSearchTierOverlaps', (q: TierOverlapQuery) => {
   return searchTierOverlaps(getDb(), q)
 })
 
-ipcMain.handle('collection:get-tier-names', () => getAllTierNames(getDb()))
+handle('collectionGetTierNames', () => getAllTierNames(getDb()))
 
-ipcMain.handle('collection:get-metric-facets', (_, schemaName: string) => getMetricFacets(getDb(), schemaName))
-ipcMain.handle('collection:get-slot-names', (_, schemaName?: string) => getSlotNames(getDb(), schemaName))
+handle('collectionGetMetricFacets', (schemaName: string) => getMetricFacets(getDb(), schemaName))
+handle('collectionGetSlotNames', (schemaName?: string) => getSlotNames(getDb(), schemaName))
 
-ipcMain.handle('collection:saved-queries-list', () => listSavedQueries(getDb()))
-ipcMain.handle('collection:saved-queries-save', (_, name: string, queryJson: string) => { upsertSavedQuery(getDb(), name, queryJson) })
-ipcMain.handle('collection:saved-queries-delete', (_, id: number) => { deleteSavedQuery(getDb(), id) })
+handle('collectionSavedQueriesList', () => listSavedQueries(getDb()))
+handle('collectionSavedQueriesSave', (name: string, queryJson: string) => { upsertSavedQuery(getDb(), name, queryJson) })
+handle('collectionSavedQueriesDelete', (id: number) => { deleteSavedQuery(getDb(), id) })
 
-ipcMain.handle('collection:get-folder-documents', () => getFolderDocuments(getDb()))
-ipcMain.handle('collection:get-participants', () => getAllParticipantLabels(getDb()))
-ipcMain.handle('collection:get-speakers', () => getAllSpeakers(getDb()))
-ipcMain.handle('collection:get-schema-names', () => getAllSchemaNames(getDb()))
-ipcMain.handle('collection:get-codes', () => getAllCodeValues(getDb()))
+handle('collectionGetFolderDocuments', () => getFolderDocuments(getDb()))
+handle('collectionGetParticipants', () => getAllParticipantLabels(getDb()))
+handle('collectionGetSpeakers', () => getAllSpeakers(getDb()))
+handle('collectionGetParticipantFacets', () => getParticipantFacets(getDb()))
+handle('collectionGetSchemaNames', () => getAllSchemaNames(getDb()))
+handle('collectionGetCodes', () => getAllCodeValues(getDb()))
 
-ipcMain.handle('collection:open-bookmark', (_, filePath: string, bmId: string) => {
+handle('collectionOpenBookmark', (filePath: string, bmId: string) => {
   // Focus existing window with this file, or open a new one
   const allWindows = BrowserWindow.getAllWindows()
   for (const win of allWindows) {
@@ -541,25 +711,25 @@ function openDocAtTime(filePath: string, timeS: number): void {
   })
 }
 
-ipcMain.handle('collection:open-at-time', (_, filePath: string, timeS: number) => {
+handle('collectionOpenAtTime', (filePath: string, timeS: number) => {
   openDocAtTime(filePath, timeS)
 })
 
-ipcMain.handle('collection:search-annotations-composite', (_, q: CompositeAnnQuery) => {
+handle('collectionSearchAnnotationsComposite', (q: CompositeAnnQuery) => {
   return searchAnnotationsComposite(getDb(), q)
 })
 
 // Curated collections
-ipcMain.handle('collection:sets-list', () => listCollections(getDb()))
-ipcMain.handle('collection:sets-create', (_, name: string) => createCollection(getDb(), name))
-ipcMain.handle('collection:sets-delete', (_, id: number) => { deleteCollection(getDb(), id) })
-ipcMain.handle('collection:sets-add-item', (_, collectionId: number, item: { kind: string; docPath: string; refId?: string | null; startS?: number | null; endS?: number | null; label?: string | null; note?: string | null }) => {
+handle('collectionSetsList', () => listCollections(getDb()))
+handle('collectionSetsCreate', (name: string) => createCollection(getDb(), name))
+handle('collectionSetsDelete', (id: number) => { deleteCollection(getDb(), id) })
+handle('collectionSetsAddItem', (collectionId: number, item: NewCollectionItem) => {
   addCollectionItem(getDb(), collectionId, item)
 })
-ipcMain.handle('collection:sets-items', (_, collectionId: number) => listCollectionItems(getDb(), collectionId))
-ipcMain.handle('collection:sets-remove-item', (_, itemId: number) => { removeCollectionItem(getDb(), itemId) })
+handle('collectionSetsItems', (collectionId: number) => listCollectionItems(getDb(), collectionId))
+handle('collectionSetsRemoveItem', (itemId: number) => { removeCollectionItem(getDb(), itemId) })
 
-ipcMain.handle('collection:open-permalink', (_, link: string) => handlePermalink(link))
+handle('collectionOpenPermalink', (link: string) => handlePermalink(link))
 
 // Permalinks
 // Scheme-agnostic main part (see @mumo/core permalink.ts):

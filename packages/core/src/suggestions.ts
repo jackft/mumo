@@ -57,8 +57,31 @@ export function applySuggestedChange(store: AnnotationStore, change: SuggestedCh
   case 'annotation:delete':
       store.removeAnnotation(change.annotationId)
       break
+  case 'relation:add': {
+      const r = change.relation
+      // Idempotent under concurrent accepts: an identical live edge wins.
+      const duplicate = store.allRelations().some(existing =>
+        existing.type === r.type && existing.source === r.source && existing.target === r.target)
+      if (!duplicate) store.addRelation(r.type, r.source, r.target, r.id)
+      break
+    }
+  case 'relation:delete':
+      store.removeRelation(change.relationId)
+      break
   case 'annotation:update':
       store.updateAnnotation(change.annotationId, change.patch)
+      break
+  case 'entity:add': {
+      // Idempotent under concurrent accepts: the entity that is there wins.
+      const { id, type, name, ...rest } = change.entity
+      if (!store.getEntity(id)) store.addEntity(type, name, rest, id)
+      break
+    }
+  case 'entity:update':
+      store.updateEntity(change.entityId, change.patch)
+      break
+  case 'entity:delete':
+      store.removeEntity(change.entityId)
       break
   case 'pm:replace':
   case 'utt:set-participant':

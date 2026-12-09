@@ -31,7 +31,7 @@
 
   <div class="dlg-actions">
     <button onclick={onclose}>Cancel</button>
-    <button class="confirm-btn"
+    <button class="primary"
       onclick={() => onconfirm({ tierName: newTierName.trim(), participant: newParticipant.trim() })}
       disabled={!newTierName.trim()}>Apply</button>
   </div>

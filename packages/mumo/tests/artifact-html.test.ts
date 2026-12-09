@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  HTML_ARTIFACT_SANDBOX,
   canonicalHtmlText,
   htmlArtifactSrcdoc,
   htmlRangeFromOffsets,
@@ -8,9 +7,7 @@ import {
 } from '../src/artifact-html.js'
 
 describe('embedded HTML artifacts', () => {
-  it('uses a same-origin sandbox without active-content capabilities and injects a network-denying CSP', () => {
-    expect(HTML_ARTIFACT_SANDBOX.split(/\s+/)).toEqual(['allow-same-origin'])
-    expect(HTML_ARTIFACT_SANDBOX).not.toMatch(/allow-(scripts|forms|top-navigation|popups)/)
+  it('strips active content and injects a network-denying CSP', () => {
     const srcdoc = htmlArtifactSrcdoc('<html><head><title>Manual</title></head><body><form><script>bad()</script></form></body></html>')
     expect(srcdoc).toContain('Content-Security-Policy')
     expect(srcdoc).toContain("default-src 'none'")
@@ -18,6 +15,29 @@ describe('embedded HTML artifacts', () => {
     expect(srcdoc).toContain('data-mumo-artifact-layout')
     expect(srcdoc).toContain('max-width: 100%')
     expect(srcdoc).toContain('@media (max-width: 520px)')
+    expect(srcdoc).not.toContain('<script')
+    expect(srcdoc).toContain('Manual')
+  })
+
+  it('sanitizes script vectors that string-splicing CSP injection could miss', () => {
+    const srcdoc = htmlArtifactSrcdoc([
+      '<!-- <head> decoy comment --><html><body>',
+      '<p onclick="steal()" title="keep">Text body stays.</p>',
+      '<a href="javascript:alert(1)">link</a>',
+      '<svg><script>svgBad()</script></svg>',
+      '<iframe srcdoc="nested"></iframe>',
+      '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+      '</body></html>',
+    ].join(''))
+    expect(srcdoc).not.toContain('<script')
+    expect(srcdoc).not.toContain('onclick')
+    expect(srcdoc).not.toContain('javascript:')
+    expect(srcdoc).not.toContain('<iframe')
+    expect(srcdoc).not.toContain('refresh')
+    expect(srcdoc).toContain('Text body stays.')
+    expect(srcdoc).toContain('title="keep"')
+    // The injected CSP meta is a real head child, before any body content.
+    expect(srcdoc.indexOf('Content-Security-Policy')).toBeLessThan(srcdoc.indexOf('Text body stays.'))
   })
 
   it('round-trips canonical offsets through nested semantic markup', () => {

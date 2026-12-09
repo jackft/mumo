@@ -96,7 +96,7 @@
     border-left: 1px solid var(--color-primary-border);
     border-radius: 0;
     background: var(--color-primary);
-    color: #fff;
+    color: var(--color-on-accent);
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.1s;
@@ -116,7 +116,7 @@
     list-style: none;
   }
   .token-details summary::-webkit-details-marker { display: none; }
-  .token-details summary::before { content: '▸ '; font-size: 0.65rem; }
+  .token-details summary::before { content: '▸ '; font-size: var(--font-2xs); }
   .token-details[open] summary::before { content: '▾ '; }
 
   .token-row {
@@ -128,7 +128,7 @@
     flex: 1;
     padding: 0.25rem 0.4rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     font-size: var(--font-xs);
     font-family: monospace;
     background: var(--color-bg-1);
@@ -141,7 +141,7 @@
     padding: 0.2rem 0.5rem;
     font-size: var(--font-xs);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     background: var(--color-bg-1);
     color: var(--color-text-1);
     cursor: pointer;
@@ -149,5 +149,5 @@
     min-width: 2.8rem;
   }
   .copy-token-btn:hover  { background: var(--color-bg-2); }
-  .copy-token-btn.copied { background: var(--color-active); color: #fff; border-color: var(--color-active); }
+  .copy-token-btn.copied { background: var(--color-active); color: var(--color-on-accent); border-color: var(--color-active); }
 </style>

@@ -1,22 +1,12 @@
-// Bridge between an AnnotationStore and the .mumo store-extra sidecar.
-// The MMEAF XML covers annotations/tiers/vocab/patterns/etc. (including, as
-// of mm:ann_feature, extra per-annotation features); these helpers carry
-// the one thing it still doesn't — pluginData, a whole-document config
-// collection, not a property of any one annotation. (Entities/relations
-// moved into MMEAF too, see mmeaf-emit.ts's mm:entities/mm:relations.)
+// Plugin data used to travel beside the MMEAF, in a store-extra.json sidecar
+// of the .mumo archive. It is now part of the MMEAF itself (mm:plugin_data),
+// so it survives a plain .mmeaf and a template too. This reads the sidecar
+// of archives written before that.
 
 import type { AnnotationStore } from '@mumo/core'
 import type { MumoStoreExtra } from './mumo-types.js'
 
-/** Collect pluginData from a store into a sidecar, or undefined when there
- *  is nothing to write. */
-export function storeExtraFromStore(store: AnnotationStore): MumoStoreExtra | undefined {
-  const pluginData = store.allPluginData()
-  if (!Object.keys(pluginData).length) return undefined
-  return { pluginData }
-}
-
-/** Load a sidecar into a store. A no-op when `extra` is null/undefined. */
+/** Load an older archive's sidecar into a store. A no-op when there is none. */
 export function applyStoreExtra(store: AnnotationStore, extra: MumoStoreExtra | null | undefined): void {
   if (!extra) return
   for (const [pluginId, blob] of Object.entries(extra.pluginData ?? {})) store.setPluginData(pluginId, blob)

@@ -1,4 +1,5 @@
 import { unzipSync, strFromU8 } from 'fflate'
+import { checkArchiveVersion } from './format-version.js'
 import type { MumoManifest, MumoArtifactEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
 
 export interface MumoUnpackResult {
@@ -18,7 +19,7 @@ export interface MumoUnpackResult {
   cvEntries: MumoCVEntry[]
   /** CV artifact bytes keyed by archive path. */
   cvFiles: Map<string, Uint8Array>
-  /** Entities / relations / pluginData sidecar, or null when the file predates it. */
+  /** Plugin data sidecar of an older archive (see store-extra.ts), else null. */
   storeExtra: MumoStoreExtra | null
 }
 
@@ -51,6 +52,7 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
   const manifestRaw = files['manifest.json']
   if (!manifestRaw) throw new Error('.mumo: missing manifest.json')
   const manifest = JSON.parse(strFromU8(manifestRaw)) as MumoManifest
+  checkArchiveVersion(manifest.version)
 
   const mmeafRaw = files[manifest.mmeaf]
   if (!mmeafRaw) throw new Error(`.mumo: missing ${manifest.mmeaf}`)

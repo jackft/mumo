@@ -2,7 +2,7 @@ import { mount as svelteMount, unmount } from 'svelte'
 import App from './App.svelte'
 import 'computer-modern/cmu-serif.css'
 
-export type { EmbedConfig, mumoHandle, mumoPlugin, EmbedFeatures, CollabConfig, CollabCapability } from './embed.js'
+export type { EmbedConfig, mumoHandle, EmbedFeatures, CollabConfig, CollabCapability } from './embed.js'
 export type { DocumentJSON } from '@mumo/core'
 export type { SnapPlugin, SnapCtx } from '@mumo/timeline'
 export type { SignalPlugin } from '@mumo/media-player'

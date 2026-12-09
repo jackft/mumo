@@ -1,10 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["vite/client", "node"],
-    "paths": {
-      "@mumo/*": ["../mumo/src/*"]
-    }
+    "types": ["vite/client", "node"]
   },
-  "include": ["src", "electron.vite.config.ts"]
+  "include": ["src", "e2e", "electron.vite.config.ts"]
 }

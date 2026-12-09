@@ -5,7 +5,9 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./modules": "./src/pluginModules.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
@@ -13,7 +15,7 @@
   "dependencies": {
     "@mumo/core": "workspace:*",
     "@mumo/plugin-api": "workspace:*",
-    "@mumo/symbolic": "workspace:*",
+    "@mumo/symbolic-parser": "workspace:*",
     "@mumo/timeline": "workspace:*"
   },
   "devDependencies": {

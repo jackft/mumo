@@ -1,5 +1,6 @@
 import { zipSync, strToU8 } from 'fflate'
-import type { MumoManifest, MumoImageEntry, MumoArtifactEntry, MumoSpectrogramEntry, MumoTrackBufferEntry, MumoPitchEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
+import { MUMO_ARCHIVE_VERSION } from './format-version.js'
+import type { MumoManifest, MumoImageEntry, MumoArtifactEntry, MumoSpectrogramEntry, MumoTrackBufferEntry, MumoPitchEntry, MumoCVEntry } from './mumo-types.js'
 
 export interface MumoImageInput {
   filename: string
@@ -67,16 +68,6 @@ export interface MumoPackInput {
   pitch?: MumoPitchInput[]
   /** Computer-vision artifacts, stored under cv/ in the archive. */
   cvArtifacts?: MumoCVInput[]
-  /** pluginData not represented in the MMEAF XML (entities, relations, and
-   *  per-annotation features all live inside the .mmeaf itself — see
-   *  mmeaf-emit.ts's mm:entities/mm:relations/mm:ann_feature). Omit (or pass
-   *  an empty object) to write no sidecar. */
-  storeExtra?: MumoStoreExtra
-}
-
-/** True when the store-extra sidecar carries anything worth writing. */
-function hasStoreExtra(x: MumoStoreExtra | undefined): x is MumoStoreExtra {
-  return !!x && !!(x.pluginData && Object.keys(x.pluginData).length)
 }
 
 export function packMumo(input: MumoPackInput): Uint8Array {
@@ -153,21 +144,13 @@ export function packMumo(input: MumoPackInput): Uint8Array {
     })
   }
 
-  let storeExtraPath: string | undefined
-  if (hasStoreExtra(input.storeExtra)) {
-    storeExtraPath = 'store-extra.json'
-    const extra: MumoStoreExtra = input.storeExtra.pluginData ? { pluginData: input.storeExtra.pluginData } : {}
-    files[storeExtraPath] = strToU8(JSON.stringify(extra, null, 2))
-  }
-
   const manifest: MumoManifest = {
-    version: 1,
+    version: MUMO_ARCHIVE_VERSION,
     mmeaf: mmeafPath,
     images: imageEntries,
     ...(artifactEntries.length ? { artifacts: artifactEntries } : {}),
     spectrograms: spectrogramEntries,
     ...(cvEntries.length ? { cv: cvEntries } : {}),
-    ...(storeExtraPath ? { storeExtra: storeExtraPath } : {}),
     ...(input.mediaPaths?.length ? { mediaPaths: input.mediaPaths } : {}),
     ...(trackSetsPath ? { trackSets: trackSetsPath } : {}),
     ...(trackBufferEntries.length ? { trackBuffers: trackBufferEntries } : {}),

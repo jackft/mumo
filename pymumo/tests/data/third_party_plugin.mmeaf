@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ANNOTATION_DOCUMENT AUTHOR="mumo" DATE="2026-12-09T00:42:31" FORMAT="3.0" VERSION="3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.mpi.nl/tools/elan/EAFv3.0.xsd" xmlns:mm="https://mumo.io/ns/mmeaf/1">
+  <HEADER MEDIA_FILE="" TIME_UNITS="milliseconds"></HEADER>
+  <TIME_ORDER>
+    <TIME_SLOT TIME_SLOT_ID="ts1" TIME_VALUE="1000"></TIME_SLOT>
+    <TIME_SLOT TIME_SLOT_ID="ts5" TIME_VALUE="1250"></TIME_SLOT>
+    <TIME_SLOT TIME_SLOT_ID="ts3" TIME_VALUE="2000"></TIME_SLOT>
+    <TIME_SLOT TIME_SLOT_ID="ts6" TIME_VALUE="2500"></TIME_SLOT>
+    <TIME_SLOT TIME_SLOT_ID="ts4" TIME_VALUE="3000"></TIME_SLOT>
+    <TIME_SLOT TIME_SLOT_ID="ts2" TIME_VALUE="4000"></TIME_SLOT>
+  </TIME_ORDER>
+  <TIER LINGUISTIC_TYPE_REF="lt-utterance" TIER_ID="utterance:A" PARTICIPANT="A">
+    <ANNOTATION>
+      <ALIGNABLE_ANNOTATION ANNOTATION_ID="a1" TIME_SLOT_REF1="ts1" TIME_SLOT_REF2="ts2">
+        <ANNOTATION_VALUE>so it must be seven</ANNOTATION_VALUE>
+      </ALIGNABLE_ANNOTATION>
+    </ANNOTATION>
+  </TIER>
+  <TIER LINGUISTIC_TYPE_REF="Default" TIER_ID="moves">
+    <ANNOTATION>
+      <ALIGNABLE_ANNOTATION ANNOTATION_ID="a2" TIME_SLOT_REF1="ts3" TIME_SLOT_REF2="ts4">
+        <ANNOTATION_VALUE>concede</ANNOTATION_VALUE>
+      </ALIGNABLE_ANNOTATION>
+    </ANNOTATION>
+  </TIER>
+  <LINGUISTIC_TYPE LINGUISTIC_TYPE_ID="lt-utterance" TIME_ALIGNABLE="true" GRAPHIC_REFERENCES="false"></LINGUISTIC_TYPE>
+  <LINGUISTIC_TYPE LINGUISTIC_TYPE_ID="Default" TIME_ALIGNABLE="true" GRAPHIC_REFERENCES="false"></LINGUISTIC_TYPE>
+  <CONSTRAINT DESCRIPTION="Time subdivision of parent annotation&apos;s time interval, no time gaps allowed within this interval" STEREOTYPE="Time_Subdivision"></CONSTRAINT>
+  <CONSTRAINT DESCRIPTION="Temporal subdivision of parent annotation&apos;s time interval, gaps are allowed" STEREOTYPE="Included_In"></CONSTRAINT>
+  <CONSTRAINT DESCRIPTION="1-1 association with a parent annotation" STEREOTYPE="Symbolic_Association"></CONSTRAINT>
+  <CONSTRAINT DESCRIPTION="Symbolic subdivision of a parent annotation. Annotations refering to the same parent are ordered" STEREOTYPE="Symbolic_Subdivision"></CONSTRAINT>
+  <mm:mumo_data format_version="2">
+    <mm:id_map>
+      <mm:id eaf="a1" id="u1"></mm:id>
+      <mm:id eaf="a2" id="ev1"></mm:id>
+    </mm:id_map>
+    <mm:transcript_structure>
+      <mm:utt order="0" block_id="u1" participant="A" start_ms="1000" end_ms="4000"></mm:utt>
+    </mm:transcript_structure>
+    <mm:marks>
+      <mm:mark id="m1" block_id="u1" start="14" end="19"></mm:mark>
+    </mm:marks>
+    <mm:textlets>
+      <mm:textlet id="c3" mark_id="m1" type="argmap.claim">
+        <mm:feature name="text">seven</mm:feature>
+      </mm:textlet>
+    </mm:textlets>
+    <mm:annotations>
+      <mm:annotation id="c1" type="argmap.claim">
+        <mm:anchor type="time" start_ms="1250" end_ms="2500"></mm:anchor>
+        <mm:feature name="text">the code is seven</mm:feature>
+        <mm:feature name="confidence" value_type="number">0.75</mm:feature>
+        <mm:feature name="tags" value_type="json">[&quot;inference&quot;]</mm:feature>
+      </mm:annotation>
+      <mm:annotation id="c2" type="argmap.claim">
+        <mm:feature name="text">no it is not</mm:feature>
+        <mm:feature name="disputed" value_type="boolean">true</mm:feature>
+      </mm:annotation>
+    </mm:annotations>
+    <mm:ann_features>
+      <mm:ann_feature ann_id="ev1">
+        <mm:feature name="strength" value_type="number">2</mm:feature>
+        <mm:feature name="about" value_type="json">{&quot;claim&quot;:&quot;c1&quot;}</mm:feature>
+      </mm:ann_feature>
+    </mm:ann_features>
+    <mm:entities>
+      <mm:entity id="e1" type="argmap.scheme" name="from authority">
+        <mm:feature name="strength" value_type="number">2</mm:feature>
+      </mm:entity>
+    </mm:entities>
+    <mm:relations>
+      <mm:relation id="r1" type="argmap.rebuts" source="c2" target="c1" source_name="argmap.claim" target_name="argmap.claim"></mm:relation>
+      <mm:relation id="r2" type="argmap.instantiates" source="c1" target="e1" source_name="argmap.claim" target_name="from authority"></mm:relation>
+    </mm:relations>
+    <mm:plugin_data>
+      <mm:plugin id="argmap">{&quot;layout&quot;:&quot;tree&quot;,&quot;weights&quot;:[1,2.5]}</mm:plugin>
+      <mm:plugin id="mumo:plugins">{&quot;argmap&quot;:{&quot;version&quot;:&quot;1.2.0&quot;,&quot;types&quot;:[&quot;argmap.claim&quot;,&quot;argmap.instantiates&quot;,&quot;argmap.rebuts&quot;,&quot;argmap.scheme&quot;]}}</mm:plugin>
+    </mm:plugin_data>
+  </mm:mumo_data>
+</ANNOTATION_DOCUMENT>

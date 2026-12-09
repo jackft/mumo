@@ -8,11 +8,8 @@
   import TablePanel from './TablePanel.svelte'
   import SuggestionsPanel from './SuggestionsPanel.svelte'
   import BookmarksPanel from './BookmarksPanel.svelte'
-  import StatePanel from './StatePanel.svelte'
-  import LogicPanel from '../logic/LogicPanel.svelte'
-  import type { PluginHost } from '@mumo/plugin-host'
-  import type { LogicRow, LogicRelationTarget } from '../logic/types.js'
-  import type { ComputationTime, EpistemicStatus, ExpressionGraph, SymbolicProvenanceRelation } from '@mumo/symbolic'
+  import ProblemsPanel from './ProblemsPanel.svelte'
+  import type { HostedToolPanel, PluginHost } from '@mumo/plugin-host'
 
   const {
     store,
@@ -50,24 +47,8 @@
     editorMode = 'annotate',
     suggestMode = false,
     pluginHost = null,
-    logicRows = [],
-    logicGraph = { nodes: [], edges: [] },
-    logicRelationTargets = [],
-    autoFocusCellId = null,
-    pendingGroundAnnId = null,
-    onCommitCell,
-    onAddCell,
-    onGroundCell,
-    onCancelGround,
-    onDeleteCell,
-    onScrollToGrounding,
-    onAcceptCellAttribution,
-    onSetCellEpistemicStatus,
-    onAddCellRelation,
-    onAddAvailabilityEdge,
-    onRemoveCellRelation,
-    onGroundCellInArtifact,
-    onSetCellComputationTime,
+    pluginToolPanels = [],
+    toolPanelRequest = null,
     onNavigateAnnotation,
   }: {
     store: AnnotationStore
@@ -105,48 +86,23 @@
     activeCollectionName?: string | null
     suggestMode?: boolean
     pluginHost?: PluginHost | null
-    logicRows?: LogicRow[]
-    logicGraph?: ExpressionGraph
-    logicRelationTargets?: LogicRelationTarget[]
-    autoFocusCellId?: ID | null
-    pendingGroundAnnId?: ID | null
-    onCommitCell: (id: ID, source: string) => string | null
-    onAddCell: () => void
-    onGroundCell: (id: ID) => void
-    onCancelGround: () => void
-    onDeleteCell: (id: ID) => void
-    onScrollToGrounding: (markId: string, atSeconds: number) => void
-    onAcceptCellAttribution: (id: ID, type: 'performed-by' | 'expressed-by', targetId: ID) => void
-    onSetCellEpistemicStatus: (id: ID, status: EpistemicStatus) => void
-    onAddCellRelation: (source: ID, type: SymbolicProvenanceRelation, target: ID) => void
-    onAddAvailabilityEdge: (source: ID, type: 'transmits-to' | 'available-to', target: ID) => void
-    onRemoveCellRelation: (relationId: ID) => void
-    onGroundCellInArtifact: (id: ID, type: 'supported-by' | 'challenged-by') => void
-    onSetCellComputationTime: (id: ID, time: ComputationTime | null) => void
+    /** Tabs contributed by plugins (already filtered to those on offer). */
+    pluginToolPanels?: HostedToolPanel[]
+    /** A plugin asked for one of its tabs to be opened; `n` makes each ask distinct. */
+    toolPanelRequest?: { key: string; n: number } | null
     onNavigateAnnotation: (id: ID, atSeconds?: number) => void
   } = $props()
 
-  type Tab = 'patterns' | 'textlets' | 'table' | 'suggestions' | 'bookmarks' | 'state' | 'logic'
-  let activeTab = $state<Tab>('patterns')
+  /** A tab is one of the app's own (by name) or a plugin's (by its key). */
+  let activeTab = $state('patterns')
 
-  // A brand-new, not-yet-authored cell ("Add representation…" from the
-  // transcript) always wins focus — jump to the logic tab so its editor is
-  // immediately visible, same as the old inline-chip flow used to open
-  // straight into edit mode.
+  // The Problems tab appears only while a plugin reports something.
+  let hasProblems = $state(false)
   $effect(() => {
-    if (autoFocusCellId || pendingGroundAnnId) activeTab = 'logic'
-  })
-
-  // The 'state' tab appears only when a plugin contributes a panel or diagnostics.
-  let hasPluginState = $state(false)
-  $effect(() => {
-    if (!pluginHost) { hasPluginState = false; return }
-    const update = () => {
-      hasPluginState = pluginHost.panels().length > 0 || pluginHost.allDiagnostics().length > 0
-    }
+    if (!pluginHost) { hasProblems = false; return }
+    const update = () => { hasProblems = pluginHost.allDiagnostics().some(group => group.items.length > 0) }
     update()
-    const unsub = pluginHost.onSurfacesChanged(update)
-    return unsub
+    return pluginHost.onSurfacesChanged(update)
   })
 
   let suggestionCount = $state(0)
@@ -160,21 +116,111 @@
     return () => store.off('suggestions:changed', update)
   })
 
-  const tabs = $derived<Tab[]>([
-    'patterns', 'textlets', 'table', 'bookmarks', 'logic',
-    ...(suggestionCount > 0 ? ['suggestions' as const] : []),
-    ...(hasPluginState ? ['state' as const] : []),
-  ])
+  interface TabInfo { key: string; title: string; order: number; plugin?: HostedToolPanel }
+
+  // Default order: the app's own tabs at fixed places, plugin tabs where
+  // they ask to be (ToolPanel.order), ties in registration order.
+  const defaultTabs = $derived<TabInfo[]>([
+    { key: 'patterns', title: 'patterns', order: 10 },
+    { key: 'textlets', title: 'textlets', order: 20 },
+    { key: 'table', title: 'table', order: 30 },
+    { key: 'bookmarks', title: 'bookmarks', order: 40 },
+    ...pluginToolPanels.map(panel => ({ key: panel.key, title: panel.title, order: panel.order, plugin: panel })),
+    ...(suggestionCount > 0 ? [{ key: 'suggestions', title: 'suggestions', order: 80 }] : []),
+    ...(hasProblems ? [{ key: 'problems', title: 'problems', order: 95 }] : []),
+  ].sort((a, b) => a.order - b.order))
+
+  // The user's own order (drag a tab to move it), remembered across
+  // sessions. It lists every tab ever placed, shown or not, so a tab that
+  // comes and goes with content returns to where it was put.
+  const TAB_ORDER_KEY = 'mumolia:toolTabOrder'
+  function readTabOrder(): string[] {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(TAB_ORDER_KEY) ?? '[]')
+      return Array.isArray(stored) ? stored.filter((key): key is string => typeof key === 'string') : []
+    } catch { return [] }
+  }
+  let tabOrder = $state.raw(readTabOrder())
+
+  const tabs = $derived(orderTabs(defaultTabs, tabOrder))
+
+  /** `available` in the user's order. A tab the user never placed goes
+   *  right after its nearest default-order predecessor. */
+  function orderTabs(available: TabInfo[], order: string[]): TabInfo[] {
+    const byKey = new Map(available.map(tab => [tab.key, tab]))
+    const out = order.flatMap(key => { const tab = byKey.get(key); return tab ? [tab] : [] })
+    available.forEach((tab, index) => {
+      if (out.includes(tab)) return
+      let at = 0
+      for (let before = index - 1; before >= 0; before--) {
+        const found = out.indexOf(available[before]!)
+        if (found !== -1) { at = found + 1; break }
+      }
+      out.splice(at, 0, tab)
+    })
+    return out
+  }
+
+  let draggedTab = $state<string | null>(null)
+  let dropTarget = $state<string | null>(null)
+
+  /** Put `moved` where `target` is (before it when dragging left, after it
+   *  when dragging right), and remember the whole order. */
+  function moveTab(moved: string, target: string): void {
+    if (moved === target) return
+    // Every known key: remembered ones first, then any shown but never placed.
+    const shown = tabs.map(tab => tab.key)
+    const known = [...tabOrder.filter(key => !shown.includes(key)), ...shown]
+    const forward = shown.indexOf(moved) < shown.indexOf(target)
+    const rest = known.filter(key => key !== moved)
+    rest.splice(rest.indexOf(target) + (forward ? 1 : 0), 0, moved)
+    tabOrder = rest
+    try { localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(rest)) } catch { /* order is then per-session */ }
+  }
+
+  // A tab that is no longer on offer cannot stay open.
+  $effect(() => {
+    if (!tabs.some(tab => tab.key === activeTab)) activeTab = tabs[0]?.key ?? 'patterns'
+  })
+
+  // A plugin asked for its tab: open it, as soon as it is on offer (a tab
+  // that appears with its first content may arrive a moment after the ask).
+  let handledRequest = 0
+  $effect(() => {
+    if (!toolPanelRequest || toolPanelRequest.n === handledRequest) return
+    if (!tabs.some(tab => tab.key === toolPanelRequest.key)) return
+    handledRequest = toolPanelRequest.n
+    activeTab = toolPanelRequest.key
+  })
+
+  const activePluginPanel = $derived(tabs.find(tab => tab.key === activeTab)?.plugin ?? null)
+
+  /** Hand a plugin its element; undo whatever it built when the tab closes. */
+  function mountPluginPanel(el: HTMLElement, panel: HostedToolPanel) {
+    const unmount = panel.mount(el)
+    return { destroy: unmount }
+  }
 </script>
 
 <div class="panel">
   <div class="tab-bar">
-    {#each tabs as tab (tab)}
-      <button class="tab" class:active={activeTab === tab} onclick={() => activeTab = tab}>{tab}</button>
+    {#each tabs as tab (tab.key)}
+      <button
+        class="tab" class:active={activeTab === tab.key}
+        class:dragging={draggedTab === tab.key} class:drop-target={dropTarget === tab.key && draggedTab !== tab.key}
+        title="Drag to reorder"
+        draggable="true"
+        ondragstart={(e) => { draggedTab = tab.key; e.dataTransfer?.setData('text/plain', tab.key) }}
+        ondragover={(e) => { if (draggedTab) { e.preventDefault(); dropTarget = tab.key } }}
+        ondragleave={() => { if (dropTarget === tab.key) dropTarget = null }}
+        ondrop={(e) => { e.preventDefault(); if (draggedTab) moveTab(draggedTab, tab.key); draggedTab = null; dropTarget = null }}
+        ondragend={() => { draggedTab = null; dropTarget = null }}
+        onclick={() => { activeTab = tab.key }}
+      >{tab.title}</button>
     {/each}
   </div>
 
-  <div class="panel-content" class:logic-active={activeTab === 'logic'}>
+  <div class="panel-content" class:plugin-tab={activePluginPanel !== null}>
     {#if activeTab === 'patterns'}
       <PatternsPanel
         {store} {tokenStore} {patternSchemas} {patterns} {vocabs} {participants} {doc} {slotFillMode}
@@ -194,6 +240,7 @@
       <TablePanel {store} {tokenStore} {doc} {...(onSeek ? { onSeek } : {})} />
     {:else if activeTab === 'suggestions'}
       <SuggestionsPanel {store} {doc} {patternSchemas} {patterns} {tokenStore}
+        annotationLabel={(annotation) => pluginHost?.annotationLabel(annotation) ?? null}
         onSelectPattern={(id) => { activeTab = 'patterns'; onSelectPattern?.(id) }}
       />
     {:else if activeTab === 'bookmarks'}
@@ -205,25 +252,12 @@
         {...(onSeek ? { onSeek } : {})}
         {...(onAddToCollection ? { onAddToCollection, activeCollectionName } : {})}
       />
-    {:else if activeTab === 'state' && pluginHost}
-      <StatePanel host={pluginHost} {playhead} {onNavigateAnnotation} {...(onSeek ? { onSeek } : {})} />
-    {:else if activeTab === 'logic'}
-      <LogicPanel
-        rows={logicRows} {autoFocusCellId} {pendingGroundAnnId}
-        graph={logicGraph}
-        relationTargets={logicRelationTargets}
-        onCommit={onCommitCell} onAddCell={onAddCell}
-        onGroundCell={onGroundCell} onCancelGround={onCancelGround} onDeleteCell={onDeleteCell}
-        onScrollToGrounding={onScrollToGrounding}
-        onSeekToTime={onSeek ?? (() => {})}
-        {onNavigateAnnotation}
-        onHoverMark={onHoverTextletMark}
-        onAcceptAttribution={onAcceptCellAttribution}
-        onSetEpistemicStatus={onSetCellEpistemicStatus}
-        onAddRelation={onAddCellRelation}
-        onRemoveRelation={onRemoveCellRelation}
-        {onGroundCellInArtifact}
-      />
+    {:else if activeTab === 'problems' && pluginHost}
+      <ProblemsPanel host={pluginHost} {onNavigateAnnotation} {...(onSeek ? { onSeek } : {})} />
+    {:else if activePluginPanel}
+      {#key activePluginPanel.key}
+        <div class="plugin-panel" use:mountPluginPanel={activePluginPanel}></div>
+      {/key}
     {/if}
   </div>
 </div>
@@ -233,10 +267,10 @@
     width: 100%;
     flex-shrink: 0;
     border-left: none;
-    background: var(--color-bg-3, #f0f0f0);
+    background: var(--color-bg-3);
     display: flex;
     flex-direction: column;
-    font-size: 0.83rem;
+    font-size: var(--font-sm);
     overflow: hidden;
   }
 
@@ -247,12 +281,15 @@
     display: flex;
     flex-direction: column;
   }
-  .panel-content.logic-active { overflow: hidden; }
+  /* A plugin's tab is one box the height of the panel: it scrolls when the
+     plugin's content is taller, and a plugin that scrolls itself fills it. */
+  .panel-content.plugin-tab { overflow: hidden; }
+  .plugin-panel { flex: 1; min-height: 0; overflow-y: auto; }
 
   .tab-bar {
     display: flex;
-    border-bottom: 1px solid var(--color-bg-5, #d8d8d8);
-    background: var(--color-bg-4, #e8e8e8);
+    border-bottom: 1px solid var(--color-bg-5);
+    background: var(--color-bg-4);
     flex-shrink: 0;
   }
 
@@ -263,15 +300,17 @@
     border-bottom: 2px solid transparent;
     border-radius: 0;
     background: transparent;
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     font-weight: 500;
     text-transform: capitalize;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     cursor: pointer;
     letter-spacing: 0.03em;
   }
-  .tab:hover { color: var(--color-text-2, #555); background: var(--color-bg-2, #f5f5f5); }
-  .tab.active { color: var(--color-primary); border-bottom-color: var(--color-primary); background: var(--color-bg-0, #fff); }
+  .tab:hover { color: var(--color-text-2); background: var(--color-bg-2); }
+  .tab.active { color: var(--color-primary); border-bottom-color: var(--color-primary); background: var(--color-bg-0); }
+  .tab.dragging { opacity: 0.45; }
+  .tab.drop-target { box-shadow: inset 2px 0 0 var(--color-primary); }
 
 
 </style>
