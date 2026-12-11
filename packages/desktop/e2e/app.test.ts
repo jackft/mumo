@@ -99,9 +99,12 @@ describe('desktop app', () => {
     // Recovered work is still unsaved: closing asks again, and "Don't save" closes.
     await requestClose(second.app)
     await expect.poll(() => dialogText(second.page)).toContain('unsaved changes')
-    const closed = second.app.waitForEvent('close')
+    // The window closes. On macOS the app itself stays running with no
+    // windows, so quit it explicitly; elsewhere it has already gone.
+    const windowClosed = second.page.waitForEvent('close')
     await second.page.locator('.ask-dlg button', { hasText: 'Don’t save' }).click()
-    await closed
+    await windowClosed
+    await second.app.close().catch(() => { /* already quit with its last window */ })
     expect(readdirSync(recoveryDir)).toEqual([])
 
     expect(problems).toEqual([])
