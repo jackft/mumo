@@ -176,7 +176,11 @@
     display: flex;
     align-items: center;
     gap: 0;
-    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 0.5rem;
+    /* Keep clear of the window's own buttons, wherever the desktop app
+       says they are: on the left on macOS (the traffic lights), on the
+       right on Windows and Linux. */
+    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))
+      0 max(0.5rem, env(titlebar-area-x, var(--window-controls-left, 0px)));
     background: var(--color-menubar-bg);
     border-bottom: 1px solid var(--color-bg-5);
     flex-shrink: 0;

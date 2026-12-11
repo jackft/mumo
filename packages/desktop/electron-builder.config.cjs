@@ -38,6 +38,10 @@ module.exports = {
     description: 'Multimodal interaction analysis tool',
     syncDesktopName: true,
   },
+  // macOS: signed ad hoc (identity '-'), not with an Apple Developer ID, and
+  // not notarized — so the first launch has to be allowed by hand (see the
+  // README). Do not set identity to null: Apple Silicon reports an app with
+  // no signature at all as damaged.
   mac: {
     target: ['dmg'],
     identity: '-',

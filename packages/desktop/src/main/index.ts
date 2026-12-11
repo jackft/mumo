@@ -70,7 +70,11 @@ function createWindow(): BrowserWindow {
     height: 900,
     icon: getIconPath(),
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    ...(isMac ? {} : { titleBarOverlay: { ...TITLE_BAR[titleBarTheme], height: 38 } }),
+    // On every platform the overlay tells the page where the window's own
+    // buttons are (the CSS titlebar-area-* variables), so the menu bar can
+    // keep clear of them: the traffic lights on the left on macOS, the
+    // caption buttons on the right elsewhere. Its colours apply off macOS.
+    titleBarOverlay: isMac ? { height: 38 } : { ...TITLE_BAR[titleBarTheme], height: 38 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

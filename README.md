@@ -6,6 +6,12 @@ tools for doing multimodal interaction research
 ## Install
 Download an installer or binary from [releases](https://github.com/jackft/mumo/releases). Runs on Linux Mac Windows.
 
+**macOS:** open the `.dmg` and drag mumo to Applications. The app is not signed with an Apple Developer ID, so macOS will refuse to open it the first time. Try to open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**. Or run this once in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/mumo.app
+```
+
 ## Development
 
 From a fresh clone, install workspace dependencies before running dev or build
