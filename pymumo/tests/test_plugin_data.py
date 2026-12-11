@@ -75,13 +75,3 @@ def test_reports_the_version_a_file_was_written_in():
 def test_refuses_a_file_from_a_newer_mumo(tmp_path):
     with pytest.raises(mumo.NewerFormatError, match='newer version of mumo'):
         mumo.MumoDoc(_with_version(tmp_path, str(mumo.FORMAT_VERSION + 1)))
-
-
-def test_upgrades_a_version_1_act(tmp_path):
-    logic = ('<mm:logic><mm:act id="act-1" target="c1" participant="p1" act="acknowledge"></mm:act></mm:logic>'
-             '</mm:mumo_data>')
-    path = _with_version(tmp_path, '1', lambda text: text.replace('</mm:mumo_data>', logic))
-    doc = mumo.MumoDoc(path)
-    assert doc.format_version == 1
-    act = next(a for a in doc.all_annotations('grounding-act') if a['id'] == 'act-1')
-    assert act['features']['act'] == 'acknowledge'

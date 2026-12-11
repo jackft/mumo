@@ -8,7 +8,7 @@ MM_NS = 'https://mumo.io/ns/mmeaf/1'
 # The newest mm:mumo_data format this reader understands. The rule and the
 # history live in packages/serialization/src/format-version.ts; keep the two
 # in step (a raise there needs the matching step in _upgrade here).
-FORMAT_VERSION = 2
+FORMAT_VERSION = 1
 
 
 # The sections of mm:mumo_data, as the app's writer lists them
@@ -138,11 +138,6 @@ def _upgrade(mm_el: ET.Element) -> int:
         version = 1
     if version > FORMAT_VERSION:
         raise NewerFormatError(version)
-    if version < 2:  # 1 → 2: an act's kind moved from act="…" to type="…"
-        for act in mm_el.iter(_q('act')):
-            if 'act' in act.attrib:
-                kind = act.attrib.pop('act')
-                act.attrib.setdefault('type', kind)
     return version
 
 

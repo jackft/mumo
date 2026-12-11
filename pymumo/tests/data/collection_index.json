@@ -1,5 +1,5 @@
 {
- "schema_version": 7,
+ "schema_version": 1,
  "fixtures": {
   "edges": "pymumo/tests/data/grounding_edges.mumo",
   "synthetic": "pymumo/tests/data/collection_fixture.mumo"

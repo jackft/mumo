@@ -100,7 +100,7 @@ const INDEXED_TABLES = headerValue('indexed-tables').split(/\s+/)
 function migrate(db: Database.Database): void {
   db.exec('CREATE TABLE IF NOT EXISTS _schema_version (version INTEGER NOT NULL)')
   const row = db.prepare('SELECT MAX(version) AS v FROM _schema_version').get() as { v: number | null }
-  if ((row.v ?? 0) < SCHEMA_VERSION) {
+  if (row.v !== SCHEMA_VERSION) {
     for (const t of INDEXED_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`)
     db.prepare('DELETE FROM _schema_version').run()
     db.prepare('INSERT INTO _schema_version (version) VALUES (?)').run(SCHEMA_VERSION)

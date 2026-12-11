@@ -29,7 +29,7 @@
   <CONSTRAINT DESCRIPTION="Temporal subdivision of parent annotation&apos;s time interval, gaps are allowed" STEREOTYPE="Included_In"></CONSTRAINT>
   <CONSTRAINT DESCRIPTION="1-1 association with a parent annotation" STEREOTYPE="Symbolic_Association"></CONSTRAINT>
   <CONSTRAINT DESCRIPTION="Symbolic subdivision of a parent annotation. Annotations refering to the same parent are ordered" STEREOTYPE="Symbolic_Subdivision"></CONSTRAINT>
-  <mm:mumo_data format_version="2">
+  <mm:mumo_data format_version="1">
     <mm:id_map>
       <mm:id eaf="a1" id="u1"></mm:id>
       <mm:id eaf="a2" id="ev1"></mm:id>

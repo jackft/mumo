@@ -14,11 +14,9 @@
  *
  * pymumo mirrors this in pymumo/src/mumo/_parse.py.
  *
- * History
- *   1  everything before versions were checked
- *   2  a grounding act's kind is `type="…"` on mm:act (was `act="…"`)
+ * Nothing has been released, so there is no history yet.
  */
-export const MMEAF_FORMAT_VERSION = 2
+export const MMEAF_FORMAT_VERSION = 1
 
 type Rec = Record<string, unknown>
 
@@ -30,26 +28,8 @@ export class NewerFormatError extends Error {
   }
 }
 
-/** Every element with this tag anywhere under `node` (parsed-XML shape). */
-function eachElement(node: unknown, tag: string, visit: (el: Rec) => void): void {
-  if (Array.isArray(node)) { for (const item of node) eachElement(item, tag, visit); return }
-  if (typeof node !== 'object' || node === null) return
-  for (const [key, child] of Object.entries(node)) {
-    if (key === tag) for (const el of Array.isArray(child) ? child : [child]) if (typeof el === 'object' && el !== null) visit(el as Rec)
-    eachElement(child, tag, visit)
-  }
-}
-
 /** UPGRADES[n] rewrites parsed mm:mumo_data of version n into version n + 1. */
-const UPGRADES: Record<number, (mumoData: Rec) => void> = {
-  1: mumoData => {
-    eachElement(mumoData, 'mm:act', act => {
-      if (!('@_act' in act)) return
-      act['@_type'] ??= act['@_act']
-      delete act['@_act']
-    })
-  },
-}
+const UPGRADES: Record<number, (mumoData: Rec) => void> = {}
 
 /** Bring a parsed mm:mumo_data element up to the current format, in place.
  *  Throws NewerFormatError for a file this code is too old to read. */

@@ -24,14 +24,8 @@ describe('format version', () => {
     expect(() => parseMMEAF(newer)).toThrow(/newer version of mumo/)
   })
 
-  it('upgrades a version 1 file: the kind of an act was act="…"', () => {
-    const v1 = fileWithAct().replace(/format_version="\d+"/, 'format_version="1"').replace(' type="acknowledge"', ' act="acknowledge"')
-    expect(v1).toContain('act="acknowledge"')
-    expect(actFeatures(v1)).toEqual({ target: 'cell-1', participant: 'p-1', act: 'acknowledge' })
-  })
-
   it('reads a file with no version as version 1', () => {
-    const unversioned = fileWithAct().replace(/ format_version="\d+"/, '').replace(' type="acknowledge"', ' act="acknowledge"')
+    const unversioned = fileWithAct().replace(/ format_version="\d+"/, '')
     expect(actFeatures(unversioned)?.['act']).toBe('acknowledge')
   })
 

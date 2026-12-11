@@ -66,7 +66,7 @@ def open_collection_db(path: str) -> sqlite3.Connection:
     con.create_function('regexp', 2, _regexp, deterministic=True)
     con.execute('CREATE TABLE IF NOT EXISTS _schema_version (version INTEGER NOT NULL)')
     current = con.execute('SELECT MAX(version) FROM _schema_version').fetchone()[0] or 0
-    if current < version:
+    if current != version:
         for table in _header(sql, 'indexed-tables').split():
             con.execute(f'DROP TABLE IF EXISTS {table}')
         con.execute('DELETE FROM _schema_version')

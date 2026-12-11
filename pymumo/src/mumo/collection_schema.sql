@@ -13,7 +13,7 @@
 -- them. watched_folders, saved_queries, collections and collection_items
 -- are the user's own data and are never dropped.
 --
--- schema-version: 7
+-- schema-version: 1
 -- indexed-tables: document_metadata participant_attrs participants tokens pattern_slot_utterances pattern_speakers pattern_metrics pattern_slots patterns patterns_fts pattern_schemas tier_annotations_fts tier_annotations utterances_fts utterances bookmarks_fts bookmarks documents
 
 CREATE TABLE IF NOT EXISTS watched_folders (
