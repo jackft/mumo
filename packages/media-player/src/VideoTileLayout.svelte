@@ -621,8 +621,7 @@
   }
 
   /* Zoom-% indicator — shown only while zoomed, click resets. Same corner on
-     both tile kinds; tooltip text matches camera-calibration's "Reset view"
-     affordance verbatim. */
+     both tile kinds. */
   .vtl-zoom-badge {
     position: absolute; bottom: 6px; left: 6px; z-index: 2;
     font-size: var(--font-2xs); font-family: ui-monospace, monospace;

@@ -1,11 +1,7 @@
 // Draggable body-orientation gizmo: one spoke+handle arrow per configured
 // level (e.g. head/hips/shoulders — see @mumo/core's OrientationLevel),
 // fanning out from a track's current-frame anchor point at increasing radii.
-// Drag math/coordinate handling is lifted straight from camera-calibration's
-// VideoPane.svelte gizmo (onGizmoPointerDown/Move/Up, distToSegment,
-// pointer-events-not-mouse-events) and GizmoPlugin.ts's spoke+handle
-// rendering — this is "a similar rotation thing" to that, just N of them
-// with no ring (there's no scale concept for a facing direction).
+// Drawn as spokes with handles and no ring: a facing direction has no scale.
 import * as PIXI from 'pixi.js'
 import type { VideoPlugin } from './VideoPlugin.js'
 import type { VideoRenderer } from '../../VideoRenderer.js'

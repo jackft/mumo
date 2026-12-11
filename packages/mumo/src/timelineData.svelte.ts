@@ -18,8 +18,7 @@ export interface TimelineDataDeps {
 
 // vel-x/vel-y rows (SignalChannel, kind 'series') for any tier with a
 // linked track — own dedicated row per axis below that tier's lane.
-// 'series' is the one general "quantitative value over time" mechanism,
-// shared with tracking-fixer's identical use of it.
+// 'series' is the one general "quantitative value over time" mechanism.
 const MOTION_SIGNAL_ROW_H = 26
 const MOTION_VX_COLOR = 0xE84040
 const MOTION_VY_COLOR = 0x40C040

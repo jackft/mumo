@@ -48,9 +48,6 @@ Thumbs.db
 *.json.gz
 *.csv
 package-lock.json
-# camera-calibration's test fixture CSV (surveyed landmarks the PnP parity
-# test and CLI examples depend on) — exempt from the generic *.csv rule above.
-!experiments/camera-calibration/testdata/**/*.csv
 
 # Generated public assets (copied from node_modules by scripts/prepare.js)
 packages/mumo/public/*.wasm
@@ -82,6 +79,9 @@ packages/mumo/tests/providence-demo.test.ts
 packages/tracking-fixer/data/
 packages/camera-calibration/testdata/
 packages/camera-calibration/test/fixtures/
+packages/tracking-fixer/tmp/
+packages/tracking-fixer/backend/data/
+packages/tracking-fixer/backend/.venv/
 
 # Working plans stay local
 PLAN.md

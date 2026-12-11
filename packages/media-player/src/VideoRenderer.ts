@@ -275,7 +275,7 @@ export class VideoRenderer {
    * pan, and plugin list — that reads from THIS renderer's decoded frame
    * buffer instead of running its own WebCodecs decode pipeline. One decode,
    * N displays: useful for side-by-side views of the same video (e.g.
-   * tracking-fixer's raw/clean panes) where decoding the same 4K stream
+   * raw and cleaned tracks) where decoding the same 4K stream
    * twice would otherwise double the CPU cost for no benefit — the two
    * views only need different OVERLAYS (different plugins), not different
    * decoded pixels.

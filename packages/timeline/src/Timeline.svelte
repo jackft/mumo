@@ -285,7 +285,7 @@
     return [...map.entries()].map(([key, channels]) => ({ key, channels }))
   }
   function signalGroups(): { key: string; channels: SignalChannel[] }[] { return groupChannels(audioChannels()) }
-  // 'series' channels (e.g. tracking-fixer's velocity rows) render in their
+  // 'series' channels (e.g. velocity rows) render in their
   // own zone below the lanes (see "Zone helpers" above) but previously had
   // no side-panel label support at all — signalGroups() only ever read
   // audioChannels(). Not a deliberate pitch-contour-specific design choice,

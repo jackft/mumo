@@ -87,7 +87,7 @@ export function createVideoTracks(session: Session, app: VideoTracksDeps) {
   // Orientation gizmo anchor + per-level readout for whichever track is
   // focused, recomputed on every playhead tick (reactive $state, updated at
   // media frame rate — see _setTimecode) or focus change. No keypoint-guess
-  // wiring here (that's tracking-fixer-only for now — no "linked pose track"
+  // wiring here (no "linked pose track"
   // concept exists in the main app yet).
   $effect(() => {
     void session.playhead; void focusedTrack; void orientEnabled; void _orientRev

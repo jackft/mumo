@@ -639,8 +639,7 @@ declare module '@mumo/core' {
   	 * buffer — the resurrected track exists with every frame reading as "no
   	 * detection". Callers that need undo here must snapshot `getBuffer()`
   	 * themselves before calling this and restore it with `loadBuffer()` after
-  	 * an undo (see packages/tracking-fixer's trackStore.svelte.ts for the
-  	 * pattern: explicit before/after snapshots around every mutation, rather
+  	 * an undo (the pattern: explicit before/after snapshots around every mutation, rather
   	 * than relying on Y.UndoManager for buffer-affecting ops).
   	 */
   	removeTrack(trackSetId: ID, trackId: ID): void;

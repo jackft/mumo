@@ -30,8 +30,6 @@ export default tseslint.config(
       // throwaway prototypes outside the pnpm workspace: no tsconfig, no
       // shared conventions, not shipped
       'experiments/**',
-      // A prototype, moved out of experiments/ but not yet held to the lint rules.
-      'packages/tracking-fixer/**',
       // one-off verification scripts left beside the profiling harness
       'packages/profiling/*_tmp.mjs',
     ],
@@ -68,24 +66,6 @@ export default tseslint.config(
       '@typescript-eslint/no-invalid-void-type': 'off',
       '@typescript-eslint/no-unnecessary-type-parameters': 'off',
       '@typescript-eslint/no-confusing-void-expression': 'off',
-    },
-  },
-
-  // OpenCV.js ships no types: `cv` is `any` by declaration (cv.ts `CV`), so
-  // every call into it is "unsafe" by construction. The wrappers' own
-  // signatures are typed; what crosses into OpenCV cannot be.
-  {
-    files: ['packages/camera-calibration/src/**/*.ts'],
-    rules: {
-      '@typescript-eslint/no-unsafe-assignment': 'off',
-      '@typescript-eslint/no-unsafe-member-access': 'off',
-      '@typescript-eslint/no-unsafe-call': 'off',
-      '@typescript-eslint/no-unsafe-return': 'off',
-      '@typescript-eslint/no-unsafe-argument': 'off',
-      // OpenCV's numeric constants are `any` too (flags are summed)
-      '@typescript-eslint/restrict-plus-operands': 'off',
-      // `CV | null` documents intent even though `CV` is `any`
-      '@typescript-eslint/no-redundant-type-constituents': 'off',
     },
   },
 

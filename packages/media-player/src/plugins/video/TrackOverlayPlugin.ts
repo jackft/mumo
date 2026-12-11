@@ -553,7 +553,7 @@ export class TrackOverlayPlugin implements VideoPlugin {
    * instance's own mousemove handler still does that for standalone usage
    * (a single TrackOverlayPlugin on a canvas, e.g. mumo's main app). It
    * exists for callers juggling SEVERAL instances on one shared canvas
-   * (tracking-fixer's "every box" + "the one focused box" pair) who need to
+   * (an "every box" + "the one focused box" pair) who need to
    * combine multiple plugins' hints into one final decision instead of
    * letting each instance's own handler blindly overwrite the others' —
    * which is exactly what happens without this: the focused-track instance

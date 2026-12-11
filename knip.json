@@ -27,15 +27,6 @@
       // One-off verification scripts.
       "ignore": ["*_tmp.mjs", "measure-full.mjs"]
     },
-    "packages/tracking-fixer": {
-      // A prototype: manual test scripts run by hand, loosely kept deps.
-      "ignore": ["scripts/manual-*.ts"],
-      "ignoreDependencies": ["pixi.js", "yjs"]
-    },
-    "packages/camera-calibration": {
-      // Pulled in by an @import in src/styles.css, which knip does not read.
-      "ignoreDependencies": ["@mumo/theme"]
-    },
     "packages/desktop": {
       // Run by the package's own `test` (under Electron) and `e2e` scripts.
       "entry": ["tests-electron/**/*.test.ts", "e2e/**/*.test.ts"],
