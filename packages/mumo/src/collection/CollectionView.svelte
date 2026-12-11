@@ -1588,7 +1588,7 @@
     background: var(--color-bg-0);
     border-bottom: 1px solid var(--color-border);
     -webkit-app-region: drag;
-    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 0.5rem;
+    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 max(0.5rem, var(--titlebar-inset-left, 0px));
     display: flex;
     align-items: center;
     gap: 6px;

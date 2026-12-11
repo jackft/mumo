@@ -176,7 +176,7 @@
     display: flex;
     align-items: center;
     gap: 0;
-    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 0.5rem;
+    padding: 0 max(0.5rem, calc(100vw - env(titlebar-area-width, 100vw))) 0 max(0.5rem, var(--titlebar-inset-left, 0px));
     background: var(--color-menubar-bg);
     border-bottom: 1px solid var(--color-bg-5);
     flex-shrink: 0;
