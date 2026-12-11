@@ -17,7 +17,8 @@
       // entry detection for this workspace rather than adding to it, which
       // floods unrelated tests/exports as newly "unused" — `ignore` is the
       // targeted fix.)
-      "ignore": ["src/demo/**"]
+      // public/symbol/data: plain scripts the symbol demo pages load by <script src>.
+      "ignore": ["src/demo/**", "public/symbol/data/**"]
     },
     "packages/profiling": {
       // Run by hand or through the `profile` script's `sh -c` wrapper, which
