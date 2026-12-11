@@ -16,7 +16,7 @@ import { syncFolders } from '../src/main/collection-sync.js'
 import { participantAttr } from '@mumo/mumo/collectionTypes'
 
 const repo = resolve(__dirname, '../../..')
-const GAME13 = join(repo, 'packages/mumo/public/symbol/game13.mumo')
+const SMALL = join(repo, 'pymumo/tests/data/collection_fixture.mumo')
 const EDGES = join(repo, 'pymumo/tests/data/grounding_edges.mumo')
 
 let db: Database.Database
@@ -25,7 +25,7 @@ let folder: string
 beforeEach(() => {
   db = openDb(':memory:')
   folder = mkdtempSync(join(tmpdir(), 'mumo-collection-'))
-  copyFileSync(GAME13, join(folder, 'game13.mumo'))
+  copyFileSync(SMALL, join(folder, 'small.mumo'))
   copyFileSync(EDGES, join(folder, 'edges.mumo'))
   addFolder(db, folder)
 })
@@ -37,17 +37,17 @@ afterEach(() => {
 describe('indexing a watched folder', () => {
   it('indexes each document once, skips unchanged files, and follows edits and deletions', async () => {
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 2, removed: 0 })
-    expect(getFolderDocuments(db).map(d => d.docTitle).sort()).toEqual(['edges', 'game13'])
+    expect(getFolderDocuments(db).map(d => d.docTitle).sort()).toEqual(['edges', 'small'])
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 0, removed: 0 })
 
     const later = new Date(Date.now() + 60_000)
-    utimesSync(join(folder, 'game13.mumo'), later, later)            // "edited"
+    utimesSync(join(folder, 'small.mumo'), later, later)            // "edited"
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 1, removed: 0 })
 
     rmSync(join(folder, 'edges.mumo'))
     expect(await syncFolders(db)).toEqual({ scanned: 1, updated: 0, removed: 1 })
-    expect(getFolderDocuments(db).map(d => d.docTitle)).toEqual(['game13'])
-    expect(searchUtterances(db, {}).items.every(u => u.docTitle === 'game13')).toBe(true)
+    expect(getFolderDocuments(db).map(d => d.docTitle)).toEqual(['small'])
+    expect(searchUtterances(db, {}).items.every(u => u.docTitle === 'small')).toBe(true)
   })
 
   it('a file that is not a document is skipped, not fatal', async () => {
@@ -69,16 +69,16 @@ describe('searching', () => {
 
   it('finds utterances by full text, with paging and a total', () => {
     const all = searchUtterances(db, {})
-    expect(all.total).toBeGreaterThan(50)
+    expect(all.total).toBeGreaterThan(5)
     const firstPage = searchUtterances(db, { limit: 5 })
     expect(firstPage.items).toHaveLength(5)
     expect(firstPage.total).toBe(all.total)
     expect(searchUtterances(db, { limit: 5, offset: 5 }).items[0]!.utteranceId).not.toBe(firstPage.items[0]!.utteranceId)
 
-    const hits = searchUtterances(db, { text: 'the' })
+    const hits = searchUtterances(db, { text: 'green' })
     expect(hits.total).toBeGreaterThan(0)
     expect(hits.total).toBeLessThan(all.total)
-    expect(hits.items.every(u => /\bthe\b/i.test(u.text))).toBe(true)
+    expect(hits.items.every(u => /\bgreen\b/i.test(u.text))).toBe(true)
     expect(hits.items[0]!.snippet).toContain('[')
   })
 
@@ -89,10 +89,10 @@ describe('searching', () => {
     expect(one.total).toBeGreaterThan(0)
     expect(one.items.every(u => u.speaker === speakers[0])).toBe(true)
 
-    const game13Path = join(folder, 'game13.mumo')
-    const inDoc = searchUtterances(db, { docPath: game13Path })
+    const smallPath = join(folder, 'small.mumo')
+    const inDoc = searchUtterances(db, { docPath: smallPath })
     expect(inDoc.total).toBeGreaterThan(0)
-    expect(inDoc.items.every(u => u.docPath === game13Path)).toBe(true)
+    expect(inDoc.items.every(u => u.docPath === smallPath)).toBe(true)
   })
 
   it('treats text as a regular expression when asked, and reports a bad one instead of throwing', () => {
@@ -108,13 +108,13 @@ describe('searching', () => {
   })
 
   it('composite conditions agree with the simple search they generalise', () => {
-    const simple = searchUtterances(db, { text: 'the' })
-    const composite = searchUtterancesComposite(db, { groups: [[{ text: 'the' }]] })
+    const simple = searchUtterances(db, { text: 'green' })
+    const composite = searchUtterancesComposite(db, { groups: [[{ text: 'green' }]] })
     expect(composite.total).toBe(simple.total)
   })
 
   it('finds one utterance followed by another within a window', () => {
-    const pairs = searchUtteranceSequences(db, { textA: 'okay', textB: 'the', withinUtts: 3 })
+    const pairs = searchUtteranceSequences(db, { textA: 'press', textB: 'okay', withinUtts: 3 })
     expect(pairs.total).toBeGreaterThan(0)
     expect(pairs.items.length).toBeGreaterThan(0)
   })
@@ -129,7 +129,7 @@ describe('searching', () => {
     // valid queries, including operators, are used as typed
     for (const typed of ['okay', '"the keypad"', 'okay OR yeah', 'key*', 'okay NOT yeah']) expect(searchText(db, typed)).toBe(typed)
     expect(searchText(db, '^uh-huh$', true)).toBe('^uh-huh$')        // regex mode: untouched
-    expect(searchUtterances(db, { text: "it's" }).total).toBeGreaterThan(0)
+    expect(searchUtterances(db, { text: 'seven' }).total).toBeGreaterThan(0)
   })
 
   it('searches tier annotations by tier', () => {
@@ -142,10 +142,7 @@ describe('searching', () => {
 })
 
 describe('a document with bookmarks and an untimed utterance', () => {
-  beforeEach(async () => {
-    copyFileSync(join(repo, 'pymumo/tests/data/collection_fixture.mumo'), join(folder, 'small.mumo'))
-    await syncFolders(db)
-  })
+  beforeEach(async () => { await syncFolders(db) })
   const small = () => join(folder, 'small.mumo')
 
   it('lists utterances in document order, an untimed one in its place', () => {
@@ -155,13 +152,8 @@ describe('a document with bookmarks and an untimed utterance', () => {
   it('finds people by what a document says about them, not only by label', () => {
     expect(getParticipantFacets(db).attrs).toEqual([
       { key: 'age', values: ['34'] },
-      { key: 'role', values: ['Actor', 'Director', 'teacher'] },
+      { key: 'role', values: ['teacher'] },
     ])
-    // role=Actor is ACT in game13 — and nobody elsewhere
-    const actor = searchUtterances(db, { speakers: [participantAttr('role', 'Actor')], limit: 500 })
-    const labelled = searchUtterances(db, { speakers: ['ACT'], limit: 500 })
-    expect(actor.total).toBeGreaterThan(0)
-    expect(actor.items.map(u => u.utteranceId)).toEqual(labelled.items.map(u => u.utteranceId))
     // values match whatever their capitalisation; a label and an attribute can be mixed
     expect(searchUtterances(db, { speakers: [participantAttr('role', 'TEACHER')] }).items.map(u => u.utteranceId)).toEqual(['u1', 'u3'])
     expect(searchUtterances(db, { speakers: [participantAttr('role', 'teacher'), 'B'], docPath: small() }).total).toBe(4)
@@ -173,10 +165,10 @@ describe('a document with bookmarks and an untimed utterance', () => {
     expect(searchPatterns(db, { speakers: [participantAttr('age', '34')] }).total).toBe(1)
     expect(searchUtteranceSequences(db, { textA: 'press', textB: 'okay', withinUtts: 2, speakersA: [participantAttr('role', 'teacher')] }).total).toBe(1)
     expect(searchUtteranceSequences(db, { textA: 'press', textB: 'okay', withinUtts: 2, speakersB: [participantAttr('role', 'teacher')] }).total).toBe(0)
-    expect(searchUtterancesComposite(db, { groups: [[{ speaker: participantAttr('role', 'Director') }, { text: 'okay' }]] }).total)
-      .toBe(searchUtterances(db, { speakers: ['DIR'], text: 'okay' }).total)
-    expect(searchAnnotations(db, { speakers: [participantAttr('role', 'Actor')], tierNames: ['button_press'] }).total)
-      .toBe(searchAnnotations(db, { speakers: ['ACT'], tierNames: ['button_press'] }).total)
+    expect(searchUtterancesComposite(db, { groups: [[{ speaker: participantAttr('role', 'teacher') }, { text: 'press' }]] }).total)
+      .toBe(searchUtterances(db, { speakers: ['A'], text: 'press', docPath: small() }).total)
+    expect(searchAnnotations(db, { speakers: [participantAttr('role', 'teacher')] }).total)
+      .toBe(searchAnnotations(db, { speakers: ['A'], docPath: small() }).total)
   })
 
   it('patterns: who takes part is a different question from who speaks one part', () => {
@@ -215,8 +207,8 @@ describe("the user's own data", () => {
 
   it('curated collections hold items and lose them with the collection', () => {
     const id = createCollection(db, 'good repairs')
-    addCollectionItem(db, id, { kind: 'utterance', docPath: '/x/game13.mumo', refId: 'u1', startS: 1, endS: 2, label: 'first' })
-    addCollectionItem(db, id, { kind: 'bookmark', docPath: '/x/game13.mumo', refId: 'b1' })
+    addCollectionItem(db, id, { kind: 'utterance', docPath: '/x/small.mumo', refId: 'u1', startS: 1, endS: 2, label: 'first' })
+    addCollectionItem(db, id, { kind: 'bookmark', docPath: '/x/small.mumo', refId: 'b1' })
     expect(listCollections(db)).toMatchObject([{ id, name: 'good repairs', itemCount: 2 }])
     const items = listCollectionItems(db, id)
     expect(items.map(i => i.kind).sort()).toEqual(['bookmark', 'utterance'])

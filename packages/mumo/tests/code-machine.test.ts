@@ -136,8 +136,7 @@ describe('code-defined StateMachines', () => {
 })
 
 describe('the example keypad plugin file', () => {
-  it('loads with the plugin runtime and matches the game 13 machine step for step', async () => {
-    const { game13KeypadMachine } = await import('../src/demo/game13-keypad-machine.js')
+  it('loads with the plugin runtime and runs the keypad step by step', async () => {
     // @ts-expect-error — a plain-JS user plugin, deliberately untyped
     const factory = (await import('../../../plugins/examples/example-keypad-machine.js')).default as () => MumoPlugin
     // Loaded into a real host next to the StateMachines plugin: it finds the
@@ -151,7 +150,6 @@ describe('the example keypad plugin file', () => {
     host.use(factory())
     host.destroy()
     expect(fromFile).toBeDefined()
-    expect({ ...fromFile, transitions: undefined }).toEqual({ ...game13KeypadMachine, transitions: undefined })
 
     const step = (machine: CodeStateMachine, keys: string[]) => {
       let state = { ...machine.initial }
@@ -163,7 +161,6 @@ describe('the example keypad plugin file', () => {
       return trace
     }
     const keys = ['7', '4', '⌫', '⌫', '7', '8', '4', '2', '3', '⌫', '9', '5', '3', '4', '1', '7', '2', '3', '4']
-    expect(step(fromFile!, keys)).toEqual(step(game13KeypadMachine, keys))
-    expect(step(game13KeypadMachine, keys).at(-1)).toMatchObject({ entered: '1234', attempts: 3, buf: '1234' })
+    expect(step(fromFile!, keys).at(-1)).toMatchObject({ entered: '1234', attempts: 3, buf: '1234' })
   })
 })

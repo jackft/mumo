@@ -41,7 +41,6 @@ Thumbs.db
 *.wav
 *.cha
 *.mumo
-!packages/mumo/public/symbol/game13.mumo
 # A public ACLEW gold-standard file the serialization tests read.
 !packages/serialization/tests/fixtures/*.eaf
 /*.mmeaf
@@ -85,3 +84,12 @@ packages/tracking-fixer/backend/.venv/
 
 # Working plans stay local
 PLAN.md
+
+# Demo pages and their data (Providence, game13) stay local
+packages/mumo/public/symbol/
+packages/mumo/src/demo/
+packages/mumo/symbol-core.html
+packages/mumo/demo-symbol.html
+packages/mumo/tests/game13-logic-demo.test.ts
+pymumo/tests/data/game13_grounding.json
+pymumo/tests/test_symbolic_game13.py

@@ -1,7 +1,7 @@
 // Grounding: the rules that turn grounding acts into "who holds what, when"
 // and "what is in common ground". Pure functions over minimal act shapes —
 // no document, no UI — so every view in the app shares ONE implementation. pymumo/src/mumo/symbolic.py mirrors these rules and is
-// held to them by a shared snapshot (pymumo/tests/data/game13_grounding.json).
+// held to them by a shared snapshot (pymumo/tests/data/grounding_edges.json).
 //
 // Nothing here is persisted: the document stores the acts; every reading is
 // derived.

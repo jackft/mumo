@@ -8,17 +8,7 @@
     },
     "packages/*": {},
     "packages/mumo": {
-      "entry": [],
-      // The demo pages (demo-*.html) load their entry scripts in src/demo/
-      // directly via a raw <script src> (dev-only routes, not part of the
-      // production build's index.html graph) — knip has no HTML compiler to
-      // follow that itself, so they otherwise read as unreachable/unused.
-      // (Setting `entry` instead of `ignore` here replaces knip's default
-      // entry detection for this workspace rather than adding to it, which
-      // floods unrelated tests/exports as newly "unused" — `ignore` is the
-      // targeted fix.)
-      // public/symbol/data: plain scripts the symbol demo pages load by <script src>.
-      "ignore": ["src/demo/**", "public/symbol/data/**"]
+      "entry": []
     },
     "packages/profiling": {
       // Run by hand or through the `profile` script's `sh -c` wrapper, which

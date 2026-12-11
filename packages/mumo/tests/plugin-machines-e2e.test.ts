@@ -1,9 +1,8 @@
-// End-to-end: game-13 button presses imported as a tier, a machine config in
+// End-to-end: keypad button presses imported as a tier, a machine config in
 // pluginData (as a loaded document would carry it), the machines plugin
 // deriving lanes through the PluginHost, and the adapter emitting ordinary
 // locked timeline bars. No UI — this is exactly the chain App.svelte renders.
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { AnnotationStore } from '@mumo/core'
 import {
   stateMachinesPlugin,
@@ -16,15 +15,14 @@ import { pluginLanesToTimeline } from '@mumo/plugin-host'
 const fakeTime = { now: () => 0, seek: () => {}, onTick: () => () => {} }
 const flush = () => new Promise<void>(r => queueMicrotask(() => r()))
 
-const game13 = (): { presses: { start: number; value: string }[] } =>
-   
-  new Function(`${readFileSync(process.cwd() + '/packages/mumo/public/symbol/data/game13.js', 'utf8')}; return GAME;`)()
+/** Keypad presses, one a second. */
+const presses = Array.from('74⌫⌫7842⌫395341723412⌫⌫5869', (value, i) => ({ value, start: i + 1 }))
 
-describe('machines plugin end-to-end on game 13', () => {
+describe('machines plugin end-to-end on keypad presses', () => {
   it('derives a lane from imported presses — type stays the raw digit (bar label), predicate names the event', async () => {
     const store = new AnnotationStore()
     const tier = store.addTier('button_press')
-    for (const [i, p] of game13().presses.entries())
+    for (const [i, p] of presses.entries())
       store.addAnnotation(p.value, [{ type: 'time', start: p.start, end: p.start }],
         { tierId: tier.id, predicate: 'press', button: p.value }, `press-${i}`)
 
