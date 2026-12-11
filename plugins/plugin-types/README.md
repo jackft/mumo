@@ -51,4 +51,4 @@ any release.
 changing anything a plugin can import, run `pnpm gen:plugin-types` and commit
 the result. `tests/sync.test.ts` fails if the file is stale, if it disagrees
 with what the app hands plugins at runtime, or if the example plugins in
-`docs/plugins` stop type-checking against it.
+`plugins/examples` stop type-checking against it.

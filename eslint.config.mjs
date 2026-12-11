@@ -30,6 +30,8 @@ export default tseslint.config(
       // throwaway prototypes outside the pnpm workspace: no tsconfig, no
       // shared conventions, not shipped
       'experiments/**',
+      // A prototype, moved out of experiments/ but not yet held to the lint rules.
+      'packages/tracking-fixer/**',
       // one-off verification scripts left beside the profiling harness
       'packages/profiling/*_tmp.mjs',
     ],

@@ -60,52 +60,6 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@26.6.6)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  experiments/tracking-fixer:
-    dependencies:
-      '@mumo/camera-calibration':
-        specifier: workspace:*
-        version: link:../../packages/camera-calibration
-      '@mumo/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@mumo/media-player':
-        specifier: workspace:*
-        version: link:../../packages/media-player
-      '@mumo/theme':
-        specifier: workspace:*
-        version: link:../../packages/theme
-      '@mumo/timeline':
-        specifier: workspace:*
-        version: link:../../packages/timeline
-      pixi.js:
-        specifier: ^8.23.0
-        version: 8.23.0
-      svelte:
-        specifier: ^5.57.3
-        version: 5.57.3(@typescript-eslint/types@8.72.2)
-      tabulator-tables:
-        specifier: ^6.7.1
-        version: 6.7.1
-      yjs:
-        specifier: ^13.6.33
-        version: 13.6.33
-    devDependencies:
-      '@sveltejs/vite-plugin-svelte':
-        specifier: ^7.3.1
-        version: 7.3.1(svelte@5.57.3(@typescript-eslint/types@8.72.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
-      '@types/tabulator-tables':
-        specifier: ^6.3.6
-        version: 6.3.6
-      svelte-check:
-        specifier: ^4.7.8
-        version: 4.7.8(picomatch@4.0.7)(svelte@5.57.3(@typescript-eslint/types@8.72.2))(typescript@6.0.3)
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      vite:
-        specifier: ^8.3.8
-        version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
-
   packages/audio-analysis-wasm: {}
 
   packages/camera-calibration:
@@ -528,6 +482,52 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
+
+  packages/tracking-fixer:
+    dependencies:
+      '@mumo/camera-calibration':
+        specifier: workspace:*
+        version: link:../camera-calibration
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mumo/media-player':
+        specifier: workspace:*
+        version: link:../media-player
+      '@mumo/theme':
+        specifier: workspace:*
+        version: link:../theme
+      '@mumo/timeline':
+        specifier: workspace:*
+        version: link:../timeline
+      pixi.js:
+        specifier: ^8.23.0
+        version: 8.23.0
+      svelte:
+        specifier: ^5.57.3
+        version: 5.57.3(@typescript-eslint/types@8.72.2)
+      tabulator-tables:
+        specifier: ^6.7.1
+        version: 6.7.1
+      yjs:
+        specifier: ^13.6.33
+        version: 13.6.33
+    devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.3.1
+        version: 7.3.1(svelte@5.57.3(@typescript-eslint/types@8.72.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      '@types/tabulator-tables':
+        specifier: ^6.3.6
+        version: 6.3.6
+      svelte-check:
+        specifier: ^4.7.8
+        version: 4.7.8(picomatch@4.0.7)(svelte@5.57.3(@typescript-eslint/types@8.72.2))(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.3.8
+        version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
 
   plugins/plugin-api:
     dependencies:

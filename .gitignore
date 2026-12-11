@@ -65,3 +65,20 @@ __pycache__/
 .ipynb_checkpoints/
 
 !pymumo/tests/data/*.mumo
+
+# Local-only: design notes, prototypes, the Wordgard migration scratch, and
+# the Providence corpus demo (corpus data + its demo pages)
+/docs/
+/experiments/
+/wg/
+/wordgard-main.zip
+/providence/
+packages/mumo/demo-providence.html
+packages/mumo/demo-repair-folia.html
+packages/mumo/src/demo/providence.ts
+packages/mumo/tests/providence-demo.test.ts
+
+# Research data (BFUSA / ProxiPrime tracking, camera calibration) stays local
+packages/tracking-fixer/data/
+packages/camera-calibration/testdata/
+packages/camera-calibration/test/fixtures/

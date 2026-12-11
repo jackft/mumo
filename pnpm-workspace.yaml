@@ -4,7 +4,6 @@ packages:
   # plugin — lives in its own top-level dir so nothing plugin-related is
   # scattered inside the app package.
   - 'plugins/*'
-  - 'experiments/tracking-fixer'
   # experiments/camera-calibration graduated to packages/camera-calibration
   # (now covered by the wildcard above). Other experiments stay opted out:
   # audio-analysis still references the pre-rename "spectrogram-wasm"

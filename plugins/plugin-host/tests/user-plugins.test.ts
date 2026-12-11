@@ -219,14 +219,14 @@ describe('pluginUrlForPath', () => {
   })
 })
 
-describe('the shipped example plugin (docs/plugins/example-plugin.js)', () => {
+describe('the shipped example plugin (plugins/examples/example-plugin.js)', () => {
   it('loads end-to-end through a REAL import + the manager, and contributes its surfaces', async () => {
     // The same steps the app takes, with data: URLs standing in for the
     // browser's blob: URLs (Node's native loader imports those): publish
     // the offered modules, point the file's imports at shims, import it.
     const offered = installPluginModules()
     const dataUrl = (source: string) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-    const source = readFileSync(`${process.cwd()}/docs/plugins/example-plugin.js`, 'utf8')
+    const source = readFileSync(`${process.cwd()}/plugins/examples/example-plugin.js`, 'utf8')
     const examplePath = dataUrl(rewritePluginImports(source,
       specifier => offered[specifier] ? dataUrl(moduleShimSource(specifier, offered[specifier])) : null, Object.keys(offered)))
     const store = new AnnotationStore()

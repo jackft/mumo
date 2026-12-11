@@ -16,8 +16,6 @@ const APP_DIR = resolve(import.meta.dirname, '../../mumo')
 const PAGES: Array<{ path: string; expect: string }> = [
   { path: '/', expect: 'File' },
   { path: '/demo-symbol.html', expect: 'Logic' },
-  { path: '/demo-providence.html', expect: 'Patterns' },
-  { path: '/demo-repair-folia.html', expect: 'Patterns' },
 ]
 
 async function waitForServer(url: string, timeoutMs: number): Promise<void> {

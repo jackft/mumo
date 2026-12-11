@@ -139,7 +139,7 @@ describe('the example keypad plugin file', () => {
   it('loads with the plugin runtime and matches the game 13 machine step for step', async () => {
     const { game13KeypadMachine } = await import('../src/demo/game13-keypad-machine.js')
     // @ts-expect-error — a plain-JS user plugin, deliberately untyped
-    const factory = (await import('../../../docs/plugins/example-keypad-machine.js')).default as () => MumoPlugin
+    const factory = (await import('../../../plugins/examples/example-keypad-machine.js')).default as () => MumoPlugin
     // Loaded into a real host next to the StateMachines plugin: it finds the
     // service and its machine runs.
     const store = new AnnotationStore(new Y.Doc())

@@ -60,7 +60,7 @@
     <p class="hint">
       A plugin is one .js file: <code>export default &#123; id, apiVersion: {PLUGIN_API_VERSION}, activate(ctx) &#125;</code>.
       It can import <code>@mumo/plugin-api</code>, <code>@mumo/core</code> and <code>@mumo/symbolic-parser</code>; bundle anything else into the file.
-      Plugins run with full access to the app. See <code>docs/plugins/example-plugin.js</code>.
+      Plugins run with full access to the app. See <code>plugins/examples/example-plugin.js</code>.
     </p>
 
     {#if machineRows.length === 0 && envRows.length === 0}

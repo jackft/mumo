@@ -14,7 +14,7 @@ import { exportNamesOf } from '@mumo/plugin-host/modules'
 import { generatePluginTypes, MODULE_ENTRIES, OUTPUT_PATH } from '../src/generate.js'
 
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
-const EXAMPLES = join(PACKAGE_DIR, '..', '..', 'docs', 'plugins')
+const EXAMPLES = join(PACKAGE_DIR, '..', 'examples')
 
 /** A plugin author's project: the types file plus their plugin files, with
  *  no access to this workspace's own packages. */
