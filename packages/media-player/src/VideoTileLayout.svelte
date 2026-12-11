@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte'
+  import type { Snippet } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import type { MultiMediaPlayer } from './MultiMediaPlayer.js'
   import type { MediaPlayer } from './MediaPlayer.js'
@@ -42,7 +43,11 @@
     playhead        = 0,
     controlsOnly    = false,
     layoutToggles   = [],
+    tileTools,
   }: {
+    /** Something the host stands down the left side of the tiles (a tool
+     *  strip): beside the tiles only, not the playback controls under them. */
+    tileTools?: Snippet
     /** Switches the host adds to the end of the bar, for how the pane
      *  around the tiles is laid out (e.g. something shown beside them). */
     layoutToggles?: Array<{ label: string; title: string; active: boolean; toggle(): void }>
@@ -333,6 +338,8 @@
   {@const cols = focusedId ? 1 : gridCols(vt.length)}
   <div class="vtl" class:vtl-controls-only={controlsOnly}>
     {#if !controlsOnly}
+    <div class="vtl-stage">
+    {@render tileTools?.()}
     <div class="vtl-tiles"
          class:vtl-grid={!focusedId && vt.length > 1}
          style:--cols={cols}>
@@ -382,6 +389,7 @@
           {/if}
         </div>
       {/each}
+    </div>
     </div>
     {/if}
 
@@ -503,7 +511,8 @@
 <style>
   .vtl { display: flex; flex-direction: column; min-width: 0; flex: 1; min-height: 0; }
   .vtl.vtl-controls-only { flex: none; }
-  .vtl-tiles { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .vtl-stage { flex: 1; min-height: 0; display: flex; flex-direction: row; }
+  .vtl-tiles { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
   .vtl-grid {
     display: grid;
     grid-template-columns: repeat(var(--cols, 2), 1fr);

@@ -33,6 +33,8 @@
     /** Fired on right-click of a keyframe-kind tick — selects it first if it wasn't already part of the current selection, then reports the full (possibly multi-tick) selection so the host can render its own context menu (same pattern as onBarContextMenu/onLaneContextMenu: this component never renders menu chrome itself). */
     onTickContextMenu?: (ticks: TickMark[], clientX: number, clientY: number) => void
     onLaneClick?: (laneId: string) => void
+    /** The lane the host treats as selected (e.g. where new things go): its row in the lane panel is marked. */
+    selectedLaneId?: string | null
     onLaneContextMenu?: (laneId: string, clientX: number, clientY: number) => void
     onBarDblClick?: (barId: string, clientX: number, clientY: number) => void
     onBarSuggestionHover?: (suggestionId: string | null, clientX: number, clientY: number) => void
@@ -64,6 +66,7 @@
     onDeleteTicks,
     onTickContextMenu,
     onLaneClick,
+    selectedLaneId = null,
     onLaneContextMenu,
     onBarDblClick,
     onBarSuggestionHover,
@@ -455,6 +458,7 @@
   const POINT_GRIP_REACH = 15  // px either side that count as a hit when selected
   const POINT_MOVE_ZONE  = 3   // px either side of the stem that still move it
   const POINT_COLLAPSE_PX = 5  // an edge dragged this close to the other makes an instant
+  const BAR_KEYFRAME_S   = 5   // half-size of a keyframe diamond on a bar, px
   const SIGNAL_H        = 50   // default signal channel height
   const SUMMARY_H       = 22   // overview strip (bars + viewport indicator)
   const PAIR_HANDLE_H   = 3    // px height of the per-group resize handle
@@ -1494,7 +1498,7 @@
     obj.fill.width = stemW; obj.fill.height = bh
     const sk = bar.suggestionKind
     obj.fill.tint = sk === 'add' || sk === 'move-new' ? 0x22c55e : sk === 'move-old' || sk === 'delete' ? 0xef4444 : _barColor(bar, lo)
-    obj.fill.alpha = sk ? 0.7 : 0.95
+    obj.fill.alpha = bar.keyframes?.length ? 0 : sk ? 0.7 : 0.95  // a keyframe is its diamond (see _drawBarKeyframes)
     if (!lbl) return
     if (!bar.label) { lbl.visible = false; return }
     if (lbl.text !== bar.label) lbl.text = bar.label
@@ -1517,12 +1521,32 @@
   /** Flag on top of a marker's stem, plus the two stretch grips when selected. */
   function _drawPointDecor(bar: BarItem, bx: number, by: number, bh: number, color: number, selected: boolean) {
     const flag = selected ? POINT_FLAG + 2 : POINT_FLAG
-    barBorderGfx.poly([bx - flag, by, bx + flag, by, bx, by + flag * 1.5]).fill({ color })
+    if (!bar.keyframes?.length) barBorderGfx.poly([bx - flag, by, bx + flag, by, bx, by + flag * 1.5]).fill({ color })
     if (!selected || !_pointResizable(bar)) return
     const cy = by + bh / 2 + 2
     for (const dir of [-1, 1]) {
       const gx = bx + dir * POINT_GRIP_AT
       barBorderGfx.poly([gx - dir * 2, cy - 4, gx - dir * 2, cy + 4, gx + dir * 3, cy]).fill({ color, alpha: 0.75 })
+    }
+  }
+
+  /** Where a bar's keyframes are now: they keep their place along the bar while it is dragged. */
+  function _barKeyframeTimes(bar: BarItem, start: number, end: number): number[] {
+    const kfs = bar.keyframes ?? []
+    const len = bar.end - bar.start
+    if (end <= start || len <= 0) return kfs.length ? [start] : []
+    return kfs.map(k => start + (k - bar.start) * (end - start) / len)
+  }
+
+  /** A diamond per keyframe, at the bar's middle height. */
+  function _drawBarKeyframes(bar: BarItem, start: number, end: number, by: number, bh: number, color: number, selected: boolean, xScale: LinearScale) {
+    const S = selected ? BAR_KEYFRAME_S + 1 : BAR_KEYFRAME_S
+    const cy = by + bh / 2
+    for (const t of _barKeyframeTimes(bar, start, end)) {
+      const x = xScale.map(t)
+      barBorderGfx.poly([x, cy - S, x + S, cy, x, cy + S, x - S, cy])
+        .fill({ color: selected ? 0xffffff : color })
+        .stroke({ width: selected ? 2 : 1, color: selected ? color : 0x000000, alpha: selected ? 1 : 0.55 })
     }
   }
 
@@ -1767,6 +1791,7 @@
       if (bx + bw < 0 || bx > w) continue
       const by = lo.y + BAR_INSET
       const bh = lo.height - BAR_INSET * 2
+      if (obj.bar.keyframes?.length) _drawBarKeyframes(obj.bar, start, end, by, bh, _barColor(obj.bar, lo), bar.nodeId === _selectedId, xScale)
 
       if (_isPoint(obj.bar, start, end)) {
         const sk = bar.suggestionKind
@@ -2432,6 +2457,14 @@
         onBarCtrlClick?.(bar.nodeId, t)
         canvasEl.releasePointerCapture(e.pointerId)
         return
+      }
+
+      // On a keyframe diamond: go to that keyframe (the bar is selected as usual below).
+      if (bar.keyframes?.length) {
+        const xs = makeXScale()
+        const { start, end } = getBarTimes(bar)
+        const at = _barKeyframeTimes(bar, start, end).find(k => Math.abs(xs.map(k) - x) <= BAR_KEYFRAME_S + 2)
+        if (at !== undefined) { localPlayhead = at; onSeek?.(at); renderPlayhead() }
       }
 
       if (!bar.locked && bar.constraint === 'time_subdivision') {
@@ -3184,7 +3217,7 @@
       if (bar.type === 'token') continue
       const obj = barObjs.get(bar.id)
       if (!obj) continue
-      if (obj.bar.label !== bar.label) labelChanged = true
+      if (obj.bar.label !== bar.label || (obj.bar.keyframes ?? []).join() !== (bar.keyframes ?? []).join()) labelChanged = true
       if (obj.bar.start !== bar.start || obj.bar.end !== bar.end) {
         const oldStart = obj.bar.start
         const oldEnd   = obj.bar.end
@@ -3660,8 +3693,9 @@
       <div
         class="panel-row"
         role="option"
-        aria-selected={false}
+        aria-selected={selectedLaneId === row.lane.id}
         tabindex="-1"
+        class:panel-selected={selectedLaneId === row.lane.id}
         class:panel-group-start={row.isGroupStart}
         class:panel-dragging={panelDragId === row.lane.id}
         class:panel-drop-before={panelDropId === row.lane.id && !panelDropAfter}
@@ -3802,6 +3836,10 @@
     overflow: hidden;
     flex-shrink: 0;
   }
+
+  /* The selected lane: a bar down its left edge and its name in the accent colour. */
+  .panel-row.panel-selected { box-shadow: inset 3px 0 0 var(--color-primary); }
+  .panel-row.panel-selected :global(.row-label) { color: var(--color-primary); font-weight: 600; }
 
   .panel-row.panel-group-start::before {
     content: '';

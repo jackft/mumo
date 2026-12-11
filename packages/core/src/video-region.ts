@@ -3,10 +3,12 @@
 // A box annotation carries a `time` anchor (its span on a tier, like any
 // timeline annotation) and one `video-region` anchor per video it is boxed
 // in (which video, and the box keyframes) — the same animal seen by two
-// cameras at once is one annotation with two boxes. A box is visible while
-// the playhead is inside the time span; its rectangle at time t is
-// interpolated between the keyframes bracketing t, and held at the
-// first/last keyframe outside them. Pure functions only — callers write the
+// cameras at once is one annotation with two boxes. A box belongs to its
+// keyframes, not to a span: drawn, it is one keyframe at one frame (an
+// instant on the tier) and shows on that frame only. Given more keyframes
+// it shows from the first to the last, its rectangle interpolated between
+// the two around the playhead, and the annotation's span is what the
+// keyframes cover. Pure functions only — callers write the
 // result back via store.updateAnnotation.
 
 import type { AnchorJSON, AnnotationJSON, ArtifactRectangleJSON, VideoBoxKeyframeJSON } from './types.js'
@@ -106,22 +108,63 @@ function rect(k: VideoBoxKeyframeJSON): ArtifactRectangleJSON {
   return { x: k.x, y: k.y, width: k.width, height: k.height }
 }
 
-/** Keyframes travel with their annotation: when new anchors MOVE the time span
- *  (both edges by the same amount) and leave a box's keyframes as they were,
- *  the keyframes shift by that amount too. A resize (one edge, or a changed
- *  length) trims or extends the span around keyframes that stay put, and a
- *  caller that passes new keyframes itself is left alone. */
+/** How far (seconds) the playhead may sit from a box's first/last keyframe and
+ *  still show it: under a frame, so a box at one keyframe shows on its frame. */
+export const BOX_VISIBLE_SLOP_SEC = 0.02
+
+/** Whether a box with these keyframes is on screen at `t`: only from its
+ *  first keyframe to its last (a box at one keyframe shows on that frame only). */
+export function boxVisibleAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): boolean {
+  const n = keyframes.length
+  return n > 0 && t >= keyframes[0]!.t - BOX_VISIBLE_SLOP_SEC && t <= keyframes[n - 1]!.t + BOX_VISIBLE_SLOP_SEC
+}
+
+/** The stretch of time covered by the keyframes of all an annotation's boxes. */
+export function keyframeSpanOf(anchors: readonly AnchorJSON[]): { start: number; end: number } | undefined {
+  let start = Infinity, end = -Infinity
+  for (const a of anchors) {
+    if (a.type !== 'video-region') continue
+    for (const k of a.keyframes) { start = Math.min(start, k.t); end = Math.max(end, k.t) }
+  }
+  return start <= end ? { start, end } : undefined
+}
+
+/** Anchors with the time span set to what the box keyframes cover: a box
+ *  annotation lasts from its first keyframe to its last (one keyframe: an instant). */
+export function fitSpanToKeyframes(anchors: readonly AnchorJSON[]): AnchorJSON[] {
+  const span = keyframeSpanOf(anchors)
+  if (!span) return [...anchors]
+  const start = +span.start.toFixed(6), end = +span.end.toFixed(6)
+  return anchors.map(a => a.type === 'time' ? { ...a, start, end } : a)
+}
+
+/** Keyframes travel with their annotation: when new anchors change the time
+ *  span and leave a box's keyframes as they were, the keyframes are re-timed
+ *  onto the new span — shifted by a move, stretched by a resize. An instant
+ *  pulled out into a span gets its box at both ends (the box now lasts); a
+ *  span collapsed to an instant keeps its first keyframe. A caller that
+ *  changes any box's keyframes itself is left alone. */
 export function carryKeyframes(before: readonly AnchorJSON[], after: AnchorJSON[]): AnchorJSON[] {
   const was = timeSpanOf({ anchors: before as AnchorJSON[] })
   const now = timeSpanOf({ anchors: after })
   if (!was || !now) return after
-  const delta = now.start - was.start
-  if (Math.abs(delta) < 1e-9 || Math.abs((now.end - now.start) - (was.end - was.start)) > 1e-6) return after
+  if (Math.abs(now.start - was.start) < 1e-9 && Math.abs(now.end - was.end) < 1e-9) return after
+  // Only a change to the span alone: a caller that touched any box has set the span to suit.
+  const untouched = (list: readonly AnchorJSON[], other: readonly AnchorJSON[]) => list.every(a => {
+    if (a.type !== 'video-region') return true
+    const o = other.find(b => b.type === 'video-region' && b.mediaKey === a.mediaKey)
+    return o?.type === 'video-region' && sameKeyframes(o.keyframes, a.keyframes)
+  })
+  if (!untouched(before, after) || !untouched(after, before)) return after
+  const wasLen = was.end - was.start, nowLen = now.end - now.start
   return after.map(a => {
-    if (a.type !== 'video-region') return a
-    const old = before.find(b => b.type === 'video-region' && b.mediaKey === a.mediaKey)
-    if (old?.type !== 'video-region' || !sameKeyframes(old.keyframes, a.keyframes)) return a
-    return { ...a, keyframes: a.keyframes.map(k => ({ ...k, t: +(k.t + delta).toFixed(6) })) }
+    if (a.type !== 'video-region' || a.keyframes.length === 0) return a
+    const first = a.keyframes[0]!
+    let keyframes: VideoBoxKeyframeJSON[]
+    if (nowLen < KEYFRAME_EPSILON_SEC) keyframes = [{ ...first, t: now.start }]
+    else if (wasLen < KEYFRAME_EPSILON_SEC) keyframes = [{ ...first, t: now.start }, { ...first, t: now.end }]
+    else keyframes = a.keyframes.map(k => ({ ...k, t: +(now.start + (k.t - was.start) * nowLen / wasLen).toFixed(6) }))
+    return { ...a, keyframes }
   })
 }
 

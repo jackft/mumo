@@ -19,6 +19,12 @@
   const embedConfig = $derived(session.embedConfig)
   const { appTheme, media, timelineEditing, patternTools, videoTracks, tierEditing, barMenu, transport } = getControllers()
 
+  // Selecting an annotation selects the tier it is on.
+  $effect(() => {
+    const tierId = session.selectedId ? session.store.getAnnotation(session.selectedId)?.features.tierId : undefined
+    if (tierId) session.selectedLaneId = `ann:${tierId}`
+  })
+
   const _showTimeline   = $derived(embedConfig?.features?.timeline   !== false)
   function startTimelineResize(e: PointerEvent) {
     const startY = e.clientY; const startH = view.timelinePaneH
@@ -76,7 +82,8 @@
           : new Set(),
       )
     }}
-    onLaneClick={videoTracks.handleLaneClick}
+    onLaneClick={(laneId) => { session.selectedLaneId = laneId; videoTracks.handleLaneClick(laneId) }}
+    selectedLaneId={session.selectedLaneId}
     onLaneContextMenu={tierEditing.handleLaneContextMenu}
     onRenameLane={tierEditing.handleRenameLane}
     onBarDblClick={timelineEditing.handleBarDblClick}

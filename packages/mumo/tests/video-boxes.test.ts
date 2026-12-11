@@ -1,6 +1,6 @@
-// Video boxes: drawing a box makes (or extends) a tier annotation with a
-// video-region anchor per video; editing sets keyframes; a tier holds one box
-// per video at a time; linked entities name the box.
+// Video boxes: drawing a box makes one keyframe — an instant on the tier —
+// with a video-region anchor per video; editing sets keyframes, and the
+// annotation spans what they cover; linked entities name the box.
 import { describe, expect, it } from 'vitest'
 import { REL_MENTIONS, videoRegionOf, videoRegionsOf, timeSpanOf } from '@mumo/core'
 import type { MediaPlayer, VideoBox, VideoBoxPlugin } from '@mumo/media-player'
@@ -52,14 +52,14 @@ function setup(players = [fakePlayer('p1', '/v/camA.mp4')]) {
 const BOX = { x: 0.1, y: 0.1, width: 0.2, height: 0.3 }
 
 describe('video boxes', () => {
-  it('drawing makes a 2 s annotation with a box on the target tier and asks for its label', () => {
+  it('drawing makes an instant with one keyframe on the target tier and asks for its label', () => {
     const { session, overlays: [cam], labelled, sync } = setup()
     const tier = session.store.addTier('Tracker A')
     sync()
     cam!.onCreate!(BOX, 5, [0, 0])
     sync()
     const ann = session.store.allAnnotations().find(a => a.features.tierId === tier.id)!
-    expect(timeSpanOf(ann)).toEqual({ start: 5, end: 7 })
+    expect(timeSpanOf(ann)).toEqual({ start: 5, end: 5 })
     expect(videoRegionOf(ann)).toEqual({ type: 'video-region', mediaKey: '/v/camA.mp4', keyframes: [{ t: 5, ...BOX }] })
     expect(labelled).toEqual([ann.id])
     expect(session.selectedId).toBe(ann.id)
@@ -81,18 +81,20 @@ describe('video boxes', () => {
     expect(videoRegionOf(session.store.getAnnotation(said.id)!)?.keyframes).toEqual([{ t: 4, ...BOX }])
   })
 
-  it('stops a new box at the next annotation on the tier', () => {
+  it('an annotation with a span of its own keeps it when given a box', () => {
     const { session, overlays: [cam], sync } = setup()
     const tier = session.store.addTier('Tracker A')
-    session.store.addAnnotation('', [{ type: 'time', start: 6, end: 8 }], { tierId: tier.id })
+    const said = session.store.addAnnotation('Kibo', [{ type: 'time', start: 3, end: 6 }], { tierId: tier.id })
     sync()
-    cam!.onCreate!(BOX, 5, [0, 0])
+    cam!.onCreate!(BOX, 4, [0, 0])
     sync()
-    const made = session.store.allAnnotations().find(a => videoRegionOf(a))!
-    expect(timeSpanOf(made)).toEqual({ start: 5, end: 6 })
+    cam!.onEdit!(said.id, { ...BOX, x: 0.5 }, 5)
+    sync()
+    expect(timeSpanOf(session.store.getAnnotation(said.id)!)).toEqual({ start: 3, end: 6 })
+    expect(videoRegionOf(session.store.getAnnotation(said.id)!)?.keyframes.map(k => k.t)).toEqual([4, 5])
   })
 
-  it('edits set keyframes; removing one re-interpolates but the last one stays', () => {
+  it('edits set keyframes and the span follows them; the last keyframe stays', () => {
     const { session, overlays: [cam], boxes, sync } = setup()
     session.store.addTier('Tracker A')
     sync()
@@ -102,22 +104,35 @@ describe('video boxes', () => {
     cam!.onEdit!(id, { ...BOX, x: 0.5 }, 6)
     sync()
     expect(videoRegionOf(session.store.getAnnotation(id)!)?.keyframes.map(k => [k.t, k.x])).toEqual([[5, 0.1], [6, 0.5]])
+    expect(timeSpanOf(session.store.getAnnotation(id)!)).toEqual({ start: 5, end: 6 })
+    // An edit a hair off a keyframe's time edits that keyframe.
+    cam!.onEdit!(id, { ...BOX, x: 0.6 }, 6.01)
+    sync()
+    expect(videoRegionOf(session.store.getAnnotation(id)!)?.keyframes.map(k => [k.t, k.x])).toEqual([[5, 0.1], [6, 0.6]])
     cam!.time = 6
     boxes.removeKeyframeHere()
     expect(videoRegionOf(session.store.getAnnotation(id)!)?.keyframes.map(k => k.t)).toEqual([5])
+    expect(timeSpanOf(session.store.getAnnotation(id)!)).toEqual({ start: 5, end: 5 })
     boxes.removeKeyframeHere()  // the last keyframe of the only box stays
     expect(videoRegionOf(session.store.getAnnotation(id)!)).toBeDefined()
   })
 
-  it('refuses a second box on a tier in the same video at the same time', () => {
+  it('drawing where the tier already has a box sets that box’s keyframe; elsewhere it is a new box', () => {
     const { session, overlays: [cam], sync } = setup()
     session.store.addTier('Tracker A')
     sync()
     cam!.onCreate!(BOX, 5, [0, 0])
     sync()
-    cam!.onCreate!(BOX, 6, [0, 0])
+    const id = session.selectedId!
+    cam!.onCreate!({ ...BOX, x: 0.4 }, 5, [0, 0])   // same frame: redrawn
     sync()
     expect(session.store.allAnnotations()).toHaveLength(1)
+    expect(videoRegionOf(session.store.getAnnotation(id)!)?.keyframes).toEqual([{ t: 5, ...BOX, x: 0.4 }])
+    session.selectedId = null
+    cam!.onCreate!(BOX, 6, [0, 0])                  // another frame, nothing selected: another box
+    sync()
+    expect(session.store.allAnnotations()).toHaveLength(2)
+    expect(cam!.boxes.map(b => b.keyframes.map(k => k.t))).toEqual([[5], [6]])
   })
 
   it('the same annotation gets one box per camera, each shown only in its own video', () => {
@@ -127,7 +142,7 @@ describe('video boxes', () => {
     camA!.onCreate!(BOX, 5, [0, 0])
     sync()
     const id = session.selectedId!
-    camB!.onCreate!({ ...BOX, x: 0.6 }, 5.5, [0, 0])
+    camB!.onCreate!({ ...BOX, x: 0.6 }, 5, [0, 0])
     sync()
     expect(session.store.allAnnotations()).toHaveLength(1)
     expect(videoRegionsOf(session.store.getAnnotation(id)!).map(r => r.mediaKey)).toEqual(['/v/camA.mp4', '/v/camB.mp4'])
@@ -145,34 +160,43 @@ describe('video boxes', () => {
     expect(videoRegionsOf(session.store.getAnnotation(id)!).map(r => r.mediaKey)).toEqual(['/v/camB.mp4'])
   })
 
-  it('adjusting the box past its span extends it; X extends it where it is; a neighbour blocks it', () => {
-    const { session, overlays: [cam], boxes, sync } = setup()
+  it('drawing with a box selected carries it on to this frame; deselected, it is a new box; a neighbour blocks it', () => {
+    const { session, overlays: [cam], sync } = setup()
     const tier = session.store.addTier('Kibo')
     sync()
     cam!.onCreate!(BOX, 5, [0, 0])
     sync()
     const id = session.selectedId!
     const ann = () => session.store.getAnnotation(id)!
-    // Dragged as a ghost at 9 s: the span reaches 9 s and there is a keyframe there.
-    cam!.onEdit!(id, { ...BOX, x: 0.4 }, 9)
+    // Still selected: drawn again at 9 s, the box runs 5–9 s.
+    cam!.onCreate!({ ...BOX, x: 0.5 }, 9, [0, 0])
     sync()
+    expect(session.store.allAnnotations()).toHaveLength(1)
     expect(timeSpanOf(ann())).toEqual({ start: 5, end: 9 })
-    expect(videoRegionOf(ann())!.keyframes.map(k => k.t)).toEqual([5, 9])
-    // X at 12 s: extended where it was last.
-    cam!.time = 12
-    expect(boxes.canExtendHere()).toBe(true)
-    boxes.extendHere()
+    expect(videoRegionOf(ann())!.keyframes.map(k => [k.t, k.x])).toEqual([[5, 0.1], [9, 0.5]])
+    // Drawn in between: a keyframe there.
+    cam!.onCreate!({ ...BOX, x: 0.2 }, 7, [0, 0])
     sync()
-    expect(timeSpanOf(ann())).toEqual({ start: 5, end: 12 })
-    expect(videoRegionOf(ann())!.keyframes.at(-1)).toMatchObject({ t: 12, x: 0.4 })
-    expect(boxes.canExtendHere()).toBe(false)
+    expect(videoRegionOf(ann())!.keyframes.map(k => k.t)).toEqual([5, 7, 9])
     // Another annotation on the tier is in the way: nothing changes.
     session.store.addAnnotation('', [{ type: 'time', start: 14, end: 15 }], { tierId: tier.id })
     sync()
-    cam!.time = 20
-    boxes.extendHere()
-    expect(timeSpanOf(ann())).toEqual({ start: 5, end: 12 })
-    expect(videoRegionOf(ann())!.keyframes).toHaveLength(3)
+    cam!.onCreate!(BOX, 20, [0, 0])
+    sync()
+    expect(timeSpanOf(ann())).toEqual({ start: 5, end: 9 })
+    expect(session.store.allAnnotations()).toHaveLength(2)
+    // Shift+drag: a box of its own on the same tier, though one is selected.
+    session.selectedId = id
+    cam!.onCreate!(BOX, 30, [0, 0], true)
+    sync()
+    expect(session.store.allAnnotations()).toHaveLength(3)
+    expect(timeSpanOf(ann())).toEqual({ start: 5, end: 9 })
+    // Nothing selected: a new box.
+    session.selectedId = null
+    cam!.onCreate!(BOX, 20, [0, 0])
+    sync()
+    expect(session.store.allAnnotations()).toHaveLength(4)
+    expect(timeSpanOf(session.store.getAnnotation(session.selectedId!)!)).toEqual({ start: 20, end: 20 })
   })
 
   it('a tier tied to a video only takes boxes drawn there; drawing switches to the participant’s tier for the video', () => {
@@ -183,7 +207,7 @@ describe('video boxes', () => {
     sync()
     const onTier = (id: string) => session.store.allAnnotations().filter(a => a.features.tierId === id).length
 
-    boxes.targetTierId = kiboA.id
+    session.selectedLaneId = `ann:${kiboA.id}`
     camA!.onCreate!(BOX, 5, [0, 0])
     sync()
     camB!.onCreate!(BOX, 5, [0, 0])   // same target, other camera → Kibo's tier for camera B
@@ -192,7 +216,7 @@ describe('video boxes', () => {
     expect([camA!.boxes[0]!.label, camB!.boxes[0]!.label]).toEqual(['Kibo', 'Kibo'])  // unlabelled: the tier's participant
     expect(boxes.targetTierId).toBe(kiboA.id)
 
-    boxes.targetTierId = amaraA.id    // no participant, no tier for camera B: refused
+    session.selectedLaneId = `ann:${amaraA.id}`    // no participant, no tier for camera B: refused
     camB!.onCreate!(BOX, 8, [0, 0])
     sync()
     expect(session.store.allAnnotations()).toHaveLength(2)

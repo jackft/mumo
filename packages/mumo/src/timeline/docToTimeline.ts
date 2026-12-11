@@ -2,7 +2,7 @@
 import type { Node } from 'prosemirror-model'
 import type { Lane, BarItem } from '@mumo/timeline'
 import type { TierDef, Annotation, TokenStore, LinguisticType, TierConstraint, AnnotationStore, AnchorJSON } from '@mumo/core'
-import { isTokenLtId, TOKEN_LT_II_ID, baseTextContent, orderTiersDepthFirst, buildTierDepths } from '@mumo/core'
+import { videoRegionsOf, isTokenLtId, TOKEN_LT_II_ID, baseTextContent, orderTiersDepthFirst, buildTierDepths } from '@mumo/core'
 import { tileTokens } from '../document/docOps.js'
 
 // Dark grey — provides contrast for the dx/dy/velocity motion curve overlays.
@@ -478,6 +478,8 @@ export function docToTimeline(
         ? undefined
         : resolveConstraint(tier)
       const annSugEntry = annSugMap.get(ann.id)
+      // A video box's keyframes show on its bar (one keyframe: the bar is a diamond).
+      const boxKeyframes = [...new Set(videoRegionsOf(ann).flatMap(r => r.keyframes.map(k => k.t)))].sort((a, b) => a - b)
       bars.push({
         id: ann.id,
         nodeId: ann.id,
@@ -492,6 +494,8 @@ export function docToTimeline(
         ...(annConstraint !== undefined ? { constraint: annConstraint } : {}),
         ...(annLI !== undefined ? { listIndex: annLI } : {}),
         ...(annSugEntry !== undefined ? { suggestionKind: annSugEntry.kind, suggestionId: annSugEntry.suggestionId } : {}),
+        // A box is timed by its keyframes, set on the video: its bar is not dragged or stretched here.
+        ...(boxKeyframes.length > 0 ? { keyframes: boxKeyframes, locked: true } : {}),
       })
 
       // For moved annotations: also push a ghost bar at the proposed new position.

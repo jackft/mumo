@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boxAt, setKeyframe, removeKeyframe, clampBox, keyframeAt, MIN_BOX_SIZE, videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion, carryKeyframes, meanBoxArea } from '../src/video-region.js'
+import { boxAt, setKeyframe, removeKeyframe, clampBox, keyframeAt, MIN_BOX_SIZE, videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion, carryKeyframes, meanBoxArea, boxVisibleAt, keyframeSpanOf, fitSpanToKeyframes } from '../src/video-region.js'
 import { AnnotationStore } from '../src/store.js'
 
 const A = { t: 1, x: 0.1, y: 0.1, width: 0.2, height: 0.2 }
@@ -52,7 +52,7 @@ describe('one box per video', () => {
 describe('keyframes travel with a moved annotation', () => {
   const region = { type: 'video-region' as const, mediaKey: 'a.mp4', keyframes: [A, B] }
 
-  it('store.updateAnnotation shifts keyframes on a move, not on a resize', () => {
+  it('store.updateAnnotation re-times keyframes onto a moved or resized span', () => {
     const store = new AnnotationStore()
     const tier = store.addTier('Kibo')
     const ann = store.addAnnotation('', [{ type: 'time', start: 1, end: 3 }, region], { tierId: tier.id })
@@ -63,10 +63,26 @@ describe('keyframes travel with a moved annotation', () => {
 
     retime(11, 13)          // moved +10 s
     expect(times()).toEqual([11, 13])
-    retime(11, 20)          // end dragged out: keyframes stay
-    expect(times()).toEqual([11, 13])
-    retime(12, 20)          // start trimmed: keyframes stay
-    expect(times()).toEqual([11, 13])
+    retime(11, 20)          // end dragged out: the last keyframe goes with it
+    expect(times()).toEqual([11, 20])
+    retime(14, 20)          // start trimmed
+    expect(times()).toEqual([14, 20])
+    retime(14, 14)          // collapsed to an instant: one keyframe, the first
+    expect(videoRegionOf(store.getAnnotation(ann.id)!)!.keyframes).toEqual([{ ...A, t: 14 }])
+    retime(14, 16)          // an instant pulled out: the box lasts, same at both ends
+    expect(videoRegionOf(store.getAnnotation(ann.id)!)!.keyframes).toEqual([{ ...A, t: 14 }, { ...A, t: 16 }])
+  })
+
+  it('a box shows only from its first keyframe to its last', () => {
+    expect(boxVisibleAt([], 1)).toBe(false)
+    expect([0.9, 1, 1.01, 1.1].map(t => boxVisibleAt([A], t))).toEqual([false, true, true, false])
+    expect([0.5, 1, 2, 3, 3.5].map(t => boxVisibleAt([A, B], t))).toEqual([false, true, true, true, false])
+  })
+
+  it('a box annotation spans what its keyframes cover', () => {
+    const other = { type: 'video-region' as const, mediaKey: 'b.mp4', keyframes: [{ ...A, t: 0.5 }] }
+    expect(keyframeSpanOf([{ type: 'time', start: 0, end: 9 }])).toBeUndefined()
+    expect(fitSpanToKeyframes([{ type: 'time', start: 0, end: 9 }, region, other])[0]).toEqual({ type: 'time', start: 0.5, end: 3 })
   })
 
   it('leaves keyframes the caller changed itself', () => {

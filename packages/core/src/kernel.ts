@@ -18,7 +18,7 @@ export type { OrientationLevel, TrackOrientations, OrientationKeyframe } from '.
 export { COCO_KEYPOINT_SCHEMA } from './track-types.js'
 export {
   KEYFRAME_EPSILON_SEC, MIN_BOX_SIZE,
-  videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion, timeSpanOf, carryKeyframes, meanBoxArea, boxAt, setKeyframe, removeKeyframe, keyframeAt, clampBox,
+  videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion, timeSpanOf, carryKeyframes, meanBoxArea, boxAt, boxVisibleAt, keyframeSpanOf, fitSpanToKeyframes, BOX_VISIBLE_SLOP_SEC, setKeyframe, removeKeyframe, keyframeAt, clampBox,
 } from './video-region.js'
 export type { VideoRegionAnchor } from './video-region.js'
 export type {

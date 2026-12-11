@@ -723,6 +723,9 @@ declare module '@mumo/core' {
    * convention used by the state-machines plugin (event args like
    * `arg:button`). */
   export const ARG_RELATION_PREFIX = "arg:";
+  /** How far (seconds) the playhead may sit from a box's first/last keyframe and
+   *  still show it: under a frame, so a box at one keyframe shows on its frame. */
+  export const BOX_VISIBLE_SLOP_SEC = 0.02;
   /** COCO 17-point person skeleton (center-normalized video coordinates). */
   export const COCO_KEYPOINT_SCHEMA: KeypointSchemaJSON;
   export const DEFAULT_LINK_DISPLAY: LinkDisplay;
@@ -891,15 +894,19 @@ declare module '@mumo/core' {
   export function baseTextContent(node: PMNode): string;
   /** The box at time `t` (interpolated), or null when there are no keyframes. */
   export function boxAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): ArtifactRectangleJSON | null;
+  /** Whether a box with these keyframes is on screen at `t`: only from its
+   *  first keyframe to its last (a box at one keyframe shows on that frame only). */
+  export function boxVisibleAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): boolean;
   /** Returns the main part (no scheme). Prefix with `mumo://` or a web origin. */
   export function buildPermalink(target: PermalinkTarget): string;
   /** Build a map of tier ID => depth (0 = root). */
   export function buildTierDepths(tiers: TierDef[]): Map<string, number>;
-  /** Keyframes travel with their annotation: when new anchors MOVE the time span
-   *  (both edges by the same amount) and leave a box's keyframes as they were,
-   *  the keyframes shift by that amount too. A resize (one edge, or a changed
-   *  length) trims or extends the span around keyframes that stay put, and a
-   *  caller that passes new keyframes itself is left alone. */
+  /** Keyframes travel with their annotation: when new anchors change the time
+   *  span and leave a box's keyframes as they were, the keyframes are re-timed
+   *  onto the new span — shifted by a move, stretched by a resize. An instant
+   *  pulled out into a span gets its box at both ends (the box now lasts); a
+   *  span collapsed to an instant keeps its first keyframe. A caller that
+   *  changes any box's keyframes itself is left alone. */
   export function carryKeyframes(before: readonly AnchorJSON[], after: AnchorJSON[]): AnchorJSON[];
   /** Keep a box inside [0,1]² with at least MIN_BOX_SIZE per side. */
   export function clampBox(b: ArtifactRectangleJSON): ArtifactRectangleJSON;
@@ -939,6 +946,9 @@ declare module '@mumo/core' {
    *  conversion happens; every dialog/panel showing an entity's color swatch
    *  should call this instead of re-deriving it. */
   export function entityColorHex(entity: EntityJSON): string;
+  /** Anchors with the time span set to what the box keyframes cover: a box
+   *  annotation lasts from its first keyframe to its last (one keyframe: an instant). */
+  export function fitSpanToKeyframes(anchors: readonly AnchorJSON[]): AnchorJSON[];
   /** Raw text covered by an annotation mark — no decoration, no fallback
    *  placeholder, excluding not-yet-accepted suggestion_insert runs (same
    *  skip baseTextContent/getMarkText already apply). The shared primitive
@@ -985,6 +995,11 @@ declare module '@mumo/core' {
   /** Returns true for any linguisticTypeId that marks a tier as the PM token layer. */
   export function isTokenLtId(id: string): boolean;
   export function keyframeAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): VideoBoxKeyframeJSON | undefined;
+  /** The stretch of time covered by the keyframes of all an annotation's boxes. */
+  export function keyframeSpanOf(anchors: readonly AnchorJSON[]): {
+  	start: number;
+  	end: number;
+  } | undefined;
   /** Shortest-path circular interpolation between two bearings. */
   export function lerpAngleDeg(a: number, b: number, t: number): number;
   /** How a vocabulary's values are drawn; the default without one. */

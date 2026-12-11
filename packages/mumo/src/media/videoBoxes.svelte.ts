@@ -18,23 +18,23 @@
 // video per animal: a tier can be tied to one video (TierDef.videoKey), and
 // then only takes boxes drawn there.
 //
-// Drawing puts a box on the chosen tier at the frame on screen: inside an
-// existing annotation it gives that annotation a box in this video,
-// otherwise it makes a new annotation running DEFAULT_SPAN_SEC (or up to the
-// next annotation). Moving/resizing sets a keyframe at the frame on screen.
+// A box belongs to keyframes, not to a span. Drawing puts one keyframe on
+// the chosen tier at the frame on screen: an instant annotation, and the box
+// shows on that frame only. To have it last, select it, go to another frame
+// and draw it again there: it
+// then shows from its first keyframe to its last, interpolated in between,
+// and the annotation spans exactly that. Moving/resizing the selected box
+// sets the keyframe at the frame on screen.
 
 import {
-  ConstraintError, boxAt, entityColor, isTokenLtId, removeKeyframe, setKeyframe, timeSpanOf,
-  videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion,
+  BOX_VISIBLE_SLOP_SEC, ConstraintError, boxVisibleAt, entityColor, fitSpanToKeyframes, isTokenLtId,
+  keyframeSpanOf, removeKeyframe, setKeyframe, timeSpanOf, videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion,
 } from '@mumo/core'
-import type { ArtifactRectangleJSON, ID, TierDef } from '@mumo/core'
+import type { AnchorJSON, AnnotationJSON, ArtifactRectangleJSON, ID, TierDef, VideoBoxKeyframeJSON } from '@mumo/core'
 import { TRACK_COLORS, VideoBoxPlugin } from '@mumo/media-player'
 import type { MediaPlayer, VideoBox } from '@mumo/media-player'
 import { notify } from '../shell/ask.svelte.js'
 import type { Session } from '../session.svelte.js'
-
-/** How long a freshly drawn box lasts on its tier (seconds), unless the next annotation comes sooner. */
-const DEFAULT_SPAN_SEC = 2
 
 export interface VideoBoxesDeps {
   /** Every loaded media player; each video gets its own box overlay. */
@@ -66,7 +66,8 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
   const makeOverlay = app.createOverlay ?? (() => new VideoBoxPlugin())
 
   let drawMode = $state(false)
-  let targetTierId = $state<ID | null>(null)
+  /** Whether the video's editing tools (the tool strip beside it) are out. */
+  let toolsShown = $state(false)
   /** One overlay per player, keyed by player id. */
   const overlays = new Map<string, { player: MediaPlayer; overlay: VideoBoxPlugin }>()
   /** The player the user last drew/edited/selected in: where "this frame" is. */
@@ -75,6 +76,8 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
   /** Tiers a box can go on: top-level, time-aligned annotation tiers. */
   const boxTiers = $derived(session.tiers.filter(t =>
     !t.parentTierId && !t.isUttTier && !t.trackRef && !isTokenLtId(t.linguisticTypeId ?? '')))
+  /** The selected tier, when a box can go on it: where drawing puts boxes. */
+  const selectedBoxTier = $derived(boxTiers.find(t => `ann:${t.id}` === session.selectedLaneId))
 
   function colorFor(label: string): number {
     let h = 0
@@ -121,14 +124,13 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
     const byKey = new Map<string, VideoBox[]>()
     for (const ann of session.annotations) {
       const regions = videoRegionsOf(ann)
-      const span = timeSpanOf(ann)
-      if (regions.length === 0 || !span) continue
+      if (regions.length === 0) continue
       const entities = store.entitiesFor(ann.id)
       const label = entities.length > 0 ? entities.map(e => e.name).join(', ') : labelOf(ann.type, tiers.get(ann.features.tierId ?? ''))
       const color = entities[0] ? entityColor(entities[0]) : colorFor(label)  // same colour as its mentions in the transcript
       for (const region of regions) {
         const list = byKey.get(region.mediaKey) ?? []
-        list.push({ id: ann.id, label, color, start: span.start, end: span.end, keyframes: region.keyframes })
+        list.push({ id: ann.id, label, color, keyframes: region.keyframes })
         byKey.set(region.mediaKey, list)
       }
     }
@@ -142,12 +144,10 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
   $effect(() => { void session.annotations; void session.tiers; void app.entityVersion(); syncBoxes() })
   $effect(() => { const id = session.selectedId; for (const { overlay } of overlays.values()) overlay.setSelected(id) })
   $effect(() => { const on = drawMode; for (const { overlay } of overlays.values()) overlay.setDrawMode(on) })
-  // A tier that went away is no longer a target.
-  $effect(() => { if (targetTierId && !boxTiers.some(t => t.id === targetTierId)) targetTierId = null })
 
   function _wire(player: MediaPlayer, overlay: VideoBoxPlugin): void {
     const touch = () => { activePlayerId = player.id }
-    overlay.onCreate = (box, t, client) => { touch(); _create(player, box, t, client) }
+    overlay.onCreate = (box, t, client, fresh) => { touch(); _create(player, box, t, client, fresh) }
     overlay.onEdit = (id, box, t) => { touch(); _edit(player, id, box, t) }
     overlay.onSelect = (id) => { touch(); app.selectAnnotation(id) }
     overlay.onLabel = (id, [x, y]) => { touch(); app.selectAnnotation(id); app.editLabel(id, x, y) }
@@ -158,14 +158,14 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
 
   function _refuse(message: string): void { void notify(message) }
 
-  /** The tier a box drawn in video `key` goes on: the target tier, unless it
+  /** The tier a box drawn in video `key` goes on: the selected tier, unless it
    *  is tied to another video — then the same participant's tier for this
    *  video (a tier per video per animal: pick the animal once, draw in any
    *  camera). Refuses, with a message, when there is nowhere for it to go. */
   function _tierFor(key: string): ID | null {
-    const target = boxTiers.find(t => t.id === targetTierId) ?? boxTiers.find(t => !t.videoKey || t.videoKey === key) ?? boxTiers[0]
-    if (!target) { _refuse('Add a tier for the boxes first (one per tracker, or one per animal).'); return null }
-    if (!targetTierId) targetTierId = target.id
+    const target = selectedBoxTier ?? boxTiers.find(t => !t.videoKey || t.videoKey === key) ?? boxTiers[0]
+    if (!target) { _refuse('Add a tier for the boxes first'); return null }
+    if (!selectedBoxTier) session.selectedLaneId = `ann:${target.id}`  // show where it went
     if (!target.videoKey || target.videoKey === key) return target.id
     const sibling = target.participant
       ? boxTiers.find(t => t.videoKey === key && t.participant === target.participant)
@@ -176,36 +176,71 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
     return null
   }
 
-  function _create(player: MediaPlayer, box: ArtifactRectangleJSON, t: number, client: [number, number]): void {
+  /** The time an edit at `t` lands on: a keyframe already there (within what
+   *  shows as the same frame) is the one edited, not a sliver beside it. */
+  function _keyTime(keyframes: readonly VideoBoxKeyframeJSON[], t: number): number {
+    const near = keyframes.reduce<VideoBoxKeyframeJSON | null>((best, k) =>
+      Math.abs(k.t - t) <= BOX_VISIBLE_SLOP_SEC && (!best || Math.abs(k.t - t) < Math.abs(best.t - t)) ? k : best, null)
+    return near ? near.t : +t.toFixed(3)
+  }
+
+  /** New anchors for `ann` after its keyframes changed. An annotation that is
+   *  only a box spans exactly its keyframes; one that had a span of its own
+   *  (drawn on the timeline, then given a box) keeps it, widened if need be. */
+  function _withSpan(ann: Pick<AnnotationJSON, 'anchors'>, anchors: AnchorJSON[]): AnchorJSON[] {
+    const span = timeSpanOf(ann), was = keyframeSpanOf(ann.anchors), now = keyframeSpanOf(anchors)
+    if (!span || !now) return anchors
+    const boxOnly = !!was && Math.abs(was.start - span.start) < 1e-3 && Math.abs(was.end - span.end) < 1e-3
+    if (boxOnly) return fitSpanToKeyframes(anchors)
+    const start = Math.min(span.start, now.start), end = Math.max(span.end, now.end)
+    return anchors.map(a => a.type === 'time' ? { ...a, start, end } : a)
+  }
+
+  /** Write `ann`'s box keyframes in video `key`; says why when the tier has no room. */
+  function _setKeyframes(ann: AnnotationJSON, key: string, keyframes: VideoBoxKeyframeJSON[]): boolean {
+    const anchors = _withSpan(ann, withVideoRegion(ann.anchors, { type: 'video-region', mediaKey: key, keyframes }))
+    const violation = store.updateAnnotation(ann.id, { anchors })
+    if (violation) _refuse(violation.kind === 'sibling_overlap' ? 'Can’t take the box to this frame — another annotation on this tier is in the way.' : violation.message)
+    return !violation
+  }
+
+  function _create(player: MediaPlayer, box: ArtifactRectangleJSON, at: number, client: [number, number], fresh = false): void {
     if (session.suggestMode) { _refuse('Boxes can’t be drawn in suggest mode yet.'); return }
     const key = mediaKeyOf(player)
     const tierId = _tierFor(key)
     if (!tierId) return
-    const region = { type: 'video-region' as const, mediaKey: key, keyframes: [{ t, ...box }] }
     const onTier = session.annotations.filter(a => a.features.tierId === tierId)
 
-    // Inside an existing annotation (the span where the tracker said the name, or
-    // the same animal's box in another camera): give it a box in this video.
-    const host = onTier.find(a => { const s = timeSpanOf(a); return s && s.start <= t && t <= s.end })
+    // Where the tier already has something at this frame, the box goes on that:
+    // a keyframe for the box it has here, or its first box in this video (the
+    // same animal in another camera, or a span the tracker's naming was coded on).
+    const host = onTier.find(a => { const s = timeSpanOf(a); return s && s.start - BOX_VISIBLE_SLOP_SEC <= at && at <= s.end + BOX_VISIBLE_SLOP_SEC })
     if (host) {
-      if (videoRegionOf(host, key)) {
-        _refuse('This tier already has a box in this video at this time — a tier holds one box per video at a time. Use a tier per animal for simultaneous boxes.')
-        return
-      }
+      const region = videoRegionOf(host, key)
       const isFirstBox = videoRegionsOf(host).length === 0
-      store.updateAnnotation(host.id, { anchors: withVideoRegion(host.anchors, region) })
+      const keyframes = region ? setKeyframe(region.keyframes, _keyTime(region.keyframes, at), box) : [{ t: +at.toFixed(3), ...box }]
+      if (!_setKeyframes(host, key, keyframes)) return
       app.selectAnnotation(host.id)
       if (isFirstBox && !host.type && store.entitiesFor(host.id).length === 0) app.editLabel(host.id, client[0], client[1])
       return
     }
 
-    const nextStart = Math.min(...onTier.map(a => timeSpanOf(a)?.start ?? Infinity).filter(s => s > t))
-    let end = Math.min(t + DEFAULT_SPAN_SEC, nextStart)
-    const duration = player.state?.duration
-    if (duration) end = Math.min(end, duration + (player.track?.offsetSec ?? 0))
-    if (end - t < 0.02) { _refuse('No room on this tier here — the next annotation starts right away.'); return }
+    // A box of this tier is selected: drawing carries it on to this frame —
+    // redrawn here, it now runs to here from where it was. (Redrawing is
+    // quicker than adjusting.) A tier can hold separate boxes one after
+    // another — the animal left and came back: deselect first, or draw with
+    // Shift (`fresh`), to start one.
+    const selected = session.selectedId && !fresh ? onTier.find(a => a.id === session.selectedId) : undefined
+    if (selected && videoRegionsOf(selected).length > 0) {
+      const region = videoRegionOf(selected, key)
+      if (_setKeyframes(selected, key, region ? setKeyframe(region.keyframes, _keyTime(region.keyframes, at), box) : [{ t: +at.toFixed(3), ...box }])) app.selectAnnotation(selected.id)
+      return
+    }
+
+    // Otherwise a new box: one keyframe, an instant on the tier.
+    const t = +at.toFixed(3)
     try {
-      const ann = store.addAnnotation('', [{ type: 'time', start: +t.toFixed(3), end: +end.toFixed(3) }, region], { tierId })
+      const ann = store.addAnnotation('', [{ type: 'time', start: t, end: t }, { type: 'video-region', mediaKey: key, keyframes: [{ t, ...box }] }], { tierId })
       app.selectAnnotation(ann.id)
       app.editLabel(ann.id, client[0], client[1])
     } catch (e) {
@@ -214,59 +249,35 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
     }
   }
 
-  /** Set box `id`'s keyframe at `t` in `player`'s video. Outside the
-   *  annotation's span (the box was adjusted as a ghost) the span widens to
-   *  reach `t` — refused when another annotation on the tier is in the way. */
+  /** Set box `id`'s keyframe at `t` in `player`'s video; the annotation's span follows its keyframes. */
   function _edit(player: MediaPlayer, id: ID, box: ArtifactRectangleJSON, t: number): void {
     if (session.suggestMode) { _refuse('Boxes can’t be edited in suggest mode yet.'); return }
+    const key = mediaKeyOf(player)
     const ann = store.getAnnotation(id)
-    const region = ann && videoRegionOf(ann, mediaKeyOf(player))
-    const span = ann && timeSpanOf(ann)
-    if (!ann || !region || !span) return
-    const start = +Math.min(span.start, t).toFixed(3), end = +Math.max(span.end, t).toFixed(3)
-    const anchors = withVideoRegion(ann.anchors, { ...region, keyframes: setKeyframe(region.keyframes, t, box) })
-      .map(a => a.type === 'time' ? { ...a, start, end } : a)
-    const violation = store.updateAnnotation(id, { anchors })
-    if (violation) _refuse(violation.kind === 'sibling_overlap' ? 'Can’t extend the box to here — another annotation on this tier is in the way.' : violation.message)
+    const region = ann && videoRegionOf(ann, key)
+    if (!ann || !region) return
+    _setKeyframes(ann, key, setKeyframe(region.keyframes, _keyTime(region.keyframes, t), box))
   }
 
   /** The selected annotation's box in a video, preferring the video the user last worked in. */
-  function _selected(showingNow: boolean): { ann: NonNullable<ReturnType<typeof store.getAnnotation>>; player: MediaPlayer; overlay: VideoBoxPlugin } | null {
+  function _selected(showingNow: boolean): { ann: AnnotationJSON; player: MediaPlayer; overlay: VideoBoxPlugin; keyframes: readonly VideoBoxKeyframeJSON[] } | null {
     const ann = session.selectedId ? store.getAnnotation(session.selectedId) : undefined
-    const span = ann && timeSpanOf(ann)
-    if (!ann || !span) return null
+    if (!ann) return null
     const entries = [...overlays.values()].sort((a, b) => Number(b.player.id === activePlayerId) - Number(a.player.id === activePlayerId))
     for (const { player, overlay } of entries) {
       const region = videoRegionOf(ann, mediaKeyOf(player))
       if (!region) continue
-      const t = overlay.time
-      if (!showingNow || (span.start <= t && t <= span.end && boxAt(region.keyframes, t))) return { ann, player, overlay }
+      if (!showingNow || boxVisibleAt(region.keyframes, overlay.time)) return { ann, player, overlay, keyframes: region.keyframes }
     }
     return null
   }
   const _selectedHere = () => _selected(true)
+  const _hasKeyframeAt = (keyframes: readonly VideoBoxKeyframeJSON[], t: number) => keyframes.some(k => Math.abs(k.t - t) <= BOX_VISIBLE_SLOP_SEC)
 
-  /** Extend the selected box to the frame on screen, where it is (its faint
-   *  ghost): the keyboard way to keep a box going when the animal hasn't moved. */
-  function extendHere(): void {
-    const sel = _selected(false)
-    if (!sel) return
-    const t = sel.overlay.time
-    const span = timeSpanOf(sel.ann)!
-    if (span.start <= t && t <= span.end) return
-    const box = boxAt(videoRegionOf(sel.ann, mediaKeyOf(sel.player))!.keyframes, t)
-    if (box) _edit(sel.player, sel.ann.id, box, t)
-  }
-  /** Whether the selected box could be extended to the frame on screen. */
-  function canExtendHere(): boolean {
-    const sel = _selected(false)
-    const span = sel && timeSpanOf(sel.ann)
-    return !!sel && !!span && (sel.overlay.time < span.start || sel.overlay.time > span.end)
-  }
-
-  /** Remove the selected box's keyframe at the frame on screen (it re-interpolates).
-   *  A box's last keyframe goes only with the box: allowed when the annotation
-   *  still has a box in another video, otherwise delete the annotation. */
+  /** Remove the selected box's keyframe at the frame on screen (the box then
+   *  runs between the keyframes left). A box's last keyframe goes only with
+   *  the box: allowed when the annotation still has a box in another video,
+   *  otherwise delete the annotation. */
   function removeKeyframeHere(): void {
     const here = _selectedHere()
     if (!here) return
@@ -274,25 +285,26 @@ export function createVideoBoxes(session: Session, app: VideoBoxesDeps) {
     const key = mediaKeyOf(player)
     const region = videoRegionOf(ann, key)!
     if (region.keyframes.length <= 1) {
-      if (videoRegionsOf(ann).length > 1) store.updateAnnotation(ann.id, { anchors: withoutVideoRegion(ann.anchors, key) })
+      if (videoRegionsOf(ann).length > 1) store.updateAnnotation(ann.id, { anchors: _withSpan(ann, withoutVideoRegion(ann.anchors, key)) })
       else _refuse('A box keeps at least one keyframe — delete the annotation to remove the box.')
       return
     }
-    const keyframes = removeKeyframe(region.keyframes, overlay.time)
-    if (keyframes.length === region.keyframes.length) return
-    store.updateAnnotation(ann.id, { anchors: withVideoRegion(ann.anchors, { ...region, keyframes }) })
+    if (!_hasKeyframeAt(region.keyframes, overlay.time)) return
+    _setKeyframes(ann, key, removeKeyframe(region.keyframes, _keyTime(region.keyframes, overlay.time)))
   }
 
   return {
     get drawMode() { return drawMode },
-    set drawMode(on: boolean) { drawMode = on },
-    toggleDrawMode() { drawMode = !drawMode },
-    get targetTierId() { return targetTierId ?? boxTiers[0]?.id ?? null },
-    set targetTierId(id: ID | null) { targetTierId = id },
+    /** Picking the box tool brings the tools out. */
+    set drawMode(on: boolean) { drawMode = on; if (on) toolsShown = true },
+    toggleDrawMode() { drawMode = !drawMode; if (drawMode) toolsShown = true },
+    get toolsShown() { return toolsShown },
+    /** Putting the tools away goes back to selecting. */
+    set toolsShown(on: boolean) { toolsShown = on; if (!on) drawMode = false },
+    /** The tier drawing puts boxes on: the selected tier (else the first that can take one). */
+    get targetTierId() { return selectedBoxTier?.id ?? boxTiers[0]?.id ?? null },
     get boxTiers() { return boxTiers },
     removeKeyframeHere,
-    extendHere,
-    canExtendHere,
     /** Whether the selected annotation has a box showing in a video right now. */
     selectedBoxVisible: () => _selectedHere() !== null,
     syncPlayers,

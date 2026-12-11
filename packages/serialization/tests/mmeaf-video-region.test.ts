@@ -44,12 +44,12 @@ describe('video boxes CSV', () => {
     const tracker = store.addTier('Tracker A')
     const kf = (t: number) => ({ t, x: 0, y: 0, width: 0.5, height: 0.2 })
     store.addAnnotation('Kibo', [
-      { type: 'time', start: 10, end: 14 },
+      { type: 'time', start: 10, end: 12 },
       { type: 'video-region', mediaKey: '/data/camA.mp4', keyframes: [kf(10)] },
       { type: 'video-region', mediaKey: '/data/camB.mp4', keyframes: [kf(10), kf(12)] },
     ], { tierId: tracker.id })
     const b = store.addAnnotation('', [
-      { type: 'time', start: 2, end: 3 },
+      { type: 'time', start: 2, end: 2 },
       { type: 'video-region', mediaKey: 'camA.mp4', keyframes: [kf(2)] },
     ], { tierId: tracker.id })
     store.addAnnotation('no box', [{ type: 'time', start: 20, end: 21 }], { tierId: tracker.id })
@@ -58,9 +58,9 @@ describe('video boxes CSV', () => {
 
     expect(emitBoxesCSV(store).split('\n')).toEqual([
       'who,entities,value,tier,participant,video,begin_time,end_time,duration,keyframes,mean_box_area',
-      'Amara,Amara,,Tracker A,,camA.mp4,2,3,1,1,0.1',
-      'Kibo,,Kibo,Tracker A,,camA.mp4,10,14,4,1,0.1',
-      'Kibo,,Kibo,Tracker A,,camB.mp4,10,14,4,2,0.1',
+      'Amara,Amara,,Tracker A,,camA.mp4,2,2,0,1,0.1',
+      'Kibo,,Kibo,Tracker A,,camA.mp4,10,10,0,1,0.1',
+      'Kibo,,Kibo,Tracker A,,camB.mp4,10,12,2,2,0.1',
     ])
   })
 })

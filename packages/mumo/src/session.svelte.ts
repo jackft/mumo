@@ -117,6 +117,8 @@ export class Session {
   timelineSelection = $state<TimeRange | null>(null)
   /** The selected annotation or utterance. */
   selectedId = $state<string | null>(null)
+  /** The selected timeline lane (`ann:<tierId>` for a tier): where things made elsewhere go, e.g. a box drawn on the video. */
+  selectedLaneId = $state<string | null>(null)
   /** Edits are recorded as suggestions for review instead of applied. */
   suggestMode = $state(false)
   /** A pattern slot waiting for the user to point at what fills it. */

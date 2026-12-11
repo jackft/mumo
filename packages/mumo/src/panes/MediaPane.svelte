@@ -10,7 +10,7 @@
   const session = getSession()
   const { view, artifactRegistry, pluginHost, store } = session
   const embedConfig = $derived(session.embedConfig)
-  const { media, artifactTools, plugins, entityTools, transport, videoTracks } = getControllers()
+  const { media, artifactTools, plugins, entityTools, transport, videoTracks, videoBoxes } = getControllers()
 
   const _showMediaPane  = $derived(embedConfig?.features?.mediaPlayer !== false)
   // A panel placed beside the videos is a tile there; with no video it
@@ -22,12 +22,22 @@
   const _mode = $derived(!media.mediaState ? 'artifacts' : !_hasArtifacts ? 'media' : artifactTools.mediaPaneMode)
   const TABS = [['media', 'Media'], ['artifacts', 'Artifacts']] as const
   // Showing both at once is a layout choice, made in the player bar.
-  const _layoutToggles = $derived(_hasArtifacts ? [{
-    label: 'Artifacts beside',
-    title: 'Show the artifacts beside the video',
-    active: _mode === 'both',
-    toggle: () => { artifactTools.mediaPaneMode = _mode === 'both' ? 'media' : 'both' },
-  }] : [])
+  const _layoutToggles = $derived([
+    // Edit brings out the tools for working on the video itself.
+    ...(_mode !== 'artifacts' ? [{
+      label: 'Edit',
+      title: 'Show the tools for drawing on the video',
+      active: videoBoxes.toolsShown,
+      toggle: () => { videoBoxes.toolsShown = !videoBoxes.toolsShown },
+    }] : []),
+    ...(_hasArtifacts ? [{
+      label: 'Artifacts beside',
+      title: 'Show the artifacts beside the video',
+      active: _mode === 'both',
+      toggle: () => { artifactTools.mediaPaneMode = _mode === 'both' ? 'media' : 'both' },
+    }] : []),
+  ])
+  const _showTools = $derived(videoBoxes.toolsShown && _mode !== 'artifacts')
   function startMediaPaneResize(e: PointerEvent) {
     const startX = e.clientX; const startW = view.mediaPaneW
     function onMove(ev: PointerEvent) { view.mediaPaneW = Math.max(120, startW + (ev.clientX - startX)) }
@@ -81,7 +91,21 @@
       <!-- Playback stays in reach on the Artifacts tab: its controls remain
            under the artifacts while the video tiles give up the pane. -->
       {#if media.mediaState}
-        <VideoTileLayout controlsOnly={_mode === 'artifacts'} multiPlayer={media.multiPlayer} showVideoInfo={view.showVideoInfo} showDecodeDebug={view.showDecodeDebug} bind:speed={transport.mediaSpeed} playhead={session.playhead} displayPanels={plugins.mediaDisplayPanels} layoutToggles={_layoutToggles} />
+        <VideoTileLayout controlsOnly={_mode === 'artifacts'} multiPlayer={media.multiPlayer} showVideoInfo={view.showVideoInfo} showDecodeDebug={view.showDecodeDebug} bind:speed={transport.mediaSpeed} playhead={session.playhead} displayPanels={plugins.mediaDisplayPanels} layoutToggles={_layoutToggles}>
+          {#snippet tileTools()}
+            {#if _showTools}
+              <!-- The tool strip: one tool is in hand at a time, as in a drawing program. -->
+              <div class="media-tools" role="toolbar" aria-label="Video tools" aria-orientation="vertical">
+                <button class:active={!videoBoxes.drawMode} aria-pressed={!videoBoxes.drawMode} aria-label="Select tool" title="Select: click a box to select it, then move or resize it" onclick={() => { videoBoxes.drawMode = false }}>
+                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 1.5v12l3.2-3 2 4.2 1.9-.9-2-4.1 4.4-.3z" fill="currentColor"/></svg>
+                </button>
+                <button class:active={videoBoxes.drawMode} aria-pressed={videoBoxes.drawMode} aria-label="Box tool" title="Box: drag on the video to draw a box at this frame. With a box selected, drawing continues it to this frame; Shift+drag starts a separate box." onclick={() => { videoBoxes.drawMode = true }}>
+                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+                </button>
+              </div>
+            {/if}
+          {/snippet}
+        </VideoTileLayout>
       {/if}
       </div>
     </div>
@@ -135,6 +159,30 @@
      the artifacts on the right. */
   .media-pane-split { flex-direction: row; }
   .media-pane-split > :global(.vtl) { order: -1; }
+  .media-tools {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 3px;
+    background: var(--color-bg-4);
+    border-right: 1px solid var(--color-bg-5);
+  }
+  .media-tools button {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+  .media-tools button:hover { color: var(--color-text-2); background: var(--color-bg-2); }
+  .media-tools button.active { color: var(--color-primary); background: var(--color-bg-0); border-color: var(--color-primary); }
   .media-pane-split > .media-pane-artifacts { border-left: 1px solid var(--color-border-strong); }
   /* The same tabs as the tool panel's. */
   .media-source-tabs {

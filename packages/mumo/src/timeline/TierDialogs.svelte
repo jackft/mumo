@@ -37,7 +37,7 @@
   const timelineData = $derived(session.timelineData)
   const mergedVadSegments = $derived(session.mergedVadSegments)
   const mediaSignals = $derived(session.mediaSignals)
-  const { media, videoBoxes } = getControllers()
+  const { media } = getControllers()
   /** The loaded videos a tier can be tied to (its boxes are then drawn only there). */
   const videos = $derived(media.players.filter(p => p.state?.kind === 'video').map(p => mediaKeyOf(p)).filter(Boolean))
   function tieTierToVideo(tierId: string, videoKey: string | undefined) {
@@ -68,8 +68,6 @@
       {#if !dependent && (videos.length > 0 || store.getTier(tierEditing.ctxMenu.tierId)?.videoKey)}
         {@const tiedTo = store.getTier(tierEditing.ctxMenu.tierId)?.videoKey}
         <hr />
-        <!-- Which tier a box drawn on the video goes on. -->
-        <button onclick={() => { videoBoxes.targetTierId = tierEditing.ctxMenu.tierId; tierEditing.closeCtxMenu() }}>{videoBoxes.targetTierId === tierEditing.ctxMenu.tierId ? '✓' : ''} Draw new boxes on this tier</button>
         <span class="ctx-label">Video boxes in</span>
         <button onclick={() => tieTierToVideo(tierEditing.ctxMenu.tierId, undefined)}>{tiedTo ? '' : '✓'} Any video</button>
         {#each tiedTo && !videos.includes(tiedTo) ? [tiedTo, ...videos] : videos as videoKey (videoKey)}

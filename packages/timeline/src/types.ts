@@ -27,6 +27,10 @@ export interface BarItem {
   /** Visual treatment for pending suggestions. */
   suggestionKind?: 'add' | 'move-new' | 'move-old' | 'delete' | 'update-label'
   suggestionId?: string   // ID of the Suggestion in the annotation store (for accept/reject)
+  /** Times (seconds) of keyframes this bar carries (e.g. a video box's): each is drawn as a
+   *  diamond on the bar, and clicking one seeks to it. A bar with no duration that has
+   *  keyframes is drawn as a diamond instead of a marker. */
+  keyframes?: readonly number[]
 }
 
 // Relation arcs (dendrograms)

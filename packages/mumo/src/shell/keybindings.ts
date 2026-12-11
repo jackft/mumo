@@ -22,7 +22,6 @@ export type ActionId =
   | 'link_entity'
   | 'toggle_box_draw'
   | 'remove_box_keyframe'
-  | 'extend_box_here'
   | 'mode_edit'
   | 'mode_annotate'
   | 'save'
@@ -67,7 +66,6 @@ export const ACTION_DEFS: ActionDef[] = [
   { id: 'link_entity',       label: 'Link selection to entity',           group: 'Annotation', defaultBinding: 'alt+e' },
   { id: 'toggle_box_draw',   label: 'Draw boxes on the video',            group: 'Annotation', defaultBinding: 'b' },
   { id: 'remove_box_keyframe', label: 'Remove box keyframe at this frame', group: 'Annotation', defaultBinding: 'shift+b' },
-  { id: 'extend_box_here',   label: 'Extend selected box to this frame',  group: 'Annotation', defaultBinding: 'x' },
   { id: 'mode_edit',         label: 'Switch to edit mode',                group: 'Annotation', defaultBinding: 'e' },
   { id: 'mode_annotate',     label: 'Switch to annotate mode',            group: 'Annotation', defaultBinding: '' },
   // Timeline

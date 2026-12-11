@@ -141,7 +141,6 @@ export function registerAppCommands(session: Session, controllers: Controllers, 
     // Transport keys that only apply outside text fields (a bare letter or
     // Space must still type). The first whose key matches runs.
     { id: 'video:toggleBoxDraw', title: _actionLabel('toggle_box_draw'), binding: 'toggle_box_draw', keyScope: 'outside-text', enabled: () => !!controllers.media.mediaState, checked: () => controllers.videoBoxes.drawMode, run: () => { controllers.videoBoxes.toggleDrawMode() } },
-    { id: 'video:extendBox', title: _actionLabel('extend_box_here'), binding: 'extend_box_here', keyScope: 'outside-text', enabled: () => controllers.videoBoxes.canExtendHere(), run: () => { controllers.videoBoxes.extendHere() } },
     { id: 'video:removeBoxKeyframe', title: _actionLabel('remove_box_keyframe'), binding: 'remove_box_keyframe', keyScope: 'outside-text', enabled: () => controllers.videoBoxes.selectedBoxVisible(), run: () => { controllers.videoBoxes.removeKeyframeHere() } },
     { id: 'playback:toggle', title: _actionLabel('play_pause'), binding: 'play_pause', keyScope: 'outside-text', run: () => { controllers.transport.togglePlay() } },
     { id: 'playback:toggleLoop', title: _actionLabel('toggle_loop'), binding: 'toggle_loop', keyScope: 'outside-text', run: () => { controllers.transport.toggleLoop() } },

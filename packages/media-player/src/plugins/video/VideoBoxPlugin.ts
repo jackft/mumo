@@ -6,18 +6,22 @@
 // onEdit — exactly once, on pointer-up, so each edit is one undo step and
 // nothing is written to the document mid-drag. The box shown at a moment is
 // interpolated from its keyframes (boxAt); an edit becomes a keyframe at the
-// time of the frame on screen.
+// time of the frame on screen. A box is on screen only from its first
+// keyframe to its last (boxVisibleAt) — one keyframe: that frame only.
 //
+// A box is either selected or not, and only the selected one can be changed.
 // Gestures (left button, no Ctrl — Ctrl+drag stays the renderer's pan):
 //   · on a handle of the selected box → resize from that corner/edge
-//   · inside a visible box            → select it and move it (double-click: relabel;
+//   · inside the selected box         → move it
+//   · inside another visible box      → select it (double-click: relabel;
 //                                       right-click: the host's box menu, e.g. link an entity)
-//   · elsewhere, in draw mode         → draw a new box
+//   · elsewhere, in draw mode         → draw a new box (a drag may start on an
+//                                       unselected box; a plain click there selects it,
+//                                       and a plain click on nothing deselects);
+//                                       Shift+drag asks for a box of its own
 //   · elsewhere otherwise             → deselect, and let other plugins have it
-// The selected box stays on screen, faint, outside its time span; moving or
-// resizing it there extends the box to that frame (the host widens the span).
 import * as PIXI from 'pixi.js'
-import { boxAt, keyframeAt, clampBox, MIN_BOX_SIZE } from '@mumo/core'
+import { boxAt, boxVisibleAt, keyframeAt, clampBox, MIN_BOX_SIZE } from '@mumo/core'
 import type { ArtifactRectangleJSON, VideoBoxKeyframeJSON } from '@mumo/core'
 import type { VideoPlugin } from './VideoPlugin.js'
 import type { VideoRenderer } from '../../VideoRenderer.js'
@@ -27,16 +31,14 @@ export interface VideoBox {
   /** Drawn above the box; empty → shown as unlabeled. */
   label: string
   color: number
-  /** Visible while start ≤ t ≤ end (document seconds). */
-  start: number
-  end: number
+  /** Document seconds. The box is on screen from the first keyframe to the last. */
   keyframes: readonly VideoBoxKeyframeJSON[]
 }
 
-type Shown = { b: VideoBox; r: ArtifactRectangleJSON; ghost: boolean }
+type Shown = { b: VideoBox; r: ArtifactRectangleJSON }
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 type Drag =
-  | { kind: 'draw'; x0: number; y0: number; box: ArtifactRectangleJSON }
+  | { kind: 'draw'; x0: number; y0: number; box: ArtifactRectangleJSON; /** The unselected box the drag started on: a plain click selects it. */ over: string | null }
   | { kind: 'move'; id: string; dx: number; dy: number; start: ArtifactRectangleJSON; box: ArtifactRectangleJSON }
   | { kind: 'resize'; id: string; handle: Handle; start: ArtifactRectangleJSON; box: ArtifactRectangleJSON }
 
@@ -57,8 +59,9 @@ const CURSORS: Record<Handle, string> = {
 export class VideoBoxPlugin implements VideoPlugin {
   readonly id = 'video-boxes'
 
-  /** A new box was drawn at document time `t`; `client` is where the pointer was released (for a label popup). */
-  onCreate: ((box: ArtifactRectangleJSON, t: number, client: [number, number]) => void) | null = null
+  /** A new box was drawn at document time `t`; `client` is where the pointer was released (for a label popup).
+   *  `fresh` (Shift held): the user wants a box of its own, not a continuation of the selected one. */
+  onCreate: ((box: ArtifactRectangleJSON, t: number, client: [number, number], fresh: boolean) => void) | null = null
   /** A box was double-clicked: the user wants to (re)label it. */
   onLabel: ((id: string, client: [number, number]) => void) | null = null
   /** Box `id` was moved/resized at document time `t` (becomes a keyframe there). */
@@ -141,18 +144,15 @@ export class VideoBoxPlugin implements VideoPlugin {
 
   // Geometry
 
-  /** Boxes on screen now. The selected box stays on screen outside its time
-   *  span as a `ghost` (at its first/last position): adjusting it there extends
-   *  the box to this frame — how one keeps following an animal. */
+  /** Boxes on screen now: those with keyframes around the frame on screen. */
   private _visible(): Shown[] {
     const t = this.time
     const out: Shown[] = []
     for (const b of this._boxes) {
-      const ghost = t < b.start || t > b.end
-      if (ghost && b.id !== this._selectedId) continue
+      if (!boxVisibleAt(b.keyframes, t)) continue
       const live = this._drag && this._drag.kind !== 'draw' && this._drag.id === b.id ? this._drag.box : null
       const r = live ?? boxAt(b.keyframes, t)
-      if (r) out.push({ b, r, ghost })
+      if (r) out.push({ b, r })
     }
     return out
   }
@@ -216,11 +216,16 @@ export class VideoBoxPlugin implements VideoPlugin {
       e.preventDefault()
       this.onLabel?.(hit.b.id, [e.clientX, e.clientY])
       return
-    } else if (hit) {
-      if (hit.b.id !== this._selectedId) { this._selectedId = hit.b.id; this.onSelect?.(hit.b.id) }
+    } else if (hit && hit.b.id === this._selectedId) {
       this._drag = { kind: 'move', id: hit.b.id, dx: p[0] - hit.r.x, dy: p[1] - hit.r.y, start: hit.r, box: hit.r }
     } else if (this._drawMode) {
-      this._drag = { kind: 'draw', x0: p[0], y0: p[1], box: { x: p[0], y: p[1], width: 0, height: 0 } }
+      this._drag = { kind: 'draw', x0: p[0], y0: p[1], box: { x: p[0], y: p[1], width: 0, height: 0 }, over: hit?.b.id ?? null }
+    } else if (hit) {
+      // Not selected yet: the click selects, and nothing moves.
+      e.preventDefault()
+      e.stopPropagation()
+      this._select(hit.b.id)
+      return
     } else {
       if (this._selectedId) { this._selectedId = null; this.onSelect?.(null); this._refresh() }
       return
@@ -255,10 +260,18 @@ export class VideoBoxPlugin implements VideoPlugin {
     if (!d) return
     const t = this.time
     if (d.kind === 'draw') {
-      if (d.box.width >= MIN_BOX_SIZE && d.box.height >= MIN_BOX_SIZE) this.onCreate?.(clampBox(d.box), t, [e.clientX, e.clientY])
+      if (d.box.width >= MIN_BOX_SIZE && d.box.height >= MIN_BOX_SIZE) this.onCreate?.(clampBox(d.box), t, [e.clientX, e.clientY], e.shiftKey)
+      else if (d.over) this._select(d.over)
+      else if (this._selectedId) { this._selectedId = null; this.onSelect?.(null) }  // a click on nothing lets go of the box
     } else if (!sameBox(d.box, d.start)) {  // a click without movement only selects
       this.onEdit?.(d.id, clampBox(d.box), t)
     }
+    this._refresh()
+  }
+
+  private _select(id: string): void {
+    this._selectedId = id
+    this.onSelect?.(id)
     this._refresh()
   }
 
@@ -269,7 +282,7 @@ export class VideoBoxPlugin implements VideoPlugin {
     if (!hit) return
     e.preventDefault()
     e.stopPropagation()
-    if (hit.b.id !== this._selectedId) { this._selectedId = hit.b.id; this.onSelect?.(hit.b.id); this._refresh() }
+    if (hit.b.id !== this._selectedId) this._select(hit.b.id)
     this.onContextMenu(hit.b.id, [e.clientX, e.clientY])
   }
 
@@ -278,10 +291,11 @@ export class VideoBoxPlugin implements VideoPlugin {
     const p = this._norm(e)
     if (!p) return
     const h = this._hitHandle(p)
-    const cursor = h ? CURSORS[h] : this._hitBox(p) ? 'move' : this._drawMode ? 'crosshair' : null
+    const over = h ? null : this._hitBox(p)
+    const cursor = h ? CURSORS[h] : over && over.b.id === this._selectedId ? 'move' : this._drawMode ? 'crosshair' : over ? 'pointer' : null
     // Only claim the cursor when we have something to say; otherwise leave it to other overlays.
     if (cursor) this._renderer.canvas.style.cursor = cursor
-    else if (['move', 'crosshair', ...Object.values(CURSORS)].includes(this._renderer.canvas.style.cursor)) this._renderer.canvas.style.cursor = ''
+    else if (['move', 'pointer', 'crosshair', ...Object.values(CURSORS)].includes(this._renderer.canvas.style.cursor)) this._renderer.canvas.style.cursor = ''
   }
 
   // Drawing
@@ -302,24 +316,23 @@ export class VideoBoxPlugin implements VideoPlugin {
     const z = r.zoom || 1
     const t = this.time
 
-    for (const { b, r: box, ghost } of this._visible()) {
+    for (const { b, r: box } of this._visible()) {
       const selected = b.id === this._selectedId
       const color = b.label ? b.color : UNLABELED_COLOR
       const x = box.x * W, y = box.y * H, w = box.width * W, h = box.height * H
-      // A ghost (the selected box outside its span) is drawn faint: it isn't there yet.
-      g.rect(x, y, w, h).stroke({ width: (ghost ? 1 : selected ? 2.5 : 1.5) / z, color, alpha: ghost ? 0.5 : selected ? 1 : 0.85 })
+      g.rect(x, y, w, h).stroke({ width: (selected ? 2.5 : 1.5) / z, color, alpha: selected ? 1 : 0.85 })
       if (selected) {
-        if (!ghost) g.rect(x, y, w, h).fill({ color, alpha: 0.08 })
+        g.rect(x, y, w, h).fill({ color, alpha: 0.08 })
         const hs = HANDLE_PX / z
         // Filled handles where this frame is a keyframe; hollow where the box is interpolated.
-        const onKey = !ghost && !!keyframeAt(b.keyframes, t)
+        const onKey = !!keyframeAt(b.keyframes, t)
         for (const [, hx, hy] of this._handlesOf(box)) {
           const rr = g.rect(hx * W - hs, hy * H - hs, hs * 2, hs * 2)
           if (onKey) rr.fill({ color }); else rr.fill({ color: 0x000000, alpha: 0.5 })
           g.rect(hx * W - hs, hy * H - hs, hs * 2, hs * 2).stroke({ width: 1 / z, color: 0xffffff })
         }
       }
-      this._label(b, x, y, z, color, ghost)
+      this._label(b, x, y, z, color)
     }
 
     const d = this._drag
@@ -328,7 +341,7 @@ export class VideoBoxPlugin implements VideoPlugin {
     }
   }
 
-  private _label(b: VideoBox, x: number, y: number, z: number, color: number, ghost: boolean): void {
+  private _label(b: VideoBox, x: number, y: number, z: number, color: number): void {
     if (!this._labels) return
     let txt = this._labelPool.get(b.id)
     if (!txt) {
@@ -341,7 +354,6 @@ export class VideoBoxPlugin implements VideoPlugin {
     txt.style.fill = color
     txt.scale.set(1 / z)
     txt.position.set(x, y - txt.height - 2 / z)
-    txt.alpha = ghost ? 0.55 : 1
     txt.visible = true
   }
 }

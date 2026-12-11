@@ -114,10 +114,12 @@ export function emitBoxesCSV(store: AnnotationStore): string {
     const tierNamesWho = !!tier && !(tier.linguisticTypeId && store.getLinguisticType(tier.linguisticTypeId)?.vocabularyId)
     const who = entities || ann.type || (tierNamesWho ? (tier.participant || tier.name) : '')
     for (const region of regions) {
-      found.push({ start: ta.start, line: row(
+      // A box is in view from its first keyframe to its last (one keyframe: that frame).
+      const start = region.keyframes[0]?.t ?? ta.start, end = region.keyframes.at(-1)?.t ?? ta.end
+      found.push({ start, line: row(
         who, entities, ann.type, tier?.name ?? '', tier?.participant ?? '', region.mediaKey.split(/[\\/]/).pop() ?? region.mediaKey,
-        ta.start, ta.end, +(ta.end - ta.start).toFixed(3), region.keyframes.length,
-        +meanBoxArea(region.keyframes, ta.start, ta.end).toFixed(4),
+        start, end, +(end - start).toFixed(3), region.keyframes.length,
+        +meanBoxArea(region.keyframes, start, end).toFixed(4),
       ) })
     }
   }

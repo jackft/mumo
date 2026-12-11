@@ -173,7 +173,7 @@ export class UtteranceNodeView implements NodeView {
     this.participantEl.className = 'utt-participant'
     this.participantEl.contentEditable = 'false'
     this.participantEl.textContent = node.attrs.participant || '—'
-    this.participantEl.title = 'Click to edit participant (Shift+Tab)'
+    this.participantEl.title = 'Click to edit participant (Shift+Tab); ↑/↓ while editing moves to the next speaker'
 
     this._sepEl = document.createElement('span')
     this._sepEl.className = 'utt-participant-sep'
@@ -225,6 +225,22 @@ export class UtteranceNodeView implements NodeView {
       if (e.button !== 0) return
       e.stopPropagation()
       this.startEdit()
+    })
+    // While a speaker is being edited, ↑/↓ go on to the speaker of the row
+    // above/below: what was typed is kept, and that one opens for editing.
+    this.participantEl.addEventListener('keydown', (e) => {
+      if (!this._participantEditing || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      const all = Array.from(this.view.dom.querySelectorAll<HTMLElement>('.utt-participant'))
+      const next = all[all.indexOf(this.participantEl) + (e.key === 'ArrowUp' ? -1 : 1)]
+      if (!next) return
+      this.participantEl.blur()  // commits this one
+      if (!next.isConnected) return
+      const row = next.closest<HTMLElement>('.utt-row')
+      const nodeView = (row as unknown as { __nodeView?: { startEdit(): void } } | null)?.__nodeView
+      nodeView?.startEdit()
+      next.scrollIntoView({ block: 'nearest' })
     })
 
     // Right-click's own mousedown default action collapses whatever text
