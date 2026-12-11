@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { docToTimeline } from '../src/docToTimeline.js'
 import { docFromBlocks, createEmptyDoc, TokenStore, AnnotationStore, newId } from '@mumo/core'
-import type { TierDef, Annotation, LinguisticType } from '@mumo/core'
+import type { TierDef, Annotation, LinguisticType, TokenRecord } from '@mumo/core'
 
 // helpers
 
@@ -150,12 +150,13 @@ describe('annotation tiers', () => {
   })
 
   it('symbolic_association annotation inherits timing from its word token', () => {
-    const doc = docFromBlocks([{ type: 'utterance', participant: 'A', text: 'foo', startTimeSeconds: 0, endTimeSeconds: 1 }])
+    const doc = docFromBlocks([{ type: 'utterance', participant: 'A', text: 'foo bar', startTimeSeconds: 0, endTimeSeconds: 1 }])
     const ts = makeTokenStore(doc)
     const annStore = new AnnotationStore()
     const blockId = doc.firstChild!.attrs.id as string
-    const wordTok = ts.getUttTokens(blockId).find(t => t.kind === 'word')!
-    annStore.setTokenTime(wordTok.id, 0.1, 0.9)
+    const [wordTok, nextTok] = ts.getUttTokens(blockId).filter(t => t.kind === 'word') as [TokenRecord, TokenRecord]
+    annStore.setTokenTime(wordTok.id, 0, 0.4)
+    annStore.setTokenTime(nextTok.id, 0.4, 1)
 
     const ltId = newId(), tierId = newId(), annId = newId()
     const linguisticTypes: LinguisticType[] = [{ id: ltId, name: 'pos', constraint: 'symbolic_association' }]
@@ -166,8 +167,8 @@ describe('annotation tiers', () => {
     }]
     const b = docToTimeline(doc, tiers, annotations, ts, linguisticTypes, new Map(), annStore).bars.find(b => b.nodeId === annId)!
     expect(b).toBeDefined()
-    expect(b.start).toBe(0.1)
-    expect(b.end).toBe(0.9)
+    expect(b.start).toBe(0)
+    expect(b.end).toBe(0.4)
   })
 
   it('symbolic_association annotation inherits timing from its parent annotation', () => {

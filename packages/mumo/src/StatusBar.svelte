@@ -1,7 +1,7 @@
 <script module lang="ts">
   /** Something about the open file the user should look at. */
   export interface FileWarning {
-    kind: 'pattern' | 'utterance' | 'group' | 'gap' | 'plugin'
+    kind: 'pattern' | 'utterance' | 'group' | 'gap' | 'plugin' | 'alignment'
     message: string
     id?: string
   }

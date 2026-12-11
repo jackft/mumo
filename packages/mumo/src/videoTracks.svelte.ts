@@ -173,7 +173,43 @@ export function createVideoTracks(session: Session, app: VideoTracksDeps) {
     syncTrackOverlay()
   }
 
+  /** Put the track and orientation overlays on the primary video (the
+   *  player queues them until it and its canvas exist) and wire what the
+   *  user does on them back to playback, the timeline and the document. */
+  function attachOverlays(): void {
+    const { multiPlayer } = app
+    const focusedTrackSet = () => focusedTrack ? trackStore.getTrackSet(focusedTrack.trackSetId) : null
+    multiPlayer.addPrimaryPlugin(trackOverlay)
+    trackOverlay.onSeekToFrame = (frame) => {
+      const ts = focusedTrackSet()
+      if (ts) multiPlayer.seek(frame / ts.frameRate)
+    }
+    trackOverlay.onScrubToFrame = (frame) => {
+      const ts = focusedTrackSet()
+      if (ts) multiPlayer.scrub(frame / ts.frameRate)
+    }
+    trackOverlay.onEndScrub = () => multiPlayer.endScrub()
+    trackOverlay.onSelectRange = (lo, hi) => {
+      const ts = focusedTrackSet()
+      if (ts) session.timeline?.setSelection(lo / ts.frameRate, hi / ts.frameRate)
+    }
+
+    // Body-orientation gizmo overlay — same addPrimaryPlugin treatment as
+    // trackOverlay (plugin-api has no video-canvas surface; see
+    // orientation-store.ts). Scoped to whichever track is focused.
+    multiPlayer.addPrimaryPlugin(orientationOverlay)
+    orientationOverlay.onCommit = (levelId, deg) => {
+      const ref = focusedTrack
+      if (!ref) return
+      const ts = trackStore.getTrackSet(ref.trackSetId)
+      if (!ts) return
+      const frame = Math.round(session.playhead * ts.frameRate)
+      orientationStore.setKeyframe(ref.trackSetId, ref.trackId, levelId, frame, deg)
+    }
+  }
+
   return {
+    attachOverlays,
     get focusedTrack() { return focusedTrack },
     get orientEnabled() { return orientEnabled },
     get vizDialogOpen() { return vizDialogOpen },

@@ -3,9 +3,8 @@
 // driven, not type-gated — any annotation type can carry a `mentions`
 // relation and get coreference rendering (same move already made for
 // events: no reserved type does real work, behavior comes from the
-// relation). MENTION_TYPE is still what the UI writes by default when
-// creating a fresh, mention-only span (App.svelte's linkRangeToEntity) —
-// a sensible default, just not a requirement here. Annotation marks
+// relation). In the transcript the UI links the textlet over the text (see
+// textlets.ts). Annotation marks
 // already emit `<span class="ann-span" data-ann-id="...">`, so rendering
 // is pure CSS keyed by mark id — no editor plugin, no new DOM. The app
 // injects the stylesheet and refreshes it on store events; hover uses the

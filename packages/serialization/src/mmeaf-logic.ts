@@ -4,7 +4,7 @@
 //   <mm:proposition id name label status>
 //     <mm:anchor …/> <mm:source>…</mm:source> <mm:term>{json}</mm:term>
 //   </mm:proposition>
-//   <mm:act id target participant act replaces>   (act: introduce |
+//   <mm:act id target participant act replaces said>   (act: introduce |
 //     acknowledge | trouble | replace | reject; older files: stance)
 //     <mm:anchor …/> <mm:evidence ref="…"/>
 //   </mm:act>
@@ -18,7 +18,7 @@
 import {
   INTERPRETATION_TYPE, GROUNDING_ACT_TYPE,
   FEATURE_SOURCE, FEATURE_NAME, FEATURE_TERM, FEATURE_LABEL, FEATURE_EPISTEMIC_STATUS,
-  FEATURE_TARGET, FEATURE_PARTICIPANT, FEATURE_ACT, FEATURE_STANCE, FEATURE_EVIDENCE, FEATURE_REPLACES,
+  FEATURE_TARGET, FEATURE_PARTICIPANT, FEATURE_ACT, FEATURE_STANCE, FEATURE_EVIDENCE, FEATURE_REPLACES, FEATURE_SAID,
 } from '@mumo/core'
 
 type Rec = Record<string, unknown>
@@ -29,7 +29,7 @@ const PROPOSITION_ATTRS: ReadonlyArray<readonly [string, string]> = [
 ]
 const ACT_ATTRS: ReadonlyArray<readonly [string, string]> = [
   [FEATURE_TARGET, 'target'], [FEATURE_PARTICIPANT, 'participant'], [FEATURE_ACT, 'type'],
-  [FEATURE_STANCE, 'stance'], [FEATURE_REPLACES, 'replaces'],
+  [FEATURE_STANCE, 'stance'], [FEATURE_REPLACES, 'replaces'], [FEATURE_SAID, 'said'],
 ]
 
 export const isLogicType = (type: string): boolean => type === INTERPRETATION_TYPE || type === GROUNDING_ACT_TYPE

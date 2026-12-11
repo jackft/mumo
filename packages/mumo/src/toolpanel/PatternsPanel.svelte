@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import type { AnnotationStore, PatternSchema, Pattern, SlotInstance, ControlledVocabulary, TokenStore, ParticipantJSON, Suggestion } from '@mumo/core'
   import { newId } from '@mumo/core'
+  import { eventKey } from '../keybindings.js'
   import type { ID } from '@mumo/core'
   import type { SlotFillMode } from '../patternTypes.js'
   import { patternLabel, patternLineNums, getMarkText, getTokenText, getUttLabel } from '@mumo/core'
@@ -325,9 +326,11 @@
 
     // Alt+key combos work from anywhere, including the transcript editor
     if (e.altKey && !e.ctrlKey && !e.metaKey && !isFormInput) {
-      if (e.key.toLowerCase() === 'f') { enterAddMode(); e.preventDefault(); return }
+      // (Read by where the key is: on a Mac, Option changes the character.)
+      const key = eventKey(e)
+      if (key === 'f') { enterAddMode(); e.preventDefault(); return }
       // alt+<schema hotkey> creates that pattern type directly
-      const hi = pickerEntries.findIndex(s => s.hotkey && s.hotkey === e.key)
+      const hi = pickerEntries.findIndex(s => s.hotkey && s.hotkey.toLowerCase() === key)
       if (hi !== -1) { confirmPick(hi); e.preventDefault(); return }
     }
 

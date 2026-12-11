@@ -1,9 +1,10 @@
 // The menu on a right-clicked timeline bar: move an utterance to another
-// participant, divide or split an annotation, unset its time, make it
+// participant, divide, split or merge annotations, make one
 // instant, or edit the arguments of the event it records.
 
-import { timeAnchor, updateChildAnnotations } from './docOps.js'
-import { USER_ORIGIN } from '@mumo/core'
+import { cutAnnotation, mergeAnnotations } from './docOps.js'
+import { newId } from '@mumo/core'
+import type { Annotation } from '@mumo/core'
 import type { CommitEntry } from '@mumo/timeline'
 import type { createEntityTools } from './entityTools.svelte.js'
 import type { Session } from './session.svelte.js'
@@ -15,8 +16,9 @@ export interface BarContextMenu {
   barId: string
   timeAtClick: number
   constraint: string | null
-  isEdgeBar: boolean  // true if this bar is first or last in its time_subdivision group
   splitTime: number | null  // playhead time if within bar range, else null
+  mergePrevious: string | null  // the annotation this one can be merged into, before it
+  mergeNext: string | null      // ...and the one after, that can be merged into this
   uttParticipant: string | null  // non-null when this is an utterance bar
   canMakeInstant: boolean  // a timed tier annotation that still has a duration
 }
@@ -30,39 +32,74 @@ export interface BarMenuDeps {
 }
 
 export function createBarMenu(session: Session, app: BarMenuDeps) {
-  const { store, tokenStore } = session
+  const { store } = session
   const { entityTools } = app
 
-  // Split a store annotation, creating a new sibling after it.
-  // For timed annotations: resize original to [start, splitTime], new sibling gets [splitTime, end].
-  // For symbolic_subdivision (no stored time): just insert a new empty-anchor sibling; display
+  // Split a store annotation in two, the new one after it.
+  // Timed: cut at splitTime — its children are divided at the same point.
+  // symbolic_subdivision (no stored time): insert a new empty-anchor sibling; display
   // times redistribute automatically via docToTimeline.
+  // symbolic_association is one per parent, so there is nothing to split.
   function splitAnnotation(barId: string, splitTime: number): void {
     const ann = store.getAnnotation(barId)
     if (!ann) return
-    const annTierDef = session.tiers.find(t => t.id === (ann.features.tierId as string | undefined))
-    if (!annTierDef?.parentTierId && !(ann.features.tokenNodeId as string | undefined)) return
-    const ta = ann.anchors.find(a => a.type === 'time')
-    if (!ta || ta.type !== 'time') {
-      // symbolic_subdivision: insert a new empty-anchor sibling after this one
-      store.addAnnotation(ann.type ?? '', [], { ...ann.features as Record<string, unknown> }, undefined, barId)
-      app.pushTimelineData()
+    const tierId = ann.features.tierId
+    const constraint = store.resolveTierConstraint(tierId)
+    if (constraint === 'symbolic_association') return
+    if (!ann.anchors.some(a => a.type === 'time')) {
+      if (constraint !== 'symbolic_subdivision') return
+      addPart(ann, ann.type ?? '')
       return
     }
-    const { start, end } = ta
-    if (splitTime <= start + 0.001 || splitTime >= end - 0.001) return
-    store.transact(() => {
-      store.updateAnnotation(barId, {
-        anchors: ann.anchors.map(a => a.type === 'time' ? timeAnchor(start, splitTime) : a),
-      }, USER_ORIGIN, true)
-      updateChildAnnotations(barId, start, splitTime, start, end, store)
-      store.addAnnotation(ann.type ?? '', [timeAnchor(splitTime, end)], {
-        ...ann.features as Record<string, unknown>,
-      }, undefined, barId)
-    })
+    // Cutting changes one annotation and adds another; a suggestion carries
+    // one change, so there is no cutting while changes are tracked.
+    if (session.suggestMode) return
+    if (cutAnnotation(store, barId, splitTime) !== null) app.pushTimelineData()
+  }
+
+  /** Add a part to a symbolic subdivision, after `ann` — or suggest one. */
+  function addPart(ann: Annotation, label: string): void {
+    const features = { ...ann.features as Record<string, unknown> }
+    if (session.suggestMode) {
+      store.addSuggestion({ type: 'annotation:add', annotation: { id: newId(), type: label, anchors: [], features } }, 'user:local')
+    } else {
+      store.addAnnotation(label, [], features, undefined, ann.id)
+    }
     app.pushTimelineData()
   }
-  let menu = $state<BarContextMenu>({ open: false, x: 0, y: 0, barId: '', timeAtClick: 0, constraint: null, isEdgeBar: false, splitTime: null, uttParticipant: null, canMakeInstant: false })
+  /** The annotations before and after `ann` that it can merge with: its
+   *  neighbours on the same tier under the same parent — in time for timed
+   *  annotations, in the list for a symbolic subdivision. */
+  function mergeNeighbours(ann: Annotation): [string | null, string | null] {
+    const tierId = ann.features.tierId
+    if (!tierId) return [null, null]
+    const constraint = store.resolveTierConstraint(tierId)
+    const timeOf = (a: Annotation) => a.anchors.find(x => x.type === 'time')
+    const timed = !!timeOf(ann)
+    if (!timed && constraint !== 'symbolic_subdivision') return [null, null]
+    const siblings = store.getOrderedAnnotations(tierId, ann.features.parentAnnId).filter(other =>
+      other.features.tokenNodeId === ann.features.tokenNodeId &&
+      other.features.blockNodeId === ann.features.blockNodeId &&
+      !!timeOf(other) === timed)
+    if (timed) siblings.sort((x, y) => timeOf(x)!.start - timeOf(y)!.start)
+    const index = siblings.findIndex(other => other.id === ann.id)
+    if (index === -1) return [null, null]
+    return [siblings[index - 1]?.id ?? null, siblings[index + 1]?.id ?? null]
+  }
+
+  function mergeWithPrevious() {
+    const { barId, mergePrevious } = menu
+    close()
+    if (mergePrevious && mergeAnnotations(store, mergePrevious, barId)) app.pushTimelineData()
+  }
+
+  function mergeWithNext() {
+    const { barId, mergeNext } = menu
+    close()
+    if (mergeNext && mergeAnnotations(store, barId, mergeNext)) app.pushTimelineData()
+  }
+
+  let menu = $state<BarContextMenu>({ open: false, x: 0, y: 0, barId: '', timeAtClick: 0, constraint: null, splitTime: null, mergePrevious: null, mergeNext: null, uttParticipant: null, canMakeInstant: false })
   function close() { menu = { ...menu, open: false } }
 
   function openAt(barId: string, timeAtClick: number, clientX: number, clientY: number) {
@@ -70,23 +107,17 @@ export function createBarMenu(session: Session, app: BarMenuDeps) {
     if (!bar) return
     const constraint = bar.constraint ?? null
 
-    // For time_subdivision word tokens: determine if this bar is first/last in its subdivision group
-    let isEdgeBar = false
-    if (constraint === 'time_subdivision' && bar.parentNodeId) {
-      const siblings = session.timelineData.bars
-        .filter(b => b.parentNodeId === bar.parentNodeId && b.constraint === 'time_subdivision')
-        .sort((a, b) => a.start - b.start)
-      const idx = siblings.findIndex(b => b.nodeId === barId)
-      isEdgeBar = idx === 0 || idx === siblings.length - 1
-    }
-
-    // Show "Split at playhead" for child-tier store annotations only (not top-level).
-    // Use bar display times so symbolic_subdivision (no stored time anchor) also works.
+    // "Split at playhead" for any tier annotation that can be split (an
+    // association is one per parent). Bar display times, so a
+    // symbolic_subdivision (no stored time anchor) also works.
     const ann = store.getAnnotation(barId)
-    const tierDef = ann ? session.tiers.find(t => t.id === ann.features.tierId) : undefined
-    const isTopLevel = !tierDef?.parentTierId
-    const splitTime = (!isTopLevel && ann && session.playhead > bar.start + 0.001 && session.playhead < bar.end - 0.001)
+    const splittable = !!ann?.features.tierId && constraint !== 'symbolic_association'
+    // A timed split or a merge cannot be suggested (see splitAnnotation).
+    const tracked = session.suggestMode
+    const timed = !!ann?.anchors.some(anchor => anchor.type === 'time')
+    const splitTime = (splittable && !(tracked && timed) && session.playhead > bar.start + 0.001 && session.playhead < bar.end - 0.001)
       ? session.playhead : null
+    const [mergePrevious, mergeNext] = ann && !tracked ? mergeNeighbours(ann) : [null, null]
 
     const uttParticipant = bar.type === 'utterance' ? (session.timelineData.lanes.find(l => l.id === bar.laneId)?.participant ?? null) : null
 
@@ -94,7 +125,7 @@ export function createBarMenu(session: Session, app: BarMenuDeps) {
       && bar.end > bar.start && !!ann?.anchors.some(anchor => anchor.type === 'time')
       && !session.timelineData.bars.some(other => other.parentNodeId === bar.nodeId)
 
-    menu = { open: true, x: clientX, y: clientY, barId, timeAtClick, constraint, isEdgeBar, splitTime, uttParticipant, canMakeInstant }
+    menu = { open: true, x: clientX, y: clientY, barId, timeAtClick, constraint, splitTime, mergePrevious, mergeNext, uttParticipant, canMakeInstant }
   }
 
   function moveToParticipant(target: string) {
@@ -108,19 +139,7 @@ export function createBarMenu(session: Session, app: BarMenuDeps) {
     close()
     const ann = store.getAnnotation(barId)
     if (!ann) return
-    const features = { ...ann.features }
-    store.addAnnotation('', [], features as Record<string, unknown>, undefined, barId)
-    app.pushTimelineData()
-  }
-
-  function unsetTime() {
-    const { barId } = menu
-    close()
-    const tok = tokenStore.getToken(barId)
-    if (tok) {
-      store.removeTokenTime(barId)
-      app.pushTimelineData()
-    }
+    addPart(ann, '')
   }
 
   /** Collapse a ranged annotation to an instant at its start — through the
@@ -156,9 +175,10 @@ export function createBarMenu(session: Session, app: BarMenuDeps) {
     openAt,
     moveToParticipant,
     divideHere,
-    unsetTime,
     makeInstant,
     splitAtPlayhead,
+    mergeWithPrevious,
+    mergeWithNext,
     editEventArgs,
   }
 }

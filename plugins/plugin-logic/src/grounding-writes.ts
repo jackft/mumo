@@ -11,7 +11,7 @@
 
 import type { Annotation, ID, StoreReader } from '@mumo/core'
 import { pendingAddSuggestion } from '@mumo/core'
-import { FEATURE_ACT, FEATURE_EVIDENCE, FEATURE_PARTICIPANT, FEATURE_REPLACES, FEATURE_STANCE, FEATURE_TARGET, GROUNDING_ACT_TYPE, groundingActFields } from '@mumo/core'
+import { FEATURE_ACT, FEATURE_EVIDENCE, FEATURE_PARTICIPANT, FEATURE_REPLACES, FEATURE_SAID, FEATURE_STANCE, FEATURE_TARGET, GROUNDING_ACT_TYPE, groundingActFields } from '@mumo/core'
 import type { GroundingActKind } from '@mumo/core'
 import type { WriteApi } from '@mumo/plugin-api'
 
@@ -34,7 +34,11 @@ export interface GroundingActSpec {
   /** Default: introduce when nothing about the proposition introduces it
    *  yet, else acknowledge. */
   act?: GroundingActKind
-  /** Where it was SAID (mark, utterance, time — or a pending word-range). */
+  /** Where it was SAID: the textlet over the words
+   *  (`transcript.linkTextlet` gives it), or a record of an utterance or a
+   *  word. */
+  saidId?: ID
+  /** A time of its own, when it has one. */
   anchors?: Annotation['anchors']
   /** Action annotations it consisted of — what was DONE. */
   evidenceIds?: ID[]
@@ -66,6 +70,7 @@ export function addGroundingAct({ store, write }: LogicDocument, cellId: ID, spe
     ...(spec.participantId ? { [FEATURE_PARTICIPANT]: spec.participantId } : {}),
     [FEATURE_ACT]: spec.act ?? defaultActKind(store, cellId),
     ...(evidence.length > 0 ? { [FEATURE_EVIDENCE]: evidence } : {}),
+    ...(spec.saidId ? { [FEATURE_SAID]: spec.saidId } : {}),
     ...(spec.replaces && spec.replaces !== cellId && spec.act !== 'trouble' && spec.act !== 'reject' ? { [FEATURE_REPLACES]: spec.replaces } : {}),
   }
   return write.add(GROUNDING_ACT_TYPE, spec.anchors ?? [], features)
@@ -92,22 +97,24 @@ export function updateGroundingAct(
   write.update(actId, { features })
 }
 
-/** Say WHEN an existing act happened: where it was said (`anchors`) or what
- *  was done (`evidenceIds`) — or neither, which makes it untimed. Replaces
+/** Say WHEN an existing act happened: where it was said (`saidId`: a
+ *  textlet) or what was done (`evidenceIds`) — or neither, which makes it untimed. Replaces
  *  whatever moment it had. `participantId` is who that moment says did it
  *  (the speaker / the actions' actor) and becomes the act's participant;
  *  when the moment cannot say (null), the current one stays for the analyst
- *  to choose. The caller owns transcript marks. */
+ *  to choose. What it was said at before is let go by whoever watches the
+ *  document's links (a textlet made only for it goes with it). */
 export function placeGroundingAct(
   { store, write }: LogicDocument, actId: ID,
-  where: { anchors: Annotation['anchors']; evidenceIds?: ID[]; participantId?: ID | null },
+  where: { saidId?: ID | null; anchors?: Annotation['anchors']; evidenceIds?: ID[]; participantId?: ID | null },
 ): void {
   const current = liveOrSuggested(store, actId)
   if (!current || current.type !== GROUNDING_ACT_TYPE) return
   const evidence = [...new Set(where.evidenceIds ?? [])]
   const features: Record<string, unknown> = {
     [FEATURE_EVIDENCE]: evidence.length > 0 ? evidence : undefined,
+    [FEATURE_SAID]: where.saidId ?? undefined,
     ...(where.participantId ? { [FEATURE_PARTICIPANT]: where.participantId } : {}),
   }
-  write.update(actId, { features, anchors: where.anchors })
+  write.update(actId, { features, anchors: where.anchors ?? [] })
 }

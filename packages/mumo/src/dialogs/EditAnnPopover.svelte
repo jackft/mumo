@@ -72,7 +72,7 @@
     z-index: calc(var(--z-popover) + 1);
     background: var(--color-bg-0);
     border: 1px solid var(--color-border-strong, rgba(0, 0, 0, 0.15));
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-dialog);
     box-shadow:
       0 8px 32px rgba(0, 0, 0, 0.18),
       0 2px 8px rgba(0, 0, 0, 0.1);

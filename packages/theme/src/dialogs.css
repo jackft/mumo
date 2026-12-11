@@ -13,7 +13,7 @@
   transform: translate(-50%, -50%);
   background: var(--color-bg-0);
   color: var(--color-text-1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-dialog);
   box-shadow: 0 8px 32px rgba(0,0,0,0.18);
   padding: 1.5rem;
   display: flex;

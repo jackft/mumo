@@ -16,22 +16,17 @@ import type { createInterchange } from './interchange.svelte.js'
 import type { createAudioAnalysis } from './audioAnalysis.svelte.js'
 import type { createVideoTracks } from './videoTracks.svelte.js'
 import type { Session } from './session.svelte.js'
+import { formatTimecodeFull } from './dom.js'
 
 export interface MediaSessionDeps {
-  /** The media's length as last told to plugins. */
-  pluginDuration: number
-  /** Plugins listening for the media's length. */
-  readonly pluginDurationCbs: Set<(seconds: number) => void>
-  /** Plugins listening to the playhead. */
-  readonly pluginTickCbs: Set<(t: number) => void>
   readonly interchange: ReturnType<typeof createInterchange>
-  readonly hiddenSignalIds: Set<string>
   readonly audio: ReturnType<typeof createAudioAnalysis>
+  /** Signal rows that come from the document, not the audio (see timelineData). */
   readonly motionSignals: SignalChannel[]
   readonly videoTracks: ReturnType<typeof createVideoTracks>
-  /** Show this time in the transport's timecode readout. */
-  readonly setTimecode: (t: number) => void
 }
+
+const MEDIA_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']
 
 export function createMediaSession(session: Session, app: MediaSessionDeps) {
   /** Media is playing. */
@@ -105,11 +100,45 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
   }
 
   function flushSignals() {
-    // A hidden waveform whose pitch is on is still shown — but bars suppressed (pitch only).
-    const out = session.mediaSignals
-      .filter(s => !app.hiddenSignalIds.has(s.id) || (s.kind === 'waveform' && app.audio.pitchChannels.has(s.id)))
-      .map(s => (s.kind === 'waveform' && app.hiddenSignalIds.has(s.id) && app.audio.pitchChannels.has(s.id)) ? { ...s, pitchOnly: true } : s)
+    const hidden = session.view.hiddenSignalIds
+    // Pitch is stored on the waveform channel but drawn on the same channel's spectrogram (in its
+    // Hz scale, over F0). Falls back to the waveform lane when that spectrogram is absent or hidden.
+    const specFor = (waveId: string) => waveId.replace(':waveform:', ':spectrogram:')
+    const visibleSpecs = new Set(session.mediaSignals.filter(s => s.kind === 'spectrogram' && !hidden.has(s.id)).map(s => s.id))
+    const pitchBySpec = new Map<string, NonNullable<SignalChannel['pitch']>>()
+    for (const s of session.mediaSignals) {
+      if (s.kind === 'waveform' && s.pitch && visibleSpecs.has(specFor(s.id))) pitchBySpec.set(specFor(s.id), s.pitch)
+    }
+    const out: SignalChannel[] = []
+    for (const s of session.mediaSignals) {
+      if (s.kind === 'spectrogram') {
+        if (hidden.has(s.id)) continue
+        const pitch = pitchBySpec.get(s.id)
+        out.push(pitch ? { ...s, pitch } : s)
+      } else if (s.kind === 'waveform' && s.pitch && pitchBySpec.has(specFor(s.id))) {
+        // Pitch moved to the spectrogram — the waveform lane shows bars only (or nothing if hidden).
+        if (hidden.has(s.id)) continue
+        const rest = { ...s }
+        delete rest.pitch
+        out.push(rest)
+      } else if (!hidden.has(s.id)) {
+        out.push(s)
+      } else if (s.kind === 'waveform' && app.audio.pitchChannels.has(s.id) && !visibleSpecs.has(specFor(s.id))) {
+        // A hidden waveform whose pitch is on (and has no spectrogram to sit on) is still shown,
+        // bars suppressed (pitch only).
+        out.push({ ...s, pitchOnly: true })
+      }
+    }
     session.timeline?.setSignals([...out, ...app.motionSignals])
+  }
+
+  /** Show this time in the transport's timecode readout. */
+  function setTimecode(t: number) {
+    session.playhead = t
+    const { view } = session
+    // deliberate imperative writes: updates at media frame rate, bypassing reactivity
+    if (view.timecodeTimeEl) view.timecodeTimeEl.textContent = formatTimecodeFull(t)
+    if (view.timecodeFrameNumEl) view.timecodeFrameNumEl.textContent = `f${Math.floor(t * primaryFrameRate)}`
   }
 
   const customSignalHandlers = new Map<string, (data: unknown) => void>()
@@ -122,8 +151,8 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
         if (pid) session.mediaSignals = session.mediaSignals.filter(s => !s.id.startsWith(pid + ':'))
         app.audio.resetPitchForFile(state?.filename)  // drop stale pitch on file change (recomputes lazily)
         mediaState = state
-        app.pluginDuration = state?.duration ?? 0
-        for (const callback of app.pluginDurationCbs) callback(app.pluginDuration)
+        session.pluginClock.setDuration(state?.duration ?? 0)
+        session.pluginMedia.setPlayers(multiPlayer.players)
         if (state) {
           session.timeline?.setMediaDuration(state.duration)
           const info = multiPlayer.primary?.getVideoInfo()
@@ -135,6 +164,7 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
       },
       onPlayersChange(players) {
         linkedPlayers = players
+        session.pluginMedia.setPlayers(players)
         // Only remove signals for players that were present before and are now gone.
         // Don't prune signals for players whose analysis completed before they were
         // added to the list (possible during concurrent session restore loads).
@@ -146,7 +176,7 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
           flushSignals()
         }
       },
-      onPrimaryPlayheadChange(t) { app.setTimecode(t); session.timeKeeper.seek(t); for (const cb of app.pluginTickCbs) cb(t) },
+      onPrimaryPlayheadChange(t) { setTimecode(t); session.timeKeeper.seek(t); session.pluginClock.tick(t) },
       onPrimaryPlayingChange(playing) { isPlaying = playing },
       onWaveform(playerId, ch, bins) {
         const player = multiPlayer.players.find(p => p.id === playerId)
@@ -253,19 +283,92 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
   }
 
   async function _openMediaPicker() {
-    const result = await session.platform.openBinaryFile(['mp4', 'm4v', 'mov', 'webm', 'mkv', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'], 'Media files')
+    const result = await session.platform.openBinaryFile(MEDIA_EXTENSIONS, 'Media files')
     if (result) await loadMediaFile(result.file, result.path)
   }
 
   async function linkMediaFile(offsetSec = 0) {
-    const result = await session.platform.openBinaryFile(['mp4', 'm4v', 'mov', 'webm', 'mkv', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'], 'Media files')
+    const result = await session.platform.openBinaryFile(MEDIA_EXTENSIONS, 'Media files')
     if (result) await multiPlayer.addTrack(result.file, result.path, offsetSec)
   }
+
+  // ── The linked-media dialog ───────────────────────────────────────────
+  // Its rows are players that are loaded, files the document names that
+  // are not loaded yet, and files that could not be found.
+
+  /** Choose the file for a row that has none loaded. */
+  async function locateLinkedMedia(url: string) {
+    const failed = failedMedia.find(m => m.mediaUrl === url)
+    if (failed) {
+      const result = await session.platform.openBinaryFile(MEDIA_EXTENSIONS, `Locate ${failed.name}`)
+      if (!result) return
+      await multiPlayer.addTrack(result.file, result.path, failed.offsetSec)
+      failedMedia = failedMedia.filter(m => m.mediaUrl !== url)
+      return
+    }
+    const stored = app.interchange.eafPassthrough?.media.find(d => d.mediaUrl === url)
+    const offsetSec = (stored?.timeOrigin ?? 0) / 1000
+    const result = await session.platform.openBinaryFile(MEDIA_EXTENSIONS, 'Media files')
+    if (!result) return
+    const player = await multiPlayer.addTrack(result.file, result.path, offsetSec)
+    app.interchange.eafSlotAssignments = new SvelteMap(app.interchange.eafSlotAssignments).set(url, player.id)
+  }
+
+  function removeLinkedMedia(id: string) {
+    const { interchange } = app
+    if (multiPlayer.players.some(p => p.id === id)) {
+      multiPlayer.removeTrack(id)
+      const updated = new SvelteMap(interchange.eafSlotAssignments)
+      for (const [url, pid] of updated) if (pid === id) updated.delete(url)
+      interchange.eafSlotAssignments = updated
+    } else if (failedMedia.some(m => m.mediaUrl === id)) {
+      failedMedia = failedMedia.filter(m => m.mediaUrl !== id)
+    } else if (interchange.eafPassthrough) {
+      interchange.eafPassthrough = { ...interchange.eafPassthrough, media: interchange.eafPassthrough.media.filter(d => d.mediaUrl !== id) }
+    }
+  }
+
+  function setLinkedMediaOffset(id: string, offsetSec: number) {
+    const { interchange } = app
+    if (multiPlayer.players.some(p => p.id === id)) {
+      multiPlayer.updateTrackOffset(id, offsetSec)
+      session.pluginMedia.setPlayers(multiPlayer.players)
+      session.mediaSignals = session.mediaSignals.map(s =>
+        s.id.startsWith(id + ':') ? { ...s, timeOffset: offsetSec } : s
+      )
+      flushSignals()
+    } else if (interchange.eafPassthrough) {
+      interchange.eafPassthrough = {
+        ...interchange.eafPassthrough,
+        media: interchange.eafPassthrough.media.map(d =>
+          d.mediaUrl === id ? { ...d, timeOrigin: Math.round(offsetSec * 1000) } : d
+        ),
+      }
+    }
+  }
+
+  // While playing, keep the utterance being spoken in view in the transcript.
+  session.timeKeeper.onActiveChange((added) => {
+    if (!isPlaying || added.length === 0) return
+    const scrollEl = session.view.editorScrollEl
+    if (!scrollEl) return
+    const el = scrollEl.querySelector<HTMLElement>(`[data-id="${added[0]!}"]`)
+    if (!el) return
+    const elRect = el.getBoundingClientRect()
+    const containerRect = scrollEl.getBoundingClientRect()
+    const elTopInView = elRect.top - containerRect.top
+    const elBottomInView = elRect.bottom - containerRect.top
+    if (elBottomInView > scrollEl.clientHeight || elTopInView < 0) {
+      scrollEl.scrollTo({ top: scrollEl.scrollTop + elTopInView - 40, behavior: 'smooth' })
+    }
+  })
 
   return {
     get isPlaying() { return isPlaying },
     set isPlaying(value) { isPlaying = value },
     get mediaState() { return mediaState },
+    /** Every loaded media player (primary first), reassigned whenever one is added or removed. */
+    get players() { return linkedPlayers },
     get primaryFrameRate() { return primaryFrameRate },
     get failedMedia() { return failedMedia },
     set failedMedia(value) { failedMedia = value },
@@ -273,5 +376,9 @@ export function createMediaSession(session: Session, app: MediaSessionDeps) {
     flushSignals,
     multiPlayer,
     linkMediaFile,
+    setTimecode,
+    locateLinkedMedia,
+    removeLinkedMedia,
+    setLinkedMediaOffset,
   }
 }

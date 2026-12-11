@@ -1769,6 +1769,18 @@ describe('mm:logic — propositions and acts have their own elements', () => {
     expect(parseMMEAF(xml).annotations.find(a => a.id === 'act-1')?.features).toEqual(features)
   })
 
+  it('writes where an act was said as the said attribute', () => {
+    const store = new AnnotationStore()
+    const features = { target: 'cell-1', participant: 'p-1', act: 'introduce', said: 'textlet-1' }
+    store.addAnnotation('textlet', [{ type: 'mark', markId: 'mark-1' }], { madeForLink: true }, 'textlet-1')
+    store.addAnnotation('grounding-act', [], features, 'act-1')
+    const xml = emitMMEAF(doc(), store)
+    expect(xml).toMatch(/<mm:act id="act-1" target="cell-1" participant="p-1" type="introduce" said="textlet-1">/)
+    const parsed = parseMMEAF(xml)
+    expect(parsed.annotations.find(a => a.id === 'act-1')).toEqual({ id: 'act-1', type: 'grounding-act', anchors: [], features })
+    expect(parsed.annotations.find(a => a.id === 'textlet-1')?.features).toEqual({ madeForLink: true })
+  })
+
   it('anything outside the built-in shape stays a feature and survives', () => {
     const store = new AnnotationStore()
     const odd = { target: 42, stance: 'holds', evidence: [], replaces: 'multi\nline', myPluginField: { a: 1 }, note: 'kept' }

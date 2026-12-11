@@ -9,16 +9,11 @@ import type { LogicAct, LogicRatifier, LogicRelationRef, LogicRelationTarget, Lo
 import { envWithReferenceAliases, referenceBindings } from './references.js'
 import { formatLogicTime } from './time-format.js'
 
-/** The measure in words, for whoever reads the readings: what "in common
- *  ground" means under this policy, and a warning when the policy cannot be
- *  met by the participants there are. */
-export function describeGroundingPolicy(policy: GroundingPolicy, participantCount: number): { text: string; warning: string | null } {
+/** A warning, for whoever reads the readings, when the common-ground
+ *  policy cannot be met by the participants there are. */
+export function describeGroundingPolicy(policy: GroundingPolicy, participantCount: number): { warning: string | null } {
   const quorum = resolvedQuorum(policy, participantCount)
-  const who = policy.quorum === 'all'
-    ? `all ${participantCount} participants`
-    : `at least ${quorum} of ${participantCount} participant${participantCount === 1 ? '' : 's'}`
   return {
-    text: `In common ground: held by ${who}, with no one in trouble and no one rejecting it.`,
     warning: quorum > participantCount
       ? `This needs ${quorum} participants and the document has ${participantCount}: nothing can reach common ground.`
       : null,
@@ -56,8 +51,8 @@ export interface LogicModel {
    *  document participant, floor 2). The ONE number both the model's
    *  inCommonGround uses. */
   quorumRequired: number
-  /** The measure in words (see describeGroundingPolicy). */
-  policyNote: { text: string; warning: string | null }
+  /** What is wrong with the measure, if anything (see describeGroundingPolicy). */
+  policyNote: { warning: string | null }
 }
 
 export interface LogicModelInput {

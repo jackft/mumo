@@ -48,6 +48,8 @@ export interface TierDefJSON {
   inlineGloss?: boolean
   /** If set, tier lane renders as a track visualization backed by this track. */
   trackRef?: { trackSetId: ID; trackId: ID }
+  /** If set, the tier is tied to one video (a video-region mediaKey): its boxes are drawn there only. */
+  videoKey?: string
   /** If true, this tier mirrors PM utterance/block nodes for one participant. */
   isUttTier?: boolean
 }
@@ -67,12 +69,27 @@ export interface VocabEntryJSON {
   /** Optional short glyph (1–2 chars) shown in the gutter next to pattern members
    *  whose slot carries a categorical metric set to this entry (e.g. fpp → "F"). */
   abbrev?: string
+  /** Optional picture for the value (`data:image/…`): where this value is
+   *  shown over transcript text, it is drawn as this picture. */
+  symbol?: string
+}
+
+/** How the stretch of text something is shown over is marked: a faint brace
+ *  over (or under) it, or not at all. */
+export type LinkMarking = 'brace' | 'none'
+
+/** How a vocabulary's values are drawn where they are shown over transcript text. */
+export interface LinkDisplay {
+  /** Which side of the text. */
+  placement: 'above' | 'below'
+  marking: LinkMarking
 }
 
 export interface VocabularyJSON {
   id: ID
   name: string
   entries: VocabEntryJSON[]
+  display?: LinkDisplay
   extRefUrl?: string  // EAF EXTERNAL_REF value (URL to external .ecv file)
 }
 
@@ -296,6 +313,23 @@ export type AnchorJSON =
       /** Optional keypoint IDs when the annotation refers to specific body parts. */
       keypointIds?: string[]
     }
+  | {
+      /** A hand-drawn box on a video, keyframed over time. Paired with a `time`
+       *  anchor (the annotation's span on its tier); at most one per video
+       *  (mediaKey) per annotation. See video-region.ts. */
+      type: 'video-region'
+      /** Which video: the media file's path, else its filename. */
+      mediaKey: string
+      /** Sorted by `t`, at least one. */
+      keyframes: VideoBoxKeyframeJSON[]
+    }
+
+/** A box at a moment: `t` in document seconds, rectangle normalized to the
+ *  video frame (0–1). Between keyframes the box is linearly interpolated;
+ *  before the first / after the last it holds that keyframe. */
+export interface VideoBoxKeyframeJSON extends ArtifactRectangleJSON {
+  t: number
+}
 
 /** A typed, directed edge between two document records. */
 export interface RelationJSON {

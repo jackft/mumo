@@ -1,14 +1,20 @@
 <script lang="ts">
   import { askConfirm } from '../ask.svelte.js'
-  import { onMount } from 'svelte'
+  import { highlightOf, TEXTLET_HIGHLIGHTS } from '../textletHighlight.js'
+  import { onMount, tick } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
-  import { entitiesWithPending, getMarkText, getWordRangeText, REL_MENTIONS, relationsWithPending, writeEntityAdd, writeRelationAdd, writeRelationRemove } from '@mumo/core'
+  import { alignedAnnotations, entitiesWithPending, getMarkText, getWordRangeText, REL_MENTIONS, relationsWithPending, writeEntityAdd, writeRelationAdd, writeRelationRemove } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
   import { entityColorHex } from '@mumo/core'
   import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
+  import type { TextletTimelineLinks } from '../transcriptLinks.svelte.js'
 
-  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
+  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous', timelineLinks, display, textletRequest = null }: {
+    /** A textlet to open the panel on (live, or still only suggested). */
+    textletRequest?: { id: string; n: number } | null
+    /** Whether textlets are highlighted in the transcript, and the switch for it. */
+    display?: { readonly shown: boolean; toggle: () => void }
     store: AnnotationStore
     annotations: Annotation[]
     patterns: Pattern[]
@@ -20,6 +26,8 @@
     onScrollToMark: (markId: string) => void
     suggestMode?: boolean
     myAuthorId?: string
+    /** Linking a textlet to an annotation on the timeline. */
+    timelineLinks?: TextletTimelineLinks
   } = $props()
 
   // Entities linked to textlets — kept fresh via the store's own events, same idiom
@@ -55,6 +63,19 @@
     const byId = new Map(_entities.map(entity => [entity.id, entity]))
     return mentionRelations(annId).flatMap(r => byId.get(r.target) ?? [])
   }
+  /** The timed annotations a textlet's text is aligned with, as "tier: value". */
+  function alignedLabels(annId: string): string[] {
+    void _relVersion  // reactivity dependency
+    return alignedAnnotations(store, annId).map(ann => {
+      const tier = ann.features.tierId ? store.getTier(ann.features.tierId)?.name : undefined
+      const value = ann.type || '(no value)'
+      return tier ? `${tier}: ${value}` : value
+    })
+  }
+  function timelineLinksOf(annId: string) {
+    void _relVersion  // reactivity dependency
+    return timelineLinks?.alignmentsFrom(annId) ?? []
+  }
   function linkEntity(t: Annotation, entityId: string) {
     if (mentionRelations(t.id).some(r => r.target === entityId)) return
     writeRelationAdd(store, mode, REL_MENTIONS, t.id, entityId)
@@ -77,11 +98,38 @@
     return () => store.off('suggestions:changed', update)
   })
 
-  const textlets = $derived(
-    annotations.filter(a => a.anchors.some(x => x.type === 'mark'))
-  )
+  /** Where each mark first appears in the transcript, counting from its
+   *  start: the order the textlets are listed in. */
+  const markOrder = $derived.by(() => {
+    const order = new Map<string, number>()
+    doc.forEach(block => block.descendants?.((node) => {
+      for (const mark of node.marks ?? []) {
+        if (mark.type.name !== 'annotation') continue
+        const id = mark.attrs['id'] as string
+        if (!order.has(id)) order.set(id, order.size)
+      }
+      return true
+    }))
+    return order
+  })
+
+  /** The textlets, in the order their text comes in the transcript (so in
+   *  time order); any whose text cannot be found come last. */
+  const textlets = $derived.by(() => {
+    const place = (a: Annotation) => {
+      const mark = a.anchors.find(x => x.type === 'mark')
+      return (mark ? markOrder.get(mark.markId) : undefined) ?? Number.MAX_SAFE_INTEGER
+    }
+    return annotations
+      .filter(a => a.anchors.some(x => x.type === 'mark'))
+      .map((a, index) => ({ a, at: place(a), index }))
+      .sort((x, y) => x.at - y.at || x.index - y.index)
+      .map(entry => entry.a)
+  })
 
   let expandedId       = $state<string | null>(null)
+  /** The expanded textlet's Style section is unfolded. */
+  let styleOpen        = $state(false)
   let expandedGhostId  = $state<string | null>(null)
   let codeInput        = $state('')
   let ghostCodeInputs  = $state<Map<string, string>>(new Map())
@@ -130,6 +178,25 @@
     return _suggestions.filter(s => s.change.type === 'textlet:remove-code' && s.change.textletId === textletId)
   }
   const addSugs = $derived(_suggestions.filter(s => s.change.type === 'textlet:add'))
+
+  // Asked to show a textlet (one just made, say): open it, bring it into
+  // view, and put the cursor where a code is typed. It may arrive a moment
+  // after the ask, so wait until it is listed.
+  let handledRequest = 0
+  $effect(() => {
+    const request = textletRequest
+    if (!request || request.n === handledRequest) return
+    const ghost = addSugs.find(s => s.change.type === 'textlet:add' && s.change.annotation.id === request.id)
+    if (!ghost && !textlets.some(t => t.id === request.id)) return
+    handledRequest = request.n
+    if (ghost) expandedGhostId = ghost.id
+    else { expandedId = request.id; codeInput = '' }
+    void tick().then(() => {
+      const row = document.querySelector<HTMLElement>(`.textlet-item[data-textlet-id="${CSS.escape(request.id)}"]`)
+      row?.scrollIntoView({ block: 'nearest' })
+      row?.querySelector<HTMLInputElement>('.code-input')?.focus()
+    })
+  })
 
   function toggle(id: string) {
     expandedId = expandedId === id ? null : id
@@ -323,7 +390,7 @@
         {@const gnote  = ghostNote(sug)}
         {@const gexpanded = expandedGhostId === sug.id}
         {@const gcodeInput = ghostCodeInputs.get(sug.id) ?? ''}
-        <div class="textlet-item ghost-item" class:expanded={gexpanded}>
+        <div class="textlet-item ghost-item" class:expanded={gexpanded} data-textlet-id={a.id}>
           <div class="textlet-row">
             <button class="textlet-select ghost-label"
               onclick={() => { expandedGhostId = gexpanded ? null : sug.id }}
@@ -400,6 +467,13 @@
   </div>
 {/if}
 
+{#if display && textlets.length > 0}
+  <label class="display-toggle" title="Show or hide the highlighting of textlets in the transcript (also in the View menu)">
+    <input type="checkbox" checked={display.shown} onchange={() => { display.toggle() }} />
+    Highlight in transcript
+  </label>
+{/if}
+
 {#if textlets.length === 0 && addSugs.length === 0}
   <div class="empty-state">No textlets yet.<br/>Select text and use + annotate.</div>
 {:else if textlets.length > 0}
@@ -415,7 +489,7 @@
       {@const acSugs = addCodeSugs(t.id)}
       {@const rcSugs = removeCodeSugs(t.id)}
 
-      <div class="textlet-item" class:expanded>
+      <div class="textlet-item" class:expanded data-textlet-id={t.id}>
         <!-- Summary row -->
         <div class="textlet-row">
           <button class="textlet-select"
@@ -426,6 +500,9 @@
             <span class="textlet-text">{text}</span>
             {#each tEntities as ent (ent.id)}
               <span class="entity-chip" style="--chip-color: {entityColorHex(ent)}" title="{ent.type}: {ent.name}">{ent.name}</span>
+            {/each}
+            {#each alignedLabels(t.id) as label (label)}
+              <span class="aligned-with" title="Aligned with the timeline annotation {label}">⇄ {label}</span>
             {/each}
             {#if tcodes.length > 0}
               <span class="code-count" title={tcodes.map(c => c.value).join(', ')}>{tcodes.length} code{tcodes.length > 1 ? 's' : ''}</span>
@@ -570,6 +647,23 @@
               {/each}
             </div>
 
+            <!-- Style: folded away until asked for -->
+            <div class="body-section">
+              <button class="section-label style-toggle" aria-expanded={styleOpen} onclick={() => { styleOpen = !styleOpen }}>
+                <span class="style-chevron" class:open={styleOpen}>▸</span> Style
+              </button>
+              {#if styleOpen}
+              <div class="highlight-row" title="How this textlet is highlighted in the transcript">
+                {#each TEXTLET_HIGHLIGHTS as h (h.id)}
+                  <button class="highlight-swatch" class:chosen={highlightOf(t) === h.id} title={h.label} aria-label={h.label} aria-pressed={highlightOf(t) === h.id}
+                    onclick={() => { if (h.id === TEXTLET_HIGHLIGHTS[0].id) clearFeature(t, 'highlight'); else setFeature(t, 'highlight', h.id) }}>
+                    <span style={h.css}>{h.id === 'none' ? '∅' : 'a'}</span>
+                  </button>
+                {/each}
+              </div>
+              {/if}
+            </div>
+
             <!-- Entities -->
             <div class="body-section">
               <span class="section-label">Entities</span>
@@ -592,6 +686,30 @@
                 onclear={() => {}}
               />
             </div>
+
+            <!-- Timeline annotations this text is aligned with -->
+            {#if timelineLinks}
+              {@const links = timelineLinksOf(t.id)}
+              {@const target = timelineLinks.selectedLinkable}
+              <div class="body-section">
+                <span class="section-label">Timeline</span>
+                {#if links.length > 0}
+                  <div class="codes-row">
+                    {#each links as link (link.relationId)}
+                      <span class="code-tag">
+                        {link.label}
+                        <button class="code-remove" onclick={() => timelineLinks.removeAlignment(link.relationId)} title="Unlink">×</button>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
+                {#if !target}
+                  <span class="timeline-link-hint">Select an annotation on the timeline to link it here.</span>
+                {:else if !links.some(link => link.annotationId === target.id)}
+                  <button class="timeline-link-btn" onclick={() => timelineLinks.linkTextletToSelected(t.id)}>Link to {target.label}</button>
+                {/if}
+              </div>
+            {/if}
 
             <!-- Codes -->
             <div class="body-section">
@@ -717,6 +835,17 @@
     flex-shrink: 0;
   }
 
+  .timeline-link-hint { font-size: var(--font-xs); color: var(--color-text-muted); }
+  .timeline-link-btn { font-size: var(--font-xs); align-self: flex-start; padding: 1px 6px; }
+  .aligned-with {
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
+    flex-shrink: 0;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .entity-chip {
     font-size: var(--font-xs);
     color: var(--color-text-1);
@@ -766,6 +895,16 @@
     padding: 0.55rem 0.75rem 0.7rem;
   }
 
+  .display-toggle { display: flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.6rem; font-size: var(--font-sm); color: var(--color-text-muted); border-bottom: 1px solid var(--color-divider); }
+  .style-toggle { display: flex; align-items: center; gap: 0.25rem; border: none; background: none; padding: 0; cursor: pointer; align-self: flex-start; }
+  .style-toggle:hover { color: var(--color-text-1); }
+  .style-chevron { display: inline-block; transition: transform 0.1s; }
+  .style-chevron.open { transform: rotate(90deg); }
+  .highlight-row { display: flex; gap: 3px; }
+  .highlight-swatch { padding: 1px; border: 1px solid var(--color-border); border-radius: 0; background: var(--color-bg-0); line-height: 1; }
+  .highlight-swatch span { display: block; width: 1.3rem; padding: 2px 0; text-align: center; font-size: var(--font-sm); }
+  .highlight-swatch:hover { border-color: var(--color-text-muted); }
+  .highlight-swatch.chosen { border-color: var(--color-primary); outline: 1px solid var(--color-primary); }
   .body-section {
     display: flex;
     flex-direction: column;

@@ -1,4 +1,5 @@
 import type { SpectrogramTile, WaveformBins } from '@mumo/timeline'
+import { AUDIO_MODELS } from './audioModels.js'
 
 export type { SpectrogramTile, WaveformBins }
 
@@ -32,7 +33,8 @@ export const SPEC_PRESETS = [
   { label: 'Full range',  windowLengthSec: 0.010, hopSec: 0.005,  maxFreqHz: 22050, viewMinHz: 0, window: 'hann',     dynamicRangeDb: 70, gamma: 1.2, scale: 'linear', melBands: 80, monoMix: false, preEmphasisDbPerOct: 6.0 },
 ] as const satisfies Array<{ label: string } & SpectrogramSettings>
 
-export const DEFAULT_SPEC_SETTINGS: SpectrogramSettings = { ...SPEC_PRESETS[1] }
+// Wide-band, matching Praat's default Sound → Spectrogram view (5 ms Gaussian, 0–5 kHz).
+export const DEFAULT_SPEC_SETTINGS: SpectrogramSettings = { ...SPEC_PRESETS[0] }
 
 export interface MediaState {
   mediaUrl: string
@@ -134,8 +136,9 @@ export interface PitchSettings {
   confidenceThreshold: number  // hide frames below this confidence (voicing gate)
 }
 
+// SwiftF0 needs the ONNX model; YIN (Rust/WASM) is the model-free fallback.
 export const DEFAULT_PITCH_SETTINGS: PitchSettings = {
-  backend: 'swiftf0', minHz: 50, maxHz: 600, threshold: 0.15, confidenceThreshold: 0.5,
+  backend: AUDIO_MODELS ? 'swiftf0' : 'yin', minHz: 50, maxHz: 600, threshold: 0.15, confidenceThreshold: 0.5,
 }
 
 export type WorkerResponse =

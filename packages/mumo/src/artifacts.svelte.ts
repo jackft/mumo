@@ -7,23 +7,20 @@
 import type { ArtifactJSON, AnchorJSON } from '@mumo/core'
 import { isDesktop } from '@mumo/media-player'
 import { askConfirm } from './ask.svelte.js'
-import type { PluginHost } from '@mumo/plugin-host'
 import type { Session } from './session.svelte.js'
 
 export type ArtifactAnchor = Extract<AnchorJSON, { type: 'artifact' }>
 
-export interface ArtifactsDeps {
-  readonly pluginHost: PluginHost
-}
-
-export function createArtifacts(session: Session, app: ArtifactsDeps) {
-  const { store } = session
-  const { pluginHost } = app
+export function createArtifacts(session: Session) {
+  const { store, pluginHost } = session
 
   let all = $state<ArtifactJSON[]>(store.allArtifacts())
   let activeId = $state<string | null>(null)
   let focusRequest = $state<{ annotationId: string; requestId: number } | null>(null)
-  let mediaPaneMode = $state<'media' | 'artifacts'>('media')
+  /** What the media pane shows: the videos, the artifacts, or both side by side. */
+  let mediaPaneMode = $state<'media' | 'artifacts' | 'both'>('media')
+  /** Bring the artifacts into view — leaving the videos beside them if they are. */
+  function revealArtifacts(): void { if (mediaPaneMode === 'media') mediaPaneMode = 'artifacts' }
   const anchorRefs = $derived.by(() => session.annotations.flatMap(ann =>
     ann.anchors.flatMap(anchor => anchor.type === 'artifact'
       ? [{ annotationId: ann.id, anchor }]
@@ -50,7 +47,7 @@ export function createArtifacts(session: Session, app: ArtifactsDeps) {
     const artifact = store.addArtifact(result.file.name, artifactMime(result.file.name, result.file.type))
     session.artifactRegistry.set(artifact.id, { filename: result.file.name, data })
     activeId = artifact.id
-    mediaPaneMode = 'artifacts'
+    revealArtifacts()
     return artifact
   }
 
@@ -103,6 +100,15 @@ export function createArtifacts(session: Session, app: ArtifactsDeps) {
     }
   }
 
+  store.on('artifacts:changed', () => {
+    all = store.allArtifacts()
+    if (activeId && !all.some(a => a.id === activeId)) activeId = all[0]?.id ?? null
+  })
+  store.on('reset', () => {
+    all = store.allArtifacts()
+    activeId = all[0]?.id ?? null
+  })
+
   return {
     get all() { return all },
     set all(value) { all = value },
@@ -112,6 +118,7 @@ export function createArtifacts(session: Session, app: ArtifactsDeps) {
     set focusRequest(value) { focusRequest = value },
     get mediaPaneMode() { return mediaPaneMode },
     set mediaPaneMode(value) { mediaPaneMode = value },
+    revealArtifacts,
     get anchorRefs() { return anchorRefs },
     addFile,
     removeFile,

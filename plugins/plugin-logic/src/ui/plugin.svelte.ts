@@ -8,11 +8,11 @@
 // document and to the panels.
 import { mount, unmount } from 'svelte'
 import type { Node as ProseMirrorNode } from 'prosemirror-model'
-import type { Annotation, AnnotationJSON, AnnotationPatch, EpistemicStatus, GroundingActKind, ID, RelationJSON, SymbolicProvenanceRelation } from '@mumo/core'
+import type { AnnotationJSON, AnnotationPatch, EpistemicStatus, GroundingActKind, ID, RelationJSON, SymbolicProvenanceRelation } from '@mumo/core'
 import {
   FEATURE_EPISTEMIC_STATUS, FEATURE_LABEL, FEATURE_NAME, FEATURE_SOURCE, GROUNDING_ACT_TYPE, INTERPRETATION_TYPE,
   REL_PERFORMED_BY, REL_SUPPORTED_BY, DEFAULT_GROUNDING_POLICY,
-  getMarkRawText, groundingActFields, markAnchorOf, pendingAddSuggestion, relationsWithPending,
+  getMarkRawText, groundingActFields, relationsWithPending,
 } from '@mumo/core'
 import type { MumoPlugin, PluginContext, TranscriptPick, Unsub } from '@mumo/plugin-api'
 import { PLUGIN_API_VERSION, stateAtFromLanes } from '@mumo/plugin-api'
@@ -26,6 +26,9 @@ import { commitProposition } from '../proposition-writes.js'
 import type { CellFillMode, LogicActions } from '../types.js'
 import EntitiesTab from './EntitiesTab.svelte'
 import LogicTab from './LogicTab.svelte'
+
+/** Somewhere in the transcript the user pointed at. */
+type TranscriptSpot = Extract<TranscriptPick, { kind: 'text' | 'mark' | 'token' | 'utterance' }>
 
 export const LOGIC_PLUGIN_ID = 'mumo.logic'
 const LOGIC_PANEL = 'logic'
@@ -43,7 +46,7 @@ const EMPTY_MODEL: LogicModel = {
   relationTargets: [],
   policy: DEFAULT_GROUNDING_POLICY,
   quorumRequired: 2,
-  policyNote: { text: '', warning: null },
+  policyNote: { warning: null },
 }
 
 /** What the panels render: replaced wholesale on every rebuild. */
@@ -100,7 +103,6 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
   const { store, transcript } = ctx
   const logic = new LogicState()
   logic.alwaysShow = readAlwaysShow()
-  const mode = () => ({ suggest: ctx.write.suggesting() })
   /** What the Logic writers work on. */
   const logicDoc: LogicDocument = { store, write: ctx.write }
 
@@ -247,14 +249,6 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
     return matches.length === 1 ? matches[0]!.id : null
   }
 
-  /** New evidence for an armed relation: an annotation of `type` at
-   *  `anchors`, and the relation from the proposition to it. */
-  function addRelationEvidence(fill: CellFillMode & { kind: 'relation' }, type: string, anchors: Annotation['anchors'], features: Record<string, unknown>): void {
-    ctx.write.transact(() => {
-      ctx.write.addRelation(fill.relationType, fill.cellId, ctx.write.add(type, anchors, features))
-    })
-  }
-
   function fulfilRelation(fill: CellFillMode & { kind: 'relation' }, pick: TranscriptPick): void {
     if (pick.kind === 'annotations') {
       const ids = pick.ids.filter(id => id !== fill.cellId)
@@ -265,27 +259,10 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
       ctx.write.addRelation(fill.relationType, fill.cellId, pick.annotationId)
       return
     }
-    if (pick.kind === 'utterance') {
-      addRelationEvidence(fill, 'utterance', [{ type: 'utterance', uttId: pick.utteranceId }], { utteranceId: pick.utteranceId })
-      return
-    }
-    if (pick.kind === 'token') {
-      addRelationEvidence(fill, 'token',
-        [{ type: 'token', tokenId: pick.tokenId }, { type: 'utterance', uttId: pick.utteranceId }],
-        { tokenId: pick.tokenId, utteranceId: pick.utteranceId })
-      return
-    }
-    const where = pick.utteranceId ? { utteranceId: pick.utteranceId } : {}
-    if (pick.kind === 'mark') {
-      // A click on an existing span: cite what is already there, if anything
-      // other than our own propositions and acts is.
-      const existing = store.byMarkId(pick.markId).find(ann => !OWN_TYPES.has(ann.type))
-      if (existing) ctx.write.addRelation(fill.relationType, fill.cellId, existing.id)
-      else addRelationEvidence(fill, 'textlet', [{ type: 'mark', markId: pick.markId }], where)
-      return
-    }
-    const anchor = transcript.anchorText(pick.from, pick.to)
-    if (anchor) addRelationEvidence(fill, 'textlet', [anchor], where)
+    ctx.write.transact(() => {
+      const id = linkEnd(pick)
+      if (id) ctx.write.addRelation(fill.relationType, fill.cellId, id)
+    })
   }
 
   /** Who did an action: its explicit performer, else the one participant
@@ -307,35 +284,34 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
       placeAct(actId, { participantId: actors.size === 1 ? [...actors][0]! : null, evidenceIds: ids })
       return true
     }
-    // SAID: anchored right there, by whoever was speaking.
+    // SAID: right there, by whoever was speaking.
     const participantId = uniqueParticipant(pick.utteranceId ? transcript.speakerOf(pick.utteranceId) : null)
-    if (pick.kind === 'mark') placeAct(actId, { markId: pick.markId, participantId })
-    else placeAct(actId, { range: { from: pick.from, to: pick.to }, participantId })
+    placeAct(actId, { said: pick, participantId })
     return true
   }
 
-  function placeAct(actId: ID, where: { range?: { from: number; to: number }; markId?: ID; evidenceIds?: ID[]; participantId: ID | null }): void {
-    const pending = pendingAddSuggestion(store, actId)
-    const current = store.getAnnotation(actId)
-      ?? (pending && (pending.change.type === 'annotation:add' || pending.change.type === 'textlet:add') ? pending.change.annotation : undefined)
-    if (!current) return
-    const person = { participantId: where.participantId }
-    const oldMark = markAnchorOf(current.anchors)
-    // Asked BEFORE the write: inside the transaction the store's indexes
-    // still show the act on its old span.
-    const oldMarkOnlyOurs = oldMark !== undefined && store.byMarkId(oldMark.markId).every(user => user.id === actId)
+  /** What a link to something pointed at in the transcript points at — an
+   *  act's "said here", or a proposition's evidence. Selected text or an
+   *  existing span: the textlet over it (the one there already, or one made
+   *  for the link). A whole utterance or a single word: that utterance or
+   *  word itself, as a record of it — no textlet is made, and nothing is
+   *  marked in the transcript. Call inside a transaction. */
+  function linkEnd(pick: TranscriptSpot): ID | null {
+    if (pick.kind === 'mark') return transcript.linkTextletOnMark(pick.markId)
+    if (pick.kind === 'text') return transcript.linkTextlet(pick.from, pick.to)
+    if (pick.kind === 'utterance') {
+      return ctx.write.add('utterance', [{ type: 'utterance', uttId: pick.utteranceId }], { utteranceId: pick.utteranceId })
+    }
+    return ctx.write.add('token',
+      [{ type: 'token', tokenId: pick.tokenId }, { type: 'utterance', uttId: pick.utteranceId }],
+      { tokenId: pick.tokenId, utteranceId: pick.utteranceId })
+  }
+
+  function placeAct(actId: ID, where: { said?: TranscriptSpot; evidenceIds?: ID[]; participantId: ID | null }): void {
     ctx.write.transact(() => {
-      // Where it is said: an existing span, or the picked text (a new mark
-      // when live, a word range while suggesting).
-      const anchor: Annotation['anchors'][number] | null = where.markId ? { type: 'mark', markId: where.markId }
-        : where.range ? transcript.anchorText(where.range.from, where.range.to) : null
-      if (where.range && !anchor) return
-      placeGroundingAct(logicDoc, actId, { anchors: anchor ? [anchor] : [], evidenceIds: where.evidenceIds ?? [], ...person })
-      // The act has left its old span: take the mark with it if nothing
-      // else is on it. (While suggesting, nothing leaves until accepted.)
-      if (mode().suggest || !oldMark || !oldMarkOnlyOurs) return
-      const moved = anchor?.type !== 'mark' || anchor.markId !== oldMark.markId
-      if (moved) transcript.removeMark(oldMark.markId)
+      const saidId = where.said ? linkEnd(where.said) : null
+      if (where.said && !saidId) return
+      placeGroundingAct(logicDoc, actId, { saidId, evidenceIds: where.evidenceIds ?? [], participantId: where.participantId })
     })
   }
 
@@ -347,11 +323,13 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
 
   /** A new proposition; `firstAct` is where it was said, if it came from a
    *  transcript selection. The panel opens on it. */
-  function addProposition(firstAct?: { participantId: ID | null; anchors: Annotation['anchors'] }): void {
+  function addProposition(firstAct?: { participantId: ID | null; from: number; to: number }): void {
     let id!: ID
     ctx.write.transact(() => {
       id = ctx.write.add(INTERPRETATION_TYPE, [], {})
-      if (firstAct) addGroundingAct(logicDoc, id, firstAct)
+      if (!firstAct) return
+      const saidId = transcript.linkTextlet(firstAct.from, firstAct.to)
+      addGroundingAct(logicDoc, id, { participantId: firstAct.participantId, ...(saidId ? { saidId } : {}) })
     })
     logic.autoFocusCellId = id
     ctx.ui.showToolPanel(LOGIC_PANEL)
@@ -472,10 +450,8 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
     id: 'add-proposition',
     title: 'Add proposition…',
     run: ({ from, to, utteranceId }) => {
-      const anchor = transcript.anchorText(from, to)
-      if (!anchor) return
       const speaker = utteranceId ? transcript.speakerOf(utteranceId) : null
-      addProposition({ participantId: uniqueParticipant(speaker), anchors: [anchor] })
+      addProposition({ participantId: uniqueParticipant(speaker), from, to })
     },
   })
 

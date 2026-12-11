@@ -64,6 +64,27 @@ describe('computationsByParticipant: who attested a computation, derived from re
     expect(anchoring.get('at-zero')).toEqual({ participant: '', atSeconds: 0 })
   })
 
+  it('an act is where what it was said at is: a textlet, or a record of an utterance', () => {
+    const store = new AnnotationStore()
+    const said = utt('ACT', 'okay eight', [{ at: 5, len: 5 }])
+    const doc = schema.node('doc', null, [
+      schema.node('utterance', { ...said.node.attrs, startTimeSeconds: 20, endTimeSeconds: 21 }, said.node.content),
+    ])
+    const uttId = said.node.attrs['id'] as string
+    store.addAnnotation(INTERPRETATION_TYPE, [], {}, 'cell')
+    store.addAnnotation('textlet', [{ type: 'mark', markId: said.markIds[0]! }], {}, 'textlet')
+    store.addAnnotation('utterance', [{ type: 'utterance', uttId }], { utteranceId: uttId }, 'whole')
+    store.addAnnotation(GROUNDING_ACT_TYPE, [], { [FEATURE_TARGET]: 'cell', said: 'textlet' }, 'on-words')
+    store.addAnnotation(GROUNDING_ACT_TYPE, [], { [FEATURE_TARGET]: 'cell', said: 'whole' }, 'on-utterance')
+    store.addAnnotation(GROUNDING_ACT_TYPE, [], { [FEATURE_TARGET]: 'cell', said: 'gone' }, 'dangling')
+    const anchoring = annAnchoringByAnnId(doc, store)
+    expect(anchoring.get('on-words')).toMatchObject({ participant: 'ACT', atSeconds: 20, markId: said.markIds[0], utteranceId: uttId })
+    expect(anchoring.get('on-utterance')).toMatchObject({ participant: 'ACT', atSeconds: 20, utteranceId: uttId })
+    expect(anchoring.get('on-utterance')).not.toHaveProperty('markId')
+    expect(anchoring.has('dangling')).toBe(false)
+    expect(anchoring.get('cell')).toMatchObject({ participant: 'ACT', atSeconds: 20 })
+  })
+
   it('a proposition sits where its first grounding act is — never at an anchor of its own', () => {
     const store = new AnnotationStore()
     const dir = store.addParticipant('DIR')

@@ -16,6 +16,11 @@ export {
 } from './orientation-store.js'
 export type { OrientationLevel, TrackOrientations, OrientationKeyframe } from './orientation-store.js'
 export { COCO_KEYPOINT_SCHEMA } from './track-types.js'
+export {
+  KEYFRAME_EPSILON_SEC, MIN_BOX_SIZE,
+  videoRegionOf, videoRegionsOf, withVideoRegion, withoutVideoRegion, timeSpanOf, carryKeyframes, meanBoxArea, boxAt, setKeyframe, removeKeyframe, keyframeAt, clampBox,
+} from './video-region.js'
+export type { VideoRegionAnchor } from './video-region.js'
 export type {
   TrackType, CoordinateSpace, KeypointSchemaJSON,
   TrackSetJSON, TrackJSON, CoordinateFrameJSON,
@@ -25,7 +30,7 @@ export { tokenizeString, parseGapDuration, DEFAULT_PUNCT_CHARS } from './tokeniz
 export type { TokenFragment, TokenKind, TokenizeOpts } from './tokenize.js'
 export { TokenStore } from './token-store.js'
 export type { RebuildResult } from './token-store.js'
-export { AnnotationStore, USER_ORIGIN, LOAD_ORIGIN, DRAG_ORIGIN, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId } from './store.js'
+export { AnnotationStore, ConstraintError, USER_ORIGIN, LOAD_ORIGIN, DRAG_ORIGIN, DEFAULT_LT_ID, TOKEN_LT_ID, TOKEN_LT_II_ID, isTokenLtId } from './store.js'
 export type {
   Annotation, Relation,
   TierDef, TierConstraint,
@@ -49,6 +54,8 @@ export type { AnnotationPatch, EntityPatch, WriteMode } from './suggested-writes
 export { STORE_READS, readOnlyStore } from './store-reader.js'
 export { PLUGIN_USES_KEY, describeUnmetPluginUses, pluginUses, recordPluginUse, unmetPluginUses } from './plugin-uses.js'
 export type { PluginUse, UnmetPluginUses } from './plugin-uses.js'
+export { REL_ALIGNED_WITH, alignedAnnotations, alignmentsOf, symbolForValue, DEFAULT_LINK_DISPLAY, linkDisplayOf } from './transcript-link.js'
+export { TEXTLET_TYPE, FEATURE_MADE_FOR_LINK, linkTextletFeatures, isTextlet, textletOnMark, textletHasContent, isBareLinkTextlet, isSpareLinkTextlet, isSaidAt } from './textlet.js'
 export type { StoreReader } from './store-reader.js'
 export { TypedEmitter } from './events.js'
 export { TimeIntervalTree } from './interval-tree.js'

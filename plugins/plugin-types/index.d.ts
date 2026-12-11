@@ -78,14 +78,31 @@ declare module '@mumo/core' {
   	private _emitAny;
   	private _observeSimple;
   	private _setupObservers;
-  	addAnnotation(type: string, anchors: AnchorJSON[], features?: AnnotationFeatures, id?: ID, insertAfter?: ID | null): Annotation;
+  	addAnnotation(type: string, anchors: AnchorJSON[], features?: AnnotationFeatures, id?: ID, insertAfter?: ID | null, skipValidation?: boolean): Annotation;
   	/** Resolve a tier's constraint via its linguistic type. O(1). */
   	resolveTierConstraint(tierId: ID | undefined): TierConstraint | undefined;
   	/** Return annotations in a tier's ordered list for a given parent (or root-level if parentAnnId is undefined). */
   	getOrderedAnnotations(tierId: ID, parentAnnId?: ID): Annotation[];
+  	/** Put the annotations of a tier under one parent in the given order. Any
+  	 *  the list holds that `ids` leaves out follow, in the order they had. */
+  	setAnnotationOrder(tierId: ID, parentAnnId: ID | undefined, ids: ID[]): void;
   	private _findSiblingOverlap;
-  	/** Validate proposed time bounds for an annotation against its tier constraint. O(siblings). */
+  	/** Validate proposed time bounds for an annotation against the rules of its
+  	 *  tier: annotations on a tier never overlap, and one that has a parent
+  	 *  stays inside it. O(annotations on the tier). */
   	validateAnnotationTimes(annId: ID, newStart: number, newEnd: number): ConstraintViolation | null;
+  	/** The rules for a span on a tier, for an annotation that is there
+  	 *  (`annId`) or about to be (null). */
+  	private _validateSpan;
+  	/**
+  	 * Where a new annotation with these anchors and features can go, by the
+  	 * rules every tier keeps: inside its parent, clear of the others on its
+  	 * tier, one association per parent. A span is fitted — clipped to its
+  	 * parent, then to the room around its middle; an instant either has its
+  	 * place or not. Returns the anchors to add it with, or what stands in the
+  	 * way. Anything not on a tier is unaffected.
+  	 */
+  	placeAnnotation(anchors: AnchorJSON[], features?: AnnotationFeatures): AnchorJSON[] | ConstraintViolation;
   	private _clipToParentBounds;
   	updateAnnotation(id: ID, patch: Partial<Pick<Annotation, "type" | "anchors" | "features">>, origin?: symbol, skipValidation?: boolean): ConstraintViolation | null;
   	removeAnnotation(id: ID): void;
@@ -114,6 +131,13 @@ declare module '@mumo/core' {
   	childrenOf(id: ID): Annotation[];
   	/** Parent annotation, or undefined if none. O(1). */
   	parentOf(id: ID): Annotation | undefined;
+  	private _applyingRemote;
+  	/** Whether the change now being reported came from another client. What
+  	 *  follows from a change — a child annotation under a new parent, times
+  	 *  settled after an edit — is written by the client that made the change
+  	 *  and arrives with it; a client that repeats it for a change it only
+  	 *  received writes it twice. */
+  	get applyingRemote(): boolean;
   	/** Batch multiple store mutations into a single Yjs transaction (observers fire once). */
   	transact(fn: () => void): void;
   	setTokenTime(id: ID, start: number | null, end: number | null, origin?: symbol): void;
@@ -141,6 +165,7 @@ declare module '@mumo/core' {
   		};
   		inlineGloss?: boolean;
   		isUttTier?: boolean;
+  		videoKey?: string;
   	}, id?: ID): TierDef;
   	updateTier(id: ID, patch: Partial<Pick<TierDef, "name" | "linguisticTypeId" | "inlineGloss" | "isUttTier">> & {
   		parentTierId?: ID | undefined;
@@ -149,6 +174,7 @@ declare module '@mumo/core' {
   			trackSetId: ID;
   			trackId: ID;
   		} | undefined;
+  		videoKey?: string | undefined;
   	}): void;
   	removeTier(id: ID): void;
   	removeTierCascade(tierId: ID): void;
@@ -203,7 +229,7 @@ declare module '@mumo/core' {
   	/** Directed incoming links; unlike embedded JSON pointers, these are fully inspectable. */
   	relationsTo(id: ID): Relation[];
   	addVocabulary(name: string, entries?: VocabEntry[], id?: ID): ControlledVocabulary;
-  	updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, "name" | "entries">>): void;
+  	updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, "name" | "entries" | "display">>): void;
   	removeVocabulary(id: ID): void;
   	getVocabulary(id: ID): ControlledVocabulary | undefined;
   	allVocabularies(): ControlledVocabulary[];
@@ -355,6 +381,12 @@ declare module '@mumo/core' {
   	get tier(): TierDef | null;
   	/** The constraint of this annotation's tier (via its LinguisticType). */
   	get constraint(): TierConstraint | null;
+  }
+  /** Thrown when an annotation cannot be added because a rule of its tier
+   *  leaves no place for it (see AnnotationStore.placeAnnotation). */
+  export class ConstraintError extends Error {
+  	readonly violation: ConstraintViolation;
+  	constructor(violation: ConstraintViolation);
   }
   export class MumoContext {
   	private readonly _doc;
@@ -685,6 +717,7 @@ declare module '@mumo/core' {
   /** COCO 17-point person skeleton (center-normalized video coordinates). */
   export const COCO_KEYPOINT_SCHEMA: KeypointSchemaJSON;
   export const DEFAULT_GROUNDING_POLICY: GroundingPolicy;
+  export const DEFAULT_LINK_DISPLAY: LinkDisplay;
   export const DEFAULT_LT_ID = "default-lt";
   export const DEFAULT_ORIENTATION_LEVELS: readonly OrientationLevel[];
   export const DEFAULT_PUNCT_CHARS = ".,!?\u2026";
@@ -696,9 +729,12 @@ declare module '@mumo/core' {
   /** Plain-language name for a proposition (optional; the notebook `name` is
    * an identifier, this is prose). */
   export const FEATURE_LABEL = "label";
+  /** Feature set on a textlet that was made as the text end of a link. */
+  export const FEATURE_MADE_FOR_LINK = "madeForLink";
   export const FEATURE_NAME = "name";
   export const FEATURE_PARTICIPANT = "participant";
   export const FEATURE_REPLACES = "replaces";
+  export const FEATURE_SAID = "said";
   export const FEATURE_SOURCE = "source";
   /** Older documents' holds/disputes field; read (as acknowledge/reject), never written. */
   export const FEATURE_STANCE = "stance";
@@ -735,8 +771,13 @@ declare module '@mumo/core' {
    *   features.act          the act kind above (absent: an older document —
    *                         read from features.stance, see below)
    *   features.evidence     action annotation ids: what was DONE (optional)
+   *   features.said         where it was SAID: the id of the textlet over the
+   *                         words (see textlet.ts), or of a record of the
+   *                         utterance or the word when it is said of one of
+   *                         those as a whole
    *   features.replaces     on introduce/acknowledge: the proposition it supersedes
-   *   anchors               where it was SAID (mark / utterance / time)
+   *   anchors               a time of its own, if it has one (older documents:
+   *                         also where it was said, as a mark / utterance)
    *
    * Ids in features may dangle after a deletion; readers ignore the dangling
    * ones. Everything else — said vs. done, who derived the proposition,
@@ -745,12 +786,19 @@ declare module '@mumo/core' {
   export const GROUNDING_ACT_TYPE = "grounding-act";
   export const GROUNDING_POLICY_KEY = "mumo:groundingPolicy";
   export const INTERPRETATION_TYPE = "interpretation";
+  /** Two keyframes closer than this (seconds) are the same keyframe: editing
+   *  at a time already holding one replaces it rather than adding a sliver. */
+  export const KEYFRAME_EPSILON_SEC = 0.001;
   /** Yjs transaction origin used for file loads (not tracked by UndoManager). */
   export const LOAD_ORIGIN: unique symbol;
   /** Author recorded on suggestions made in this session. */
   export const LOCAL_SUGGESTION_AUTHOR = "user:local";
-  /** Annotation type for a span/time/track reference to an entity. */
+  /** Annotation type for a reference to an entity that is not in transcript
+   *  text (a time, a track). In the transcript a mention is a textlet with a
+   *  `mentions` relation (see textlet.ts). */
   export const MENTION_TYPE = "mention";
+  /** The smallest box side (normalized) a drawn or resized box may have. */
+  export const MIN_BOX_SIZE = 0.005;
   /**
    * Which plugins a document depends on, kept IN the document.
    *
@@ -767,6 +815,9 @@ declare module '@mumo/core' {
    */
   export const PLUGIN_USES_KEY = "mumo:plugins";
   export const PROP_TERM = "term";
+  /** Relation type linking a textlet (source) to the timed annotation
+   *  (target) its text is aligned with. */
+  export const REL_ALIGNED_WITH = "aligned-with";
   export const REL_CHALLENGED_BY = "challenged-by";
   /** Relation type linking a mention annotation to its entity. */
   export const REL_MENTIONS = "mentions";
@@ -867,6 +918,9 @@ declare module '@mumo/core' {
   	lam: (params: string[], body: TermJSON) => TermJSON;
   	list: (...items: TermJSON[]) => TermJSON;
   };
+  /** Annotation type of a textlet. (Textlets made before this was settled have
+   *  the empty type; both are textlets.) */
+  export const TEXTLET_TYPE = "textlet";
   export const TOKEN_LT_ID = "lt-token";
   export const TOKEN_LT_II_ID = "lt-token-ii";
   /** Yjs transaction origin used for user-initiated mutations (tracked by UndoManager). */
@@ -875,6 +929,10 @@ declare module '@mumo/core' {
   export const argRelationType: (name: string) => string;
   export const controllerKey: PluginKey<ControllerMeta>;
   export const schema: Schema<"text" | "utterance" | "doc" | "visualization" | "comment" | "overlap_bracket" | "anchor" | "image" | "inline_ann", "suggestion_insert" | "annotation" | "strike" | "suggestion_delete" | "bold" | "italic" | "underline" | "font">;
+  /** The timed annotations a textlet's text is aligned with. */
+  export function alignedAnnotations(store: RelationReader, textletId: ID): AnnotationJSON[];
+  /** The links that align transcript text with a timed annotation. */
+  export function alignmentsOf(store: Pick<RelationReader, "relationsTo">, annotationId: ID): RelationJSON[];
   /**
    * Angle at `frame`: holds the nearest keyframe's value outside the keyframed
    * range, circularly interpolates between the two bracketing keyframes
@@ -894,10 +952,20 @@ declare module '@mumo/core' {
   export function applySuggestedChange(store: AnnotationStore, change: SuggestedChange): void;
   /** Text content of a block node, excluding suggestion_insert runs. */
   export function baseTextContent(node: PMNode): string;
+  /** The box at time `t` (interpolated), or null when there are no keyframes. */
+  export function boxAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): ArtifactRectangleJSON | null;
   /** Returns the main part (no scheme). Prefix with `mumo://` or a web origin. */
   export function buildPermalink(target: PermalinkTarget): string;
   /** Build a map of tier ID => depth (0 = root). */
   export function buildTierDepths(tiers: TierDef[]): Map<string, number>;
+  /** Keyframes travel with their annotation: when new anchors MOVE the time span
+   *  (both edges by the same amount) and leave a box's keyframes as they were,
+   *  the keyframes shift by that amount too. A resize (one edge, or a changed
+   *  length) trims or extends the span around keyframes that stay put, and a
+   *  caller that passes new keyframes itself is left alone. */
+  export function carryKeyframes(before: readonly AnchorJSON[], after: AnchorJSON[]): AnchorJSON[];
+  /** Keep a box inside [0,1]² with at least MIN_BOX_SIZE per side. */
+  export function clampBox(b: ArtifactRectangleJSON): ArtifactRectangleJSON;
   /**
    * Pass yjsSyncKey (the y-prosemirror ySyncPluginKey) so Yjs-sourced transactions
    * (undo, redo, remote) always do a full rebuild. Without it, undo in a different block
@@ -956,8 +1024,9 @@ declare module '@mumo/core' {
    */
   export function importMotInto(store: TrackSetStore, trackSetId: ID, opts: MotImportIntoOpts): number;
   /** Is this annotation referenced by anything besides itself — a pattern
-   *  slot, a relation (mentions/realizes/etc., either endpoint), or another
-   *  annotation's parentAnnId (ELAN-style child tiers)? Callers use this
+   *  slot, a relation (mentions/realizes/etc., either endpoint), another
+   *  annotation's parentAnnId (ELAN-style child tiers), or a grounding act
+   *  said there? Callers use this
    *  before deleting an annotation that's been displaced from whatever used
    *  to point at it (e.g. a pattern slot refilled with something else) — an
    *  annotation can be legitimately shared (the same textlet filling two
@@ -967,15 +1036,31 @@ declare module '@mumo/core' {
    *  insertNear ordering chain) must OR in its own check — core doesn't know
    *  app-private keys. */
   export function isAnnotationReferenced(store: AnnotationStore, annId: ID): boolean;
+  /** Whether a textlet was made for a link and has nothing of its own: it is
+   *  there only as long as something links to it. */
+  export function isBareLinkTextlet(ann: Pick<Annotation, "type" | "anchors" | "features">): boolean;
   export function isEpistemicStatus(x: unknown): x is EpistemicStatus;
   export function isGroundingActKind(x: unknown): x is GroundingActKind;
   export function isGroundingPolicy(x: unknown): x is GroundingPolicy;
+  /** Whether some grounding act was said at this annotation. */
+  export function isSaidAt(store: Pick<StoreReader, "allAnnotations">, id: ID): boolean;
+  /** Whether a textlet should go now that a link to it has gone: it was made
+   *  for a link, has nothing of its own, and nothing links to it any more (no
+   *  relation either way, no pattern slot, no grounding act said there). A
+   *  textlet the user made, or one with a note or a code, always stays. */
+  export function isSpareLinkTextlet(store: Pick<StoreReader, "getAnnotation" | "allAnnotations" | "relationsFor" | "allPatterns">, textletId: ID): boolean;
   export function isSymbolicProvenanceRelation(x: unknown): x is SymbolicProvenanceRelation;
   export function isTerm(x: unknown): x is TermJSON;
+  export function isTextlet(ann: Pick<Annotation, "type" | "anchors">): boolean;
   /** Returns true for any linguisticTypeId that marks a tier as the PM token layer. */
   export function isTokenLtId(id: string): boolean;
+  export function keyframeAt(keyframes: readonly VideoBoxKeyframeJSON[], t: number): VideoBoxKeyframeJSON | undefined;
   /** Shortest-path circular interpolation between two bearings. */
   export function lerpAngleDeg(a: number, b: number, t: number): number;
+  /** How a vocabulary's values are drawn; the default without one. */
+  export function linkDisplayOf(vocab: VocabLike | undefined): LinkDisplay;
+  /** The features of a new textlet made as the text end of a link. */
+  export function linkTextletFeatures(features?: AnnotationFeatures): AnnotationFeatures;
   /** The mark anchor of an annotation's anchors, if it has one — the
    *  `anchors.find(a => a.type === 'mark')` typed-narrowing predicate repeated
    *  at every call site that needs "is this annotation grounded to a
@@ -989,6 +1074,9 @@ declare module '@mumo/core' {
    *  (an act said "right here" shares its proposition's mark), so a mark is
    *  freed only when every annotation on it is going. */
   export function marksFreedByRemoving(store: StoreReader, ids: readonly ID[]): ID[];
+  /** Time-averaged area of a box over [start, end], as a fraction of the frame
+   *  (a rough "how close to the camera" figure for exports). */
+  export function meanBoxArea(keyframes: readonly VideoBoxKeyframeJSON[], start: number, end: number, samples?: number): number;
   export function newId(): ID;
   export function normalizeDeg(d: number): number;
   /** Return tiers in depth-first order: parents before their children. */
@@ -1018,6 +1106,12 @@ declare module '@mumo/core' {
   /** Relations as a reviewer would see them AFTER pending suggestions land —
    *  pending deletes hidden, pending adds visible. Read-side only. */
   export function relationsWithPending(store: StoreReader): RelationJSON[];
+  /** Keyframes without the one at `t`. Never removes the last keyframe (a box
+   *  with no keyframes has no geometry); returns the input unchanged instead. */
+  export function removeKeyframe(keyframes: readonly VideoBoxKeyframeJSON[], t: number): VideoBoxKeyframeJSON[];
+  /** Keyframes with a keyframe at `t` set to `box` (replacing one within
+   *  KEYFRAME_EPSILON_SEC), sorted. The box is clamped into the frame. */
+  export function setKeyframe(keyframes: readonly VideoBoxKeyframeJSON[], t: number, box: ArtifactRectangleJSON): VideoBoxKeyframeJSON[];
   export function sortPatternsByDocPos(ids: ID[], patterns: Pattern[], doc: PMNode, store: AnnotationStore): ID[];
   export function stanceOfAct(kind: GroundingActKind | null): GroundingStance;
   /** Feature/anchor patch as a suggestion (see the shape rule above). */
@@ -1026,8 +1120,20 @@ declare module '@mumo/core' {
    *  pending adds alike; re-adding an edge whose deletion is pending just
    *  withdraws the deletion. */
   export function suggestRelationAdd(store: AnnotationStore, type: string, source: ID, target: ID): void;
+  /** The picture for a value in a vocabulary: that of the first entry with
+   *  the value (ignoring case and surrounding space); '' when there is none. */
+  export function symbolForValue(vocab: VocabLike | undefined, value: string): string;
   export function termFreeNames(term: TermJSON, out?: Set<string>): Set<string>;
   export function termReferenceSlots(term: TermJSON, out?: Set<string>): Set<string>;
+  /** Whether a textlet has been given anything of its own: codes, notes, a
+   *  highlight, or any other feature. */
+  export function textletHasContent(ann: Pick<Annotation, "features">): boolean;
+  /** The textlet on a mark, if there is one. */
+  export function textletOnMark(store: Pick<StoreReader, "byMarkId">, markId: ID): Annotation | undefined;
+  export function timeSpanOf(ann: Pick<AnnotationJSON, "anchors">): {
+  	start: number;
+  	end: number;
+  } | undefined;
   export function tokenizeString(raw: string, opts?: TokenizeOpts): TokenFragment[];
   /** Which of the document's plugin dependencies the running app does not
    *  meet. `loaded` maps each loaded plugin's id to its version. A recorded
@@ -1045,6 +1151,14 @@ declare module '@mumo/core' {
    *  directly or EAF-imported docs (blockNodeId) silently fall through.
    *  New writes always use `features.utteranceId`; the rest are legacy. */
   export function utteranceRefOf(ann: Annotation): ID | undefined;
+  /** The annotation's box on video `mediaKey` (or its first box, when no key is given). */
+  export function videoRegionOf(ann: Pick<AnnotationJSON, "anchors">, mediaKey?: string): VideoRegionAnchor | undefined;
+  /** An annotation's boxes: at most one per video (mediaKey). */
+  export function videoRegionsOf(ann: Pick<AnnotationJSON, "anchors">): VideoRegionAnchor[];
+  /** The annotation's anchors with its box on `region.mediaKey` replaced by `region` (or added). */
+  export function withVideoRegion(anchors: readonly AnchorJSON[], region: VideoRegionAnchor): AnchorJSON[];
+  /** The annotation's anchors without its box on video `mediaKey`. */
+  export function withoutVideoRegion(anchors: readonly AnchorJSON[], mediaKey: string): AnchorJSON[];
   /** Add an annotation — or, in suggest mode, suggest adding it. Returns its
    *  id either way, so follow-up writes can address it while it is pending. */
   export function writeAnnotationAdd(store: AnnotationStore, mode: WriteMode, type: string, anchors: AnchorJSON[], features?: AnnotationFeatures, id?: ID): ID;
@@ -1164,7 +1278,7 @@ declare module '@mumo/core' {
   	videoHeight?: number;
   }
   export interface ConstraintViolation {
-  	kind: "out_of_parent" | "sibling_overlap" | "symbolic_no_time";
+  	kind: "out_of_parent" | "sibling_overlap" | "symbolic_no_time" | "one_per_parent";
   	message: string;
   }
   export interface ControlledVocabulary {
@@ -1172,11 +1286,15 @@ declare module '@mumo/core' {
   	name: string;
   	entries: VocabEntry[];
   	extRefUrl?: string;
+  	/** How its values are drawn where they are shown over transcript text. */
+  	display?: LinkDisplay;
   }
   export interface ControllerMeta {
   	newIds: ReadonlySet<ID>;
   	shrunkBlocks: ReadonlySet<ID>;
   	removedIds: ReadonlySet<ID>;
+  	/** Utterances the change removed from the document. */
+  	removedBlocks?: ReadonlySet<ID>;
   }
   export interface CoordinateFrame {
   	id: ID;
@@ -1292,6 +1410,8 @@ declare module '@mumo/core' {
   	act: GroundingActKind | null;
   	stance: GroundingStance;
   	evidence: ID[];
+  	/** What it was said at: a textlet, or a record of an utterance or a word. */
+  	said: ID | null;
   	replaces: ID | null;
   }
   /** Document-stored common-ground MEASURE parameters (v1: quorum only).
@@ -1335,6 +1455,12 @@ declare module '@mumo/core' {
   	name: string;
   	constraint?: "time_subdivision" | "included_in" | "symbolic_association" | "symbolic_subdivision";
   	vocabularyId?: ID;
+  }
+  /** How a vocabulary's values are drawn where they are shown over transcript text. */
+  export interface LinkDisplay {
+  	/** Which side of the text. */
+  	placement: "above" | "below";
+  	marking: LinkMarking;
   }
   export interface MetricSchema {
   	id: ID;
@@ -1491,6 +1617,8 @@ declare module '@mumo/core' {
   	newIds: ReadonlySet<ID>;
   	shrunkBlocks: ReadonlySet<ID>;
   	removedIds: ReadonlySet<ID>;
+  	/** Utterances that are no longer in the document (full rebuilds only). */
+  	removedBlocks?: ReadonlySet<ID>;
   }
   export interface Relation {
   	id: ID;
@@ -1604,6 +1732,8 @@ declare module '@mumo/core' {
   		trackSetId: ID;
   		trackId: ID;
   	};
+  	/** If set, the tier is tied to one video (a video-region mediaKey): its boxes are drawn there only. */
+  	videoKey?: string;
   }
   export interface TierDefJSON {
   	id: ID;
@@ -1620,6 +1750,8 @@ declare module '@mumo/core' {
   		trackSetId: ID;
   		trackId: ID;
   	};
+  	/** If set, the tier is tied to one video (a video-region mediaKey): its boxes are drawn there only. */
+  	videoKey?: string;
   	/** If true, this tier mirrors PM utterance/block nodes for one participant. */
   	isUttTier?: boolean;
   }
@@ -1703,6 +1835,12 @@ declare module '@mumo/core' {
   	startTimeSeconds: number | null;
   	endTimeSeconds: number | null;
   }
+  /** A box at a moment: `t` in document seconds, rectangle normalized to the
+   *  video frame (0–1). Between keyframes the box is linearly interpolated;
+   *  before the first / after the last it holds that keyframe. */
+  export interface VideoBoxKeyframeJSON extends ArtifactRectangleJSON {
+  	t: number;
+  }
   export interface VocabEntry {
   	id: ID;
   	value: string;
@@ -1710,6 +1848,9 @@ declare module '@mumo/core' {
   	langRef?: string;
   	/** Optional short glyph (1–2 chars) shown in the gutter for pattern members. */
   	abbrev?: string;
+  	/** Optional picture for the value (`data:image/…`), drawn where the value
+  	 *  is shown over transcript text. */
+  	symbol?: string;
   }
   export interface VocabEntryJSON {
   	id: ID;
@@ -1719,11 +1860,15 @@ declare module '@mumo/core' {
   	/** Optional short glyph (1–2 chars) shown in the gutter next to pattern members
   	 *  whose slot carries a categorical metric set to this entry (e.g. fpp → "F"). */
   	abbrev?: string;
+  	/** Optional picture for the value (`data:image/…`): where this value is
+  	 *  shown over transcript text, it is drawn as this picture. */
+  	symbol?: string;
   }
   export interface VocabularyJSON {
   	id: ID;
   	name: string;
   	entries: VocabEntryJSON[];
+  	display?: LinkDisplay;
   	extRefUrl?: string;
   }
   export interface WriteMode {
@@ -1767,6 +1912,15 @@ declare module '@mumo/core' {
   	frameEnd: number;
   	/** Optional keypoint IDs when the annotation refers to specific body parts. */
   	keypointIds?: string[];
+  } | {
+  	/** A hand-drawn box on a video, keyframed over time. Paired with a `time`
+  	 *  anchor (the annotation's span on its tier); at most one per video
+  	 *  (mediaKey) per annotation. See video-region.ts. */
+  	type: "video-region";
+  	/** Which video: the media file's path, else its filename. */
+  	mediaKey: string;
+  	/** Sorted by `t`, at least one. */
+  	keyframes: VideoBoxKeyframeJSON[];
   };
   export type ArtifactGeometryJSON = ({
   	type: "rectangle";
@@ -1817,6 +1971,9 @@ declare module '@mumo/core' {
   	startSeconds: number;
   	endSeconds: number;
   };
+  /** How the stretch of text something is shown over is marked: a faint brace
+   *  over (or under) it, or not at all. */
+  export type LinkMarking = "brace" | "none";
   export type MetricType = "categorical" | "text" | "boolean" | "participant";
   /** Says which annotation another BELONGS TO — cannot exist without — or
    *  null. One statement, three consequences, all enforced here:
@@ -1978,6 +2135,22 @@ declare module '@mumo/core' {
   /** Keyframe list per level id. Unknown/absent level ids simply read as an empty list. */
   export type TrackOrientations = Record<string, OrientationKeyframe[]>;
   export type TrackType = "bbox" | "point" | "keypoint";
+  export type VideoRegionAnchor = Extract<AnchorJSON, {
+  	type: "video-region";
+  }>;
+  interface RelationReader {
+  	relationsFrom(id: ID): RelationJSON[];
+  	relationsTo(id: ID): RelationJSON[];
+  	getAnnotation(id: ID): AnnotationJSON | undefined;
+  }
+  interface VocabLike {
+  	entries: Array<{
+  		id: ID;
+  		value: string;
+  		symbol?: string;
+  	}>;
+  	display?: LinkDisplay;
+  }
   type ActiveChangeCallback = (added: string[], removed: string[]) => void;
   type PMNodeMark = {
   	type: {
@@ -2400,6 +2573,39 @@ declare module '@mumo/plugin-api' {
   	 *  machines" is a `when`, not hand-rolled register/unregister toggling.
   	 *  Omitted = always present. */
   	when?(): boolean;
+  	/** Where the panel is shown. `'artifacts'` (the default): in the media
+  	 *  pane's Artifacts tab, beside the task's documents. `'media'`: as a
+  	 *  tile beside the videos, like one more camera — for what is watched
+  	 *  WITH the video (a map of where the camera is). With no video loaded
+  	 *  it falls back to the Artifacts tab. */
+  	placement?: "artifacts" | "media";
+  	/** The panel handles the pointer and the wheel itself (a map that pans
+  	 *  and zooms), and fills its tile. Without it a `'media'` tile is given
+  	 *  the app's own ctrl+scroll zoom and scroll panning. */
+  	interactive?: boolean;
+  }
+  /** A media file linked to the document and loaded in the player. */
+  export interface LinkedMedia {
+  	/** What identifies the file in the document: its path, else its name.
+  	 *  The same key a `video-region` anchor names its video by. */
+  	key: string;
+  	/** The file's name, without folders. */
+  	name: string;
+  	kind: "video" | "audio";
+  	/** Where the file's own time 0 falls on the document's timeline. */
+  	offsetSeconds: number;
+  	/** The file's size in bytes. */
+  	byteLength(): Promise<number>;
+  	/** Bytes `start` (inclusive) to `end` (exclusive) of the file — for
+  	 *  reading what the player does not show (a telemetry track, metadata)
+  	 *  without loading a multi-gigabyte recording into memory. */
+  	bytes(start: number, end: number): Promise<ArrayBuffer>;
+  }
+  export interface MediaApi {
+  	/** The loaded media, the primary one first. */
+  	list(): LinkedMedia[];
+  	/** A file was linked, removed, or moved on the timeline. */
+  	onChange(cb: () => void): Unsub;
   }
   export interface MumoPlugin {
   	/** Unique id; also the plugin's key in the document's pluginData map. */
@@ -2459,6 +2665,8 @@ declare module '@mumo/plugin-api' {
   	services: ServicesApi;
   	/** Playhead / media time. */
   	time: TimeApi;
+  	/** The media files linked to the document. */
+  	media: MediaApi;
   	/** The transcript: read it, ask the user to point at part of it, and
   	 *  mark spans of it. */
   	transcript: TranscriptApi;
@@ -2480,8 +2688,8 @@ declare module '@mumo/plugin-api' {
   	id: string;
   	title: string;
   	/** Run with the selected range (document positions, like a text pick).
-  	 *  Nothing has been written: `transcript.anchorText(from, to)` gives an
-  	 *  anchor for it. */
+  	 *  Nothing has been written: `transcript.linkTextlet(from, to)` gives the
+  	 *  textlet to link to it. */
   	run(selection: {
   		from: number;
   		to: number;
@@ -2552,12 +2760,17 @@ declare module '@mumo/plugin-api' {
   	 *  a time across all plugins; arming replaces any other. The returned
   	 *  Unsub disarms it silently. */
   	requestPick(request: PickRequest): Unsub;
-  	/** An anchor for a range of text, right for the current editing mode:
-  	 *  when writing live it marks the span and returns `{ type: 'mark' }`;
-  	 *  while suggesting it leaves the transcript alone and returns a word
-  	 *  range, which becomes a mark if the suggestion is accepted. Null when
-  	 *  the range holds no words. */
-  	anchorText(from: number, to: number): AnchorJSON | null;
+  	/** The textlet a link to this stretch of text goes through — what to
+  	 *  point a relation at when linking something to transcript text. It is
+  	 *  the textlet that already marks exactly that text, or a new one made for
+  	 *  the link (suggested, while suggesting), which goes again with its last
+  	 *  link unless the user has given it something of its own. One stretch of
+  	 *  text is then one textlet, whatever links to it. Null when the range
+  	 *  holds no words. */
+  	linkTextlet(from: number, to: number): ID | null;
+  	/** The same for a span that is already marked: the textlet on the mark,
+  	 *  or a new one made for the link. */
+  	linkTextletOnMark(markId: ID): ID | null;
   	/** The words a text anchor covers — a mark, a word range, a token or a
   	 *  whole utterance — and the utterance they are in. Null for any other
   	 *  anchor, or one that no longer resolves. */
@@ -2565,9 +2778,6 @@ declare module '@mumo/plugin-api' {
   		utteranceId: ID;
   		text: string;
   	} | null;
-  	/** Take a mark out of the transcript — when the last annotation on it is
-  	 *  removed. (`write.remove` does this itself.) */
-  	removeMark(markId: ID): void;
   	/** The participant label of an utterance. */
   	speakerOf(utteranceId: ID): string | null;
   	/** Bring an annotation into view: seek to its time, scroll to its span,
@@ -2586,8 +2796,8 @@ declare module '@mumo/plugin-api' {
   	registerLaneProvider(provide: () => StateLane[]): Unsub;
   	/** A playhead-synced display panel, shown in the media pane's Artifacts
   	 *  tab — for WATCHING state (a diagram, a reconstructed device), beside
-  	 *  the task's artifact documents. The app redraws it as the playhead
-  	 *  moves. For a panel in the tool panel, see `registerToolPanel` (and
+  	 *  the task's artifact documents — or, with `placement: 'media'`, as a
+  	 *  tile beside the videos. The app redraws it as the playhead moves. For a panel in the tool panel, see `registerToolPanel` (and
   	 *  `playheadToolPanel` for one that just redraws with the playhead). */
   	registerDisplayPanel(panel: DisplayPanel): Unsub;
   	/** Renderer for an entity wherever it's visualized inline (e.g. the
@@ -2625,7 +2835,12 @@ declare module '@mumo/plugin-api' {
   	refresh(): void;
   }
   export interface WriteApi {
-  	/** Add an annotation (or suggest adding it). Returns its id either way. */
+  	/** Add an annotation (or suggest adding it). Returns its id either way.
+  	 *  On a tier, the tier's rules hold: annotations do not overlap (an instant
+  	 *  counts — not inside a span, not two at one time) and a child stays
+  	 *  inside its parent. A span is fitted into the room there is; with no
+  	 *  place for it, this throws a ConstraintError. A suggested one that has
+  	 *  no place when accepted is not added. */
   	add(type: string, anchors: AnchorJSON[], features?: AnnotationFeatures): ID;
   	/** Patch an annotation; `undefined` feature values clear them. */
   	update(id: ID, patch: {

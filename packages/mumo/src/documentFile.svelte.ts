@@ -21,7 +21,7 @@ import type { createInterchange } from './interchange.svelte.js'
 import type * as Y from 'yjs'
 import type { createVideoTracks } from './videoTracks.svelte.js'
 import type { createAudioAnalysis } from './audioAnalysis.svelte.js'
-import type { MediaResolver } from './media-resolver.js'
+import { MediaResolver } from './media-resolver.js'
 import type { RecoveryWriter } from './recovery.js'
 import type { UnsavedWork } from './unsavedWork.js'
 import type { Session } from './session.svelte.js'
@@ -43,8 +43,6 @@ export interface DocumentFileDeps {
   readonly documentIsClean: () => void
   readonly videoTracks: ReturnType<typeof createVideoTracks>
   readonly audio: ReturnType<typeof createAudioAnalysis>
-  /** Finds a document's media files on this machine. */
-  readonly mediaResolver: MediaResolver
   readonly recoveryWriter: RecoveryWriter | null
   readonly recoveryId: `${string}-${string}-${string}-${string}-${string}`
   /** Tell the user which plugins the document wants that are not installed. */
@@ -54,6 +52,8 @@ export interface DocumentFileDeps {
 }
 
 export function createDocumentFile(session: Session, app: DocumentFileDeps) {
+  /** Finds a document's media files on this machine. */
+  const mediaResolver = new MediaResolver()
   async function newDoc() {
     if (!await app.settleUnsavedWork('starting a new document')) return
     for (const p of app.media.multiPlayer.players.slice()) app.media.multiPlayer.removeTrack(p.id)
@@ -112,7 +112,7 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
       entities: parsed.entities, artifacts: parsed.artifacts, relations: parsed.relations,
       pluginData: parsed.pluginData,
     })
-    if (parsed.artifacts.length > 0) app.artifactTools.mediaPaneMode = 'artifacts'
+    if (parsed.artifacts.length > 0) app.artifactTools.revealArtifacts()
     // Archives written before plugin data moved into the MMEAF keep it in a sidecar.
     applyStoreExtra(session.store, unpacked.storeExtra)
     session.store.loadTokenTimes(parsed.tokenTimes ?? {})
@@ -163,7 +163,7 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
       // Racing resolve+load let a secondary land at players[0] and be clobbered
       // by the primary's load, taking its offset with it.
       const resolved = await Promise.all(mediaDescs.map(async desc => {
-        try { return await app.mediaResolver.resolve(desc, filePath, session.platform) } catch { return null }
+        try { return await mediaResolver.resolve(desc, filePath, session.platform) } catch { return null }
       }))
       const loads: Promise<unknown>[] = []
       mediaDescs.forEach((desc, i) => {
@@ -184,7 +184,7 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
       })
       await Promise.all(loads)
     }
-    if (app.media.failedMedia.length > 0) session.linkedMediaOpen = true
+    if (app.media.failedMedia.length > 0) session.view.linkedMediaOpen = true
     app.documentIsClean()
   }
 
@@ -208,7 +208,7 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
       app.filecontroller.currentFilename = filename
       app.filecontroller.currentFilePath = filePath
       app.filecontroller.currentFormat   = 'mumo'
-      session.currentView = 'editor'
+      session.view.currentView = 'editor'
       if (seekFragId) {
         const bm = session.store.getBookmark(seekFragId)
         if (bm) void app.media.multiPlayer.seek(bm.startSeconds)

@@ -5,6 +5,7 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
+import { AUDIO_MODEL_FILES, audioModelsEnabled, audioModelsPlugin } from './audio-models.config'
 
 const require = createRequire(import.meta.url)
 const libavoidWasmPath = resolve(dirname(require.resolve('libavoid-js')), 'libavoid.wasm')
@@ -14,7 +15,7 @@ const libavoidWasmPath = resolve(dirname(require.resolve('libavoid-js')), 'libav
 // CMU Serif font is bundled via lib.ts → computer-modern/cmu-serif.css.
 
 export default defineConfig({
-  plugins: [svelte(), wasm(), {
+  plugins: [svelte(), wasm(), audioModelsPlugin(), {
     name: 'libavoid-wasm-url',
     enforce: 'pre',
     resolveId(id) {
@@ -30,8 +31,8 @@ export default defineConfig({
       const out = resolve(__dirname, 'dist-lib')
       copyFileSync(resolve(__dirname, 'public/mumo.png'), `${out}/mumo.png`)
       copyFileSync(libavoidWasmPath, `${out}/libavoid.wasm`)
-      for (const f of ['silero_vad_legacy.onnx', 'swift-f0.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs']) {
-        copyFileSync(`${pub}/${f}`, `${out}/${f}`)
+      if (audioModelsEnabled()) {
+        for (const f of AUDIO_MODEL_FILES) copyFileSync(`${pub}/${f}`, `${out}/${f}`)
       }
     },
     writeBundle() {

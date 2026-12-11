@@ -28,7 +28,7 @@
   }: {
     rows: LogicRow[]
     /** What "in common ground" means for this document, in words. */
-    policyNote?: { text: string; warning: string | null } | null
+    policyNote?: { warning: string | null } | null
     actions: LogicActions
     dependencies: ReadonlyMap<string, readonly string[]>
     relationTargets: LogicRelationTarget[]
@@ -299,11 +299,8 @@
     >Transformations</button>
   </div>
 
-  {#if policyNote && rows.some(row => row.acts.length > 0)}
-    <p class="logic-policy">
-      {policyNote.text}
-      {#if policyNote.warning}<span class="logic-policy-warning">{policyNote.warning}</span>{/if}
-    </p>
+  {#if policyNote?.warning && rows.some(row => row.acts.length > 0)}
+    <p class="logic-policy logic-policy-warning">{policyNote.warning}</p>
   {/if}
 
   {#if viewMode === 'graph'}
@@ -605,7 +602,7 @@
   .logic-policy {
     margin: 0 0 8px; font-size: var(--font-sm); line-height: 1.35; color: var(--color-text-muted);
   }
-  .logic-policy-warning { display: block; margin-top: 2px; color: var(--color-danger); }
+  .logic-policy-warning { color: var(--color-danger); }
 
   /* Secondary tab tier — same visual grammar as Panel.svelte's .tab bar. */
   .logic-subtabs {
@@ -617,7 +614,7 @@
   .logic-subtabs button {
     flex: 1; padding: 0.42rem 0.5rem; border: 0; border-bottom: 2px solid transparent;
     border-radius: 0; background: transparent; color: var(--color-text-muted);
-    font-size: var(--font-base); font-weight: 500; letter-spacing: 0.02em; cursor: pointer;
+    font-size: var(--font-2xs); font-weight: 500; letter-spacing: 0.03em; cursor: pointer;
   }
   .logic-subtabs button:hover { color: var(--color-text-2); background: var(--color-bg-2); }
   .logic-subtabs button.active {

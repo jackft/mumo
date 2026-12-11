@@ -9,7 +9,7 @@ import { CollabManager } from './collab.js'
 import type { CollabStatus, CollabMode, AwarenessLike, PeerPatternSel, CollabIdentity } from './collab.js'
 import { untrack } from 'svelte'
 import { notify } from './ask.svelte.js'
-import type { CollabCapability } from './embed.js'
+import type { CollabCapability, EmbedConfig } from './embed.js'
 import type { Session } from './session.svelte.js'
 
 export interface CollaborationDeps {
@@ -20,6 +20,23 @@ export interface CollaborationDeps {
   readonly urlParams: URLSearchParams
   /** The page was opened from an invitation link. */
   readonly hasRoomUrl: boolean
+}
+
+/** How this page is set up for collaboration: from the embedding page's
+ *  config, the build's environment and the page's URL. Read once, at start. */
+export function readCollabConfig(embedConfig: EmbedConfig | undefined): CollaborationDeps {
+  const env = (import.meta as unknown as { env: Record<string, string> }).env
+  const capability = embedConfig?.collab?.capability ?? 'both'
+  const urlParams = new URLSearchParams(location.search)
+  return {
+    collabServer: embedConfig?.collab?.serverUrl ?? env['VITE_COLLAB_SERVER'] ?? 'ws://localhost:1234',
+    // No built-in signalling server: which third party learns who joins which
+    // session is the deployment's or the user's decision, never a default.
+    signalServer: embedConfig?.collab?.signalingUrl ?? env['VITE_SIGNAL_SERVER'] ?? '',
+    capability,
+    urlParams,
+    hasRoomUrl: capability !== 'none' && !!urlParams.get('room'),
+  }
 }
 
 export function createCollaboration(session: Session, app: CollaborationDeps) {
@@ -87,7 +104,7 @@ export function createCollaboration(session: Session, app: CollaborationDeps) {
     if (manager.awareness) session.editor?.setAwareness(manager.awareness)
   }
 
-  function openDialog() { session.openMenu = null; dialogOpen = true }
+  function openDialog() { session.view.openMenu = null; dialogOpen = true }
 
   async function hostSession(mode: CollabMode, opts: { serverUrl: string; signalingUrl: string }, identity: CollabIdentity) {
     dialogOpen = false
@@ -134,6 +151,8 @@ export function createCollaboration(session: Session, app: CollaborationDeps) {
     set inviteDialogOpen(value) { inviteDialogOpen = value },
     get _awareness() { return _awareness },
     get peerPatternSelections() { return peerPatternSelections },
+    /** How this page is set up for collaboration. */
+    config: app,
     manager,
     embedUser,
     get joinIdentityDialogOpen() { return joinIdentityDialogOpen },

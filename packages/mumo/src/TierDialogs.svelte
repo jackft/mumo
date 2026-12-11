@@ -19,6 +19,8 @@
   import SegmentTierDlg from './dialogs/SegmentTierDlg.svelte'
   import type { createTierEditing } from './tierEditing.svelte.js'
   import type { createAudioAnalysis } from './audioAnalysis.svelte.js'
+  import { getControllers } from './controllers.js'
+  import { fileName, mediaKeyOf } from './videoBoxes.svelte.js'
 
   const { tierEditing, audio, participantInUse }: {
     tierEditing: ReturnType<typeof createTierEditing>
@@ -35,6 +37,13 @@
   const timelineData = $derived(session.timelineData)
   const mergedVadSegments = $derived(session.mergedVadSegments)
   const mediaSignals = $derived(session.mediaSignals)
+  const { media, videoBoxes } = getControllers()
+  /** The loaded videos a tier can be tied to (its boxes are then drawn only there). */
+  const videos = $derived(media.players.filter(p => p.state?.kind === 'video').map(p => mediaKeyOf(p)).filter(Boolean))
+  function tieTierToVideo(tierId: string, videoKey: string | undefined) {
+    store.updateTier(tierId, { videoKey })
+    tierEditing.closeCtxMenu()
+  }
   /** The transcript as it is right now. */
   const liveDoc = () => session.editor?.liveDoc() ?? session.currentDoc
 </script>
@@ -46,7 +55,8 @@
       <button onclick={tierEditing.ctxEditTier}>Edit tier…</button>
       <button onclick={tierEditing.ctxAssignLingType}>Assign linguistic type…</button>
       <button onclick={tierEditing.ctxAssignVocab}>Assign vocabulary…</button>
-      {#if !store.getTier(tierEditing.ctxMenu.tierId)?.participant}
+      {@const dependent = !!store.getTier(tierEditing.ctxMenu.tierId)?.parentTierId}
+      {#if !dependent && !store.getTier(tierEditing.ctxMenu.tierId)?.participant}
         <button onclick={tierEditing.ctxLinkToParticipant}>Link to participant…</button>
       {/if}
       {#if store.resolveTierConstraint(tierEditing.ctxMenu.tierId) === 'symbolic_association'}
@@ -54,7 +64,23 @@
           {store.getTier(tierEditing.ctxMenu.tierId)?.inlineGloss ? '✓' : ''} Show inline in transcript
         </button>
       {/if}
+      <!-- A tier can be tied to one video: its boxes are then drawn only there. -->
+      {#if !dependent && (videos.length > 0 || store.getTier(tierEditing.ctxMenu.tierId)?.videoKey)}
+        {@const tiedTo = store.getTier(tierEditing.ctxMenu.tierId)?.videoKey}
+        <hr />
+        <!-- Which tier a box drawn on the video goes on. -->
+        <button onclick={() => { videoBoxes.targetTierId = tierEditing.ctxMenu.tierId; tierEditing.closeCtxMenu() }}>{videoBoxes.targetTierId === tierEditing.ctxMenu.tierId ? '✓' : ''} Draw new boxes on this tier</button>
+        <span class="ctx-label">Video boxes in</span>
+        <button onclick={() => tieTierToVideo(tierEditing.ctxMenu.tierId, undefined)}>{tiedTo ? '' : '✓'} Any video</button>
+        {#each tiedTo && !videos.includes(tiedTo) ? [tiedTo, ...videos] : videos as videoKey (videoKey)}
+          <button onclick={() => tieTierToVideo(tierEditing.ctxMenu.tierId, videoKey)}>{tiedTo === videoKey ? '✓' : ''} {fileName(videoKey)}</button>
+        {/each}
+        <hr />
+      {/if}
+      <!-- Segments come from the audio alone: for a tier that stands alone. -->
+      {#if !dependent}
       <button onclick={tierEditing.ctxSegmentTier} disabled={mergedVadSegments.length === 0 && !mediaSignals.some(s => s.kind === 'waveform' && s.waveformBins)}>Segment tier…</button>
+      {/if}
       <hr />
       <button class="danger" onclick={tierEditing.ctxDeleteTier}>Delete tier</button>
     {:else if tierEditing.ctxMenu.laneType === 'participant'}
@@ -105,6 +131,7 @@
   <AddTierDlg
     participant={tierEditing.addTierDlg.participant}
     parentLaneId={tierEditing.addTierDlg.parentLaneId}
+    symbolicOnly={tierEditing.addTierSymbolicOnly}
     {lingTypes}
     {participants}
     validateName={tierEditing.tierNameError}

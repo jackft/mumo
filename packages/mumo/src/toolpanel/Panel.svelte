@@ -9,6 +9,7 @@
   import SuggestionsPanel from './SuggestionsPanel.svelte'
   import BookmarksPanel from './BookmarksPanel.svelte'
   import ProblemsPanel from './ProblemsPanel.svelte'
+  import type { TextletTimelineLinks } from '../transcriptLinks.svelte.js'
   import type { HostedToolPanel, PluginHost } from '@mumo/plugin-host'
 
   const {
@@ -34,6 +35,8 @@
     onPromoteToSubsequence,
     lastFilledInstanceId = null,
     onDeleteTextlet,
+    textletTimelineLinks,
+    textletDisplay,
     onHoverTextletMark,
     onScrollToTextletMark,
     onHoverSlot,
@@ -49,6 +52,7 @@
     pluginHost = null,
     pluginToolPanels = [],
     toolPanelRequest = null,
+    textletRequest = null,
     onNavigateAnnotation,
   }: {
     store: AnnotationStore
@@ -73,6 +77,10 @@
     onPromoteToSubsequence?: (patternId: ID, instanceIds: ID[], targetSlotId: ID) => void
     lastFilledInstanceId?: ID | null
     onDeleteTextlet: (annId: string, markId: string) => void
+    /** Linking a textlet to an annotation on the timeline. */
+    textletTimelineLinks?: TextletTimelineLinks
+    /** Whether textlets are highlighted in the transcript, and the switch for it. */
+    textletDisplay?: { readonly shown: boolean; toggle: () => void }
     onHoverTextletMark: (markId: string | null) => void
     onScrollToTextletMark?: (markId: string) => void
     onHoverSlot?: (slotSchemaId: ID | null) => void
@@ -90,6 +98,8 @@
     pluginToolPanels?: HostedToolPanel[]
     /** A plugin asked for one of its tabs to be opened; `n` makes each ask distinct. */
     toolPanelRequest?: { key: string; n: number } | null
+    /** A textlet to show in the Textlets tab, opened on it. */
+    textletRequest?: { id: string; n: number } | null
     onNavigateAnnotation: (id: ID, atSeconds?: number) => void
   } = $props()
 
@@ -124,10 +134,11 @@
     { key: 'patterns', title: 'patterns', order: 10 },
     { key: 'textlets', title: 'textlets', order: 20 },
     { key: 'table', title: 'table', order: 30 },
-    { key: 'bookmarks', title: 'bookmarks', order: 40 },
     ...pluginToolPanels.map(panel => ({ key: panel.key, title: panel.title, order: panel.order, plugin: panel })),
     ...(suggestionCount > 0 ? [{ key: 'suggestions', title: 'suggestions', order: 80 }] : []),
     ...(hasProblems ? [{ key: 'problems', title: 'problems', order: 95 }] : []),
+    // Last: bookmarks are about the recording as a whole, not the coding work.
+    { key: 'bookmarks', title: 'bookmarks', order: 100 },
   ].sort((a, b) => a.order - b.order))
 
   // The user's own order (drag a tab to move it), remembered across
@@ -192,6 +203,13 @@
     handledRequest = toolPanelRequest.n
     activeTab = toolPanelRequest.key
   })
+  // A textlet was asked for: its tab (the panel there opens on it).
+  let handledTextlet = 0
+  $effect(() => {
+    if (!textletRequest || textletRequest.n === handledTextlet) return
+    handledTextlet = textletRequest.n
+    activeTab = 'textlets'
+  })
 
   const activePluginPanel = $derived(tabs.find(tab => tab.key === activeTab)?.plugin ?? null)
 
@@ -235,7 +253,7 @@
         onHoverPattern={(id) => { onHoverPattern?.(id) }}
       />
     {:else if activeTab === 'textlets'}
-      <TextletsPanel {store} {annotations} {patterns} {vocabs} {doc} {tokenStore} {suggestMode} {myAuthorId} onDelete={onDeleteTextlet} onHoverMark={onHoverTextletMark} onScrollToMark={onScrollToTextletMark ?? (() => {})} />
+      <TextletsPanel {textletRequest} {store} {annotations} {patterns} {vocabs} {doc} {tokenStore} {suggestMode} {myAuthorId} onDelete={onDeleteTextlet} {...(textletTimelineLinks ? { timelineLinks: textletTimelineLinks } : {})} {...(textletDisplay ? { display: textletDisplay } : {})} onHoverMark={onHoverTextletMark} onScrollToMark={onScrollToTextletMark ?? (() => {})} />
     {:else if activeTab === 'table'}
       <TablePanel {store} {tokenStore} {doc} {...(onSeek ? { onSeek } : {})} />
     {:else if activeTab === 'suggestions'}

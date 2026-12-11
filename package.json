@@ -29,6 +29,7 @@
     "verify": "pnpm clean && pnpm build && pnpm check && pnpm --filter @mumo/desktop dist"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^4.1.12",

@@ -2,6 +2,7 @@
   import type { AnnotationStore, PatternSchema, SlotSchema, MetricSchema, ControlledVocabulary, SlotTextStyle } from '@mumo/core'
   import type { MetricType } from '@mumo/core'
   import { newId } from '@mumo/core'
+  import { normalizeKeyEvent } from '../keybindings.js'
 
   const { store, patternSchemas, vocabs, onClose }: {
     store: AnnotationStore
@@ -138,19 +139,6 @@
     }
   }
 
-  function normalizeKey(e: KeyboardEvent): string {
-    const parts: string[] = []
-    if (e.ctrlKey)  parts.push('ctrl')
-    if (e.altKey)   parts.push('alt')
-    if (e.shiftKey) parts.push('shift')
-    if (e.metaKey)  parts.push('meta')
-    const key = e.key.toLowerCase()
-    // Ignore bare modifier presses
-    if (['control','alt','shift','meta'].includes(key)) return ''
-    parts.push(key)
-    return parts.join('+')
-  }
-
 </script>
 
 <button class="dlg-backdrop" onclick={onClose} aria-label="Close dialog"></button>
@@ -214,7 +202,7 @@
                  readonly
                  onkeydown={(e) => {
                    e.preventDefault()
-                   const combo = normalizeKey(e)
+                   const combo = normalizeKeyEvent(e)
                    if (combo === 'escape' || combo === 'backspace' || combo === 'delete') {
                      const { hotkey: _, ...rest } = selected; patch(rest)
                    } else if (combo) {

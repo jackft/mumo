@@ -11,6 +11,9 @@ importers:
 
   .:
     devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 7.3.1
+        version: 7.3.1(svelte@5.57.3(@typescript-eslint/types@8.72.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       '@types/jsdom':
         specifier: ^28.0.3
         version: 28.0.3
@@ -328,6 +331,9 @@ importers:
       '@mumo/plugin-api':
         specifier: workspace:*
         version: link:../../plugins/plugin-api
+      '@mumo/plugin-gps':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-gps
       '@mumo/plugin-host':
         specifier: workspace:*
         version: link:../../plugins/plugin-host
@@ -529,6 +535,28 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
     devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  plugins/plugin-gps:
+    dependencies:
+      '@mumo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      leaflet:
+        specifier: ^1.9.4
+        version: 1.9.4
+    devDependencies:
+      '@mumo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mumo/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      '@types/leaflet':
+        specifier: ^1.9.21
+        version: 1.9.23
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -1805,6 +1833,9 @@ packages:
 
   '@types/keyv@3.1.4':
     resolution: {integrity: sha512-BQ5aZNSCpj7D6K2ksrRCTmKRLEpnPvWDiLPfoGyhZ++8YtiK9d/3DBKPJgry359X/P1PfruyYwvnvwFjuEiEIg==}
+
+  '@types/leaflet@1.9.23':
+    resolution: {integrity: sha512-rpvCoR7fQ2I4tFGIDjuyRAXl25e9YiJ9eE7AdJY5aJF8tkgg4ph3fRb9zafM6ZB1YO5LYziZQwh/vW3IOat/+Q==}
 
   '@types/ms@2.1.0':
     resolution: {integrity: sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==}
@@ -3141,6 +3172,9 @@ packages:
 
   lazy-val@1.0.5:
     resolution: {integrity: sha512-0/BnGCCfyUMkBpeDgWihanIAF9JmZhHBgUhEqzvf+adhNGLoP6TaiI5oF8oyb3I45P+PcnrqihSf01M0l0G5+Q==}
+
+  leaflet@1.9.4:
+    resolution: {integrity: sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==}
 
   level-codec@9.0.2:
     resolution: {integrity: sha512-UyIwNb1lJBChJnGfjmO0OR+ezh2iVu1Kas3nvBS/BzGnx79dv6g7unpKIDNPMhfdTEGoc7mC8uAu51XEtX+FHQ==}
@@ -5554,6 +5588,10 @@ snapshots:
     dependencies:
       '@types/node': 26.6.6
 
+  '@types/leaflet@1.9.23':
+    dependencies:
+      '@types/geojson': 7946.0.16
+
   '@types/ms@2.1.0': {}
 
   '@types/node@24.19.2':
@@ -7101,6 +7139,8 @@ snapshots:
   known-css-properties@0.37.0: {}
 
   lazy-val@1.0.5: {}
+
+  leaflet@1.9.4: {}
 
   level-codec@9.0.2:
     dependencies:

@@ -65,6 +65,10 @@ export function createInterchange(session: Session, app: InterchangeDeps) {
     app.filecontroller.downloadExport('csv', { docJSON: (session.editor?.liveDoc() ?? session.currentDoc).toJSON(), store: session.store })
   }
 
+  function exportBoxesCSV() {
+    app.filecontroller.downloadExport('boxes-csv', { docJSON: (session.editor?.liveDoc() ?? session.currentDoc).toJSON(), store: session.store })
+  }
+
   async function setLanguage() {
     const next = await askText('Document language (BCP47 tag, e.g. en, en-US, fr):', session.documentLanguage)
     if (next !== null && next.trim()) session.documentLanguage = next.trim()
@@ -201,7 +205,7 @@ export function createInterchange(session: Session, app: InterchangeDeps) {
 
     if (eaf.languages.length > 0) session.documentLanguage = eaf.languages[0]!.langId
 
-    if (eaf.media.length > 0) session.linkedMediaOpen = true
+    if (eaf.media.length > 0) session.view.linkedMediaOpen = true
   }
 
   function loadMMEAF() { void app.filecontroller.openFile(['mmeaf', 'mmetf']) }
@@ -267,6 +271,7 @@ export function createInterchange(session: Session, app: InterchangeDeps) {
     exportVTT,
     exportTXT,
     exportCSV,
+    exportBoxesCSV,
     setLanguage,
     trackToMediaUrl,
     normalizeMimeType,

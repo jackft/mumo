@@ -12,7 +12,7 @@
 
 import { XMLParser } from 'fast-xml-parser'
 import { newId } from '@mumo/core'
-import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON } from '@mumo/core'
+import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, VideoBoxKeyframeJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON, LinkDisplay } from '@mumo/core'
 import { parseEAF } from './eaf-parse.js'
 import { logicFromMM } from './mmeaf-logic.js'
 import { upgradeMumoData } from './format-version.js'
@@ -37,7 +37,7 @@ const MM_ARRAY_TAGS = new Set([
   'mm:annotation',
   'mm:proposition', 'mm:act', 'mm:evidence',
   'mm:bookmark',
-  'mm:id', 'mm:vocab_id', 'mm:cve',
+  'mm:id', 'mm:vocab_id', 'mm:cve', 'mm:cv',
   'mm:pitch_channel',
   'mm:entity', 'mm:relation', 'mm:artifact', 'mm:plugin',
 ])
@@ -122,7 +122,38 @@ function anchorFromMM(a: Rec, utteranceIds?: ReadonlyMap<string, string>): Ancho
       ...(selector ? { selector } : {}),
     }
   }
+  if (type === 'video_region') {
+    const keyframes = parseBoxKeyframes(ga(a, 'keyframes_json'))
+    return keyframes ? { type: 'video-region', mediaKey: ga(a, 'media_key') ?? '', keyframes } : null
+  }
+  if (type === 'track_segment') {
+    const trackSetId = ga(a, 'track_set_id'), trackId = ga(a, 'track_id')
+    if (!trackSetId || !trackId) return null
+    const kp = ga(a, 'keypoint_ids')
+    return {
+      type: 'track-segment', trackSetId, trackId,
+      frameStart: Number(ga(a, 'frame_start') ?? '0'), frameEnd: Number(ga(a, 'frame_end') ?? '0'),
+      ...(kp ? { keypointIds: kp.split(' ').filter(Boolean) } : {}),
+    }
+  }
   return null
+}
+
+/** Box keyframes, dropping malformed entries; null when none survive (a box needs geometry). */
+function parseBoxKeyframes(raw: string | undefined): VideoBoxKeyframeJSON[] | null {
+  if (!raw) return null
+  try {
+    const value = JSON.parse(raw) as unknown
+    if (!Array.isArray(value)) return null
+    const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+    const out = (value as Array<Record<string, unknown> | null>)
+      .filter((k): k is Record<string, unknown> => !!k && fin(k['t']) && fin(k['x']) && fin(k['y']) && fin(k['width']) && fin(k['height']))
+      .map(k => ({ t: k['t'] as number, x: k['x'] as number, y: k['y'] as number, width: k['width'] as number, height: k['height'] as number }))
+      .sort((a, b) => a.t - b.t)
+    return out.length > 0 ? out : null
+  } catch {
+    return null
+  }
 }
 
 function anchorsFromMM(value: unknown, utteranceIds?: ReadonlyMap<string, string>): AnchorJSON[] {
@@ -399,21 +430,28 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
     }
   }
 
-  // mm:vocab_meta — restore per-entry abbrev glyphs (keyed by CVE_ID)
+  // mm:vocab_meta — restore per-entry abbrev glyphs and pictures (keyed by
+  // CVE_ID) and per-vocabulary drawing style (keyed by CV_ID)
   const vocabMetaEl = mmDataEl['mm:vocab_meta'] as Rec | undefined
   if (vocabMetaEl) {
-    const abbrevById = new Map<string, string>()
+    const entryMeta = new Map<string, { abbrev?: string; symbol?: string }>()
     for (const el of ((vocabMetaEl['mm:cve'] ?? []) as Rec[])) {
-      const id = ga(el, 'id'); const abbrev = ga(el, 'abbrev')
-      if (id && abbrev) abbrevById.set(id, abbrev)
+      const id = ga(el, 'id'); const abbrev = ga(el, 'abbrev'); const symbol = ga(el, 'symbol')
+      if (id && (abbrev || symbol)) entryMeta.set(id, { ...(abbrev ? { abbrev } : {}), ...(symbol ? { symbol } : {}) })
     }
-    if (abbrevById.size > 0) {
-      for (const v of base.vocabularies) {
-        for (const entry of v.entries) {
-          const a = abbrevById.get(entry.id)
-          if (a) entry.abbrev = a
-        }
-      }
+    const displayById = new Map<string, LinkDisplay>()
+    for (const el of ((vocabMetaEl['mm:cv'] ?? []) as Rec[])) {
+      const id = ga(el, 'id'); const marking = ga(el, 'marking')
+      if (!id) continue
+      displayById.set(id, {
+        placement: ga(el, 'placement') === 'below' ? 'below' : 'above',
+        marking: marking === 'none' ? 'none' : 'brace',
+      })
+    }
+    for (const v of base.vocabularies) {
+      const display = displayById.get(v.id)
+      if (display) v.display = display
+      for (const entry of v.entries) Object.assign(entry, entryMeta.get(entry.id))
     }
   }
 
@@ -966,6 +1004,8 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
       const trackId    = ga(el, 'track_id')
       if (trackSetId && trackId) ext.trackRef = { trackSetId, trackId }
       if (ga(el, 'is_utt_tier') === 'true') ext.isUttTier = true
+      const videoKey = ga(el, 'video_key')
+      if (videoKey) ext.videoKey = videoKey
       if (Object.keys(ext).length > 0) tierExtMap.set(key, ext)
     }
   }

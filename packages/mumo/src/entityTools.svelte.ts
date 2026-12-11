@@ -7,7 +7,8 @@
 //  · EVENT ARGUMENTS — the entities and literal values an event annotation
 //    carries, edited in the Event dialog.
 
-import { entitiesWithPending, writeEntityRemove, newId, MENTION_TYPE, suggestRelationAdd, REL_MENTIONS, writeEntityAdd, suggestAnnotationPatch } from '@mumo/core'
+import { entitiesWithPending, writeEntityRemove, newId, TEXTLET_TYPE, linkTextletFeatures, textletOnMark, suggestRelationAdd, REL_MENTIONS, writeEntityAdd, suggestAnnotationPatch } from '@mumo/core'
+import { ensureLinkTextlet, textletOver } from './textlets.svelte.js'
 import type { EntityJSON, ID, EventArgumentSlot as PredicateSlot } from '@mumo/core'
 import { collectMentions, mentionStylesCSS, chainSelector } from './mentionStyles.js'
 import type { Mention } from './mentionStyles.js'
@@ -17,22 +18,20 @@ import { currentEventArgs, currentEventValues, parseEventValue, eventValuePatch,
 import type { EventValue } from './eventArgs.js'
 import { onMount } from 'svelte'
 import { HOVER_UNDERLINE_CSS } from './hoverCss.js'
-import type { PluginHost } from '@mumo/plugin-host'
 import type { Session } from './session.svelte.js'
+import { getOrCreateStyle } from './dom.js'
 
 export interface EntityToolsDeps {
-  readonly getOrCreateStyle: (id: string) => HTMLStyleElement
   /** Annotations anchored in artifacts (documents, images). */
   readonly artifactAnchorRefs: ReadonlyArray<{ annotationId: string }>
-  readonly pluginHost: PluginHost
 }
 
 export function createEntityTools(session: Session, app: EntityToolsDeps) {
   const { store } = session
-  const { getOrCreateStyle, pluginHost } = app
+  const { pluginHost } = session
 
   // ── Entities & mentions ─────────────────────────────────────────────────────
-  // Mentions are mark-anchored `mention` annotations linked to entities; they
+  // A mention in the transcript is a textlet linked to an entity; they
   // render as entity-tinted spans via a generated stylesheet (mentionStyles.ts).
   let entities = $state<EntityJSON[]>(store.allEntities())
   // The entities as a reviewer will see them once pending suggestions land
@@ -90,11 +89,16 @@ export function createEntityTools(session: Session, app: EntityToolsDeps) {
   store.on('annotations:changed', () => queueMicrotask(_refreshMentions))
   store.on('reset', _refreshMentions)
 
-  /** The existing textlet (if any) whose mark overlaps a doc range — so linking an
-   *  entity to it reuses that annotation instead of stamping a new, overlapping mark. */
+  /** The textlet a link from this text would go through, if it is there
+   *  already: for a selection, the one that marks exactly that text; for a
+   *  point, the one under it. */
   function existingTextletId(from: number, to: number): ID | null {
-    const markIds = session.editor?.markIdsInRange(from, to) ?? []
-    return markIds.length > 0 ? (store.byMarkId(markIds[0]!)[0]?.id ?? null) : null
+    if (to > from) return textletOver(session, { from, to })?.id ?? null
+    for (const markId of session.editor?.markIdsInRange(from, to) ?? []) {
+      const textlet = textletOnMark(store, markId)
+      if (textlet) return textlet.id
+    }
+    return null
   }
 
   function _openEntityLinkPopupAt(
@@ -171,28 +175,24 @@ export function createEntityTools(session: Session, app: EntityToolsDeps) {
       return
     }
     if (session.suggestMode) {
-      // Track changes: the mention and its link are both pending. Only the
-      // mark (where the mention would sit) goes into the transcript now.
+      // Track changes: the textlet and its link are both pending. Only the
+      // mark (where the textlet would sit) goes into the transcript now.
       let annId = popup.existingAnnId
       if (!annId) {
         const markId = newId()
         annId = newId()
         session.editor?.addAnnotationMarkToRange(markId, popup.range.from, popup.range.to, true)
-        store.addSuggestion({ type: 'annotation:add', annotation: { id: annId, type: MENTION_TYPE, anchors: [{ type: 'mark', markId }], features: {} } }, 'user:local')
+        store.addSuggestion({ type: 'annotation:add', annotation: { id: annId, type: TEXTLET_TYPE, anchors: [{ type: 'mark', markId }], features: linkTextletFeatures() } }, 'user:local')
       }
       suggestRelationAdd(store, REL_MENTIONS, annId, entityId)
       linkPopup = null
       return
     }
     store.transact(() => {
-      let annId = popup.existingAnnId
-      if (!annId) {
-        const markId = newId()
-        annId = newId()
-        session.editor?.addAnnotationMarkToRange(markId, popup.range.from, popup.range.to, true)
-        store.addAnnotation(MENTION_TYPE, [{ type: 'mark', markId }], {}, annId)
-      }
-      store.addRelation(REL_MENTIONS, annId, entityId)
+      // The mention goes through the textlet over the text: the one already
+      // there, or one made for it.
+      const annId = popup.existingAnnId ?? ensureLinkTextlet(session, popup.range)?.id
+      if (annId) store.addRelation(REL_MENTIONS, annId, entityId)
     })
     linkPopup = null
   }

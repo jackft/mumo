@@ -7,7 +7,7 @@
 //    settings window and saved with the document.
 
 import { SvelteSet } from 'svelte/reactivity'
-import { DEFAULT_PITCH_SETTINGS, smoothOctaves, DEFAULT_SPEC_SETTINGS, DEFAULT_VAD_SETTINGS } from '@mumo/media-player'
+import { AUDIO_MODELS, DEFAULT_PITCH_SETTINGS, smoothOctaves, DEFAULT_SPEC_SETTINGS, DEFAULT_VAD_SETTINGS } from '@mumo/media-player'
 import type { PitchSettings, SpectrogramSettings, VadSettings, MultiMediaPlayer, MediaState } from '@mumo/media-player'
 import type { PitchSettingsMeta, PitchConfigMeta } from '@mumo/serialization'
 import { redrawAllProsody } from '@mumo/editor'
@@ -37,7 +37,8 @@ export function createAudioAnalysis(session: Session, app: AudioAnalysisDeps) {
   let _lastPitchFile: string | undefined // primary filename analyzer state is scoped to
   let pitchSettings = $state<PitchSettings>({ ...DEFAULT_PITCH_SETTINGS })
   // VAD (Silero) runs as a deferred pass after the spectrogram/waveform appear; enable-able.
-  let vadEnabled   = $state(true)
+  // Model-free builds (MUMO_AUDIO_MODELS=0) have no Silero, so VAD is off and hidden.
+  let vadEnabled   = $state(AUDIO_MODELS)
   let vadComputed  = $state(false)
   let vadComputing = $state(false)
   let vadProgress = $state<{ done: number; total: number } | null>(null)
@@ -69,7 +70,8 @@ export function createAudioAnalysis(session: Session, app: AudioAnalysisDeps) {
 
   function metaToPitchSettings(m: PitchSettingsMeta): PitchSettings {
     return {
-      backend: m.backend === 'yin' ? 'yin' : 'swiftf0',
+      // A doc saved with SwiftF0 falls back to YIN where the model isn't shipped.
+      backend: m.backend === 'yin' || !AUDIO_MODELS ? 'yin' : 'swiftf0',
       minHz: m.minHz, maxHz: m.maxHz, threshold: m.threshold, confidenceThreshold: m.confidenceThreshold,
     }
   }
@@ -183,7 +185,7 @@ export function createAudioAnalysis(session: Session, app: AudioAnalysisDeps) {
 
   // VAD runs as a deferred pass once audio is analyzed — only if enabled and not already done/running.
   function maybeComputeVad() {
-    if (!vadEnabled || vadComputed || vadComputing) return
+    if (!AUDIO_MODELS || !vadEnabled || vadComputed || vadComputing) return
     if (!session.mediaSignals.some(s => s.kind === 'waveform')) return
     vadComputing = true
     vadProgress = { done: 0, total: 0 }

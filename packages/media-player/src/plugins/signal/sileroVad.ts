@@ -2,6 +2,7 @@ import type { VadSegment, VadSettings } from '../../types.js'
 import { DEFAULT_VAD_SETTINGS } from '../../types.js'
 import type { SignalPlugin, SignalRun, StreamInit, AudioSegment, SignalPost } from './SignalPlugin.js'
 import { mergeVadSegments } from './vad.js'
+import { loadOrt } from '../../audioModels.js'
 
 // The Silero legacy model runs on 1536-sample frames at 16 kHz (96 ms per frame). A 16 kHz sample
 // count divided by 16 gives milliseconds (16000 samples/s ÷ 1000 = 16 samples/ms).
@@ -138,7 +139,7 @@ export const sileroVadPlugin: SignalPlugin = {
     const ready = (async () => {
       if (disabled) return
       try {
-        ort = await import('onnxruntime-web')
+        ort = await loadOrt()
         ort.env.wasm.numThreads = 1
         ort.env.wasm.wasmPaths = assets!.wasmBase
         const modelBytes = await (await fetch(assets!.modelUrl)).arrayBuffer()

@@ -76,6 +76,8 @@ export interface PluginContext {
   services: ServicesApi
   /** Playhead / media time. */
   time: TimeApi
+  /** The media files linked to the document. */
+  media: MediaApi
   /** The transcript: read it, ask the user to point at part of it, and
    *  mark spans of it. */
   transcript: TranscriptApi
@@ -90,7 +92,12 @@ export interface PluginContext {
 }
 
 export interface WriteApi {
-  /** Add an annotation (or suggest adding it). Returns its id either way. */
+  /** Add an annotation (or suggest adding it). Returns its id either way.
+   *  On a tier, the tier's rules hold: annotations do not overlap (an instant
+   *  counts — not inside a span, not two at one time) and a child stays
+   *  inside its parent. A span is fitted into the room there is; with no
+   *  place for it, this throws a ConstraintError. A suggested one that has
+   *  no place when accepted is not added. */
   add(type: string, anchors: AnchorJSON[], features?: AnnotationFeatures): ID
   /** Patch an annotation; `undefined` feature values clear them. */
   update(id: ID, patch: { features?: Record<string, unknown>; anchors?: AnchorJSON[] }): void
@@ -167,8 +174,8 @@ export interface SelectionMenuItem {
   id: string
   title: string
   /** Run with the selected range (document positions, like a text pick).
-   *  Nothing has been written: `transcript.anchorText(from, to)` gives an
-   *  anchor for it. */
+   *  Nothing has been written: `transcript.linkTextlet(from, to)` gives the
+   *  textlet to link to it. */
   run(selection: { from: number; to: number; utteranceId: ID | null }): void
 }
 
@@ -181,19 +188,21 @@ export interface TranscriptApi {
    *  a time across all plugins; arming replaces any other. The returned
    *  Unsub disarms it silently. */
   requestPick(request: PickRequest): Unsub
-  /** An anchor for a range of text, right for the current editing mode:
-   *  when writing live it marks the span and returns `{ type: 'mark' }`;
-   *  while suggesting it leaves the transcript alone and returns a word
-   *  range, which becomes a mark if the suggestion is accepted. Null when
-   *  the range holds no words. */
-  anchorText(from: number, to: number): AnchorJSON | null
+  /** The textlet a link to this stretch of text goes through — what to
+   *  point a relation at when linking something to transcript text. It is
+   *  the textlet that already marks exactly that text, or a new one made for
+   *  the link (suggested, while suggesting), which goes again with its last
+   *  link unless the user has given it something of its own. One stretch of
+   *  text is then one textlet, whatever links to it. Null when the range
+   *  holds no words. */
+  linkTextlet(from: number, to: number): ID | null
+  /** The same for a span that is already marked: the textlet on the mark,
+   *  or a new one made for the link. */
+  linkTextletOnMark(markId: ID): ID | null
   /** The words a text anchor covers — a mark, a word range, a token or a
    *  whole utterance — and the utterance they are in. Null for any other
    *  anchor, or one that no longer resolves. */
   textAt(anchor: AnchorJSON): { utteranceId: ID; text: string } | null
-  /** Take a mark out of the transcript — when the last annotation on it is
-   *  removed. (`write.remove` does this itself.) */
-  removeMark(markId: ID): void
   /** The participant label of an utterance. */
   speakerOf(utteranceId: ID): string | null
   /** Bring an annotation into view: seek to its time, scroll to its span,
@@ -221,6 +230,31 @@ export interface TimeApi {
   onDurationChange?(cb: (seconds: number) => void): Unsub
   seek(seconds: number): void
   onTick(cb: (seconds: number) => void): Unsub
+}
+
+/** A media file linked to the document and loaded in the player. */
+export interface LinkedMedia {
+  /** What identifies the file in the document: its path, else its name.
+   *  The same key a `video-region` anchor names its video by. */
+  key: string
+  /** The file's name, without folders. */
+  name: string
+  kind: 'video' | 'audio'
+  /** Where the file's own time 0 falls on the document's timeline. */
+  offsetSeconds: number
+  /** The file's size in bytes. */
+  byteLength(): Promise<number>
+  /** Bytes `start` (inclusive) to `end` (exclusive) of the file — for
+   *  reading what the player does not show (a telemetry track, metadata)
+   *  without loading a multi-gigabyte recording into memory. */
+  bytes(start: number, end: number): Promise<ArrayBuffer>
+}
+
+export interface MediaApi {
+  /** The loaded media, the primary one first. */
+  list(): LinkedMedia[]
+  /** A file was linked, removed, or moved on the timeline. */
+  onChange(cb: () => void): Unsub
 }
 
 export interface ConfigApi {
@@ -267,6 +301,16 @@ export interface DisplayPanel {
    *  machines" is a `when`, not hand-rolled register/unregister toggling.
    *  Omitted = always present. */
   when?(): boolean
+  /** Where the panel is shown. `'artifacts'` (the default): in the media
+   *  pane's Artifacts tab, beside the task's documents. `'media'`: as a
+   *  tile beside the videos, like one more camera — for what is watched
+   *  WITH the video (a map of where the camera is). With no video loaded
+   *  it falls back to the Artifacts tab. */
+  placement?: 'artifacts' | 'media'
+  /** The panel handles the pointer and the wheel itself (a map that pans
+   *  and zooms), and fills its tile. Without it a `'media'` tile is given
+   *  the app's own ctrl+scroll zoom and scroll panning. */
+  interactive?: boolean
 }
 
 /** A tab of its own in the tool panel, beside Patterns, Textlets, etc. */
@@ -321,8 +365,8 @@ export interface UiApi {
   registerLaneProvider(provide: () => StateLane[]): Unsub
   /** A playhead-synced display panel, shown in the media pane's Artifacts
    *  tab — for WATCHING state (a diagram, a reconstructed device), beside
-   *  the task's artifact documents. The app redraws it as the playhead
-   *  moves. For a panel in the tool panel, see `registerToolPanel` (and
+   *  the task's artifact documents — or, with `placement: 'media'`, as a
+   *  tile beside the videos. The app redraws it as the playhead moves. For a panel in the tool panel, see `registerToolPanel` (and
    *  `playheadToolPanel` for one that just redraws with the playhead). */
   registerDisplayPanel(panel: DisplayPanel): Unsub
   /** Renderer for an entity wherever it's visualized inline (e.g. the

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { AnnotationStore, USER_ORIGIN, marksFreedByRemoving, writeAnnotationRemove } from '@mumo/core'
 import type { Annotation } from '@mumo/core'
-import { GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, groundingActFields } from '@mumo/core'
+import { GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, TEXTLET_TYPE, groundingActFields, isSpareLinkTextlet, linkTextletFeatures } from '@mumo/core'
 import {
   addGroundingAct, placeGroundingAct, updateGroundingAct,
 } from '../src/index.js'
@@ -45,20 +45,30 @@ describe('grounding writes', () => {
     it('an act is ONE self-contained annotation — no side relations', () => {
       const id = addGroundingAct(on(store, LIVE), 'x', { participantId: A, evidenceIds: ['p1', 'p1', 'p2'], replaces: 'y' })
       expect(store.allRelations()).toEqual([])
-      expect(fields(id)).toEqual({ target: 'x', participant: A, act: 'introduce', stance: 'holds', evidence: ['p1', 'p2'], replaces: 'y' })
+      expect(fields(id)).toEqual({ target: 'x', participant: A, act: 'introduce', stance: 'holds', evidence: ['p1', 'p2'], said: null, replaces: 'y' })
     })
 
     it('an empty act is positive, untimed and unattributed; placing it sets when and who', () => {
       const id = addGroundingAct(on(store, LIVE), 'x', { participantId: null })
-      expect(fields(id)).toEqual({ target: 'x', participant: null, act: 'introduce', stance: 'holds', evidence: [], replaces: null })
+      expect(fields(id)).toEqual({ target: 'x', participant: null, act: 'introduce', stance: 'holds', evidence: [], said: null, replaces: null })
       expect(store.getAnnotation(id)!.anchors).toEqual([])
       // said: anchored, and the speaker fills in the missing participant
       placeGroundingAct(on(store, LIVE), id, { anchors: [{ type: 'mark', markId: 'm1' }], participantId: A })
       expect(store.getAnnotation(id)!.anchors).toEqual([{ type: 'mark', markId: 'm1' }])
       expect(fields(id).participant).toBe(A)
+      // said at a textlet: the act points at it, and is not on the text itself
+      const textlet = store.addAnnotation(TEXTLET_TYPE, [{ type: 'mark', markId: 'm2' }], linkTextletFeatures())
+      placeGroundingAct(on(store, LIVE), id, { saidId: textlet.id, participantId: A })
+      expect(fields(id).said).toBe(textlet.id)
+      expect(store.getAnnotation(id)!.anchors).toEqual([])
+      expect(store.allRelations()).toEqual([])
+      // the textlet is kept for as long as the act is said there
+      expect(isSpareLinkTextlet(store, textlet.id)).toBe(false)
       // done: cites actions instead; the participant follows the new moment
       placeGroundingAct(on(store, LIVE), id, { anchors: [], evidenceIds: ['p1', 'p2'], participantId: B })
       expect(store.getAnnotation(id)!.anchors).toEqual([])
+      expect(fields(id).said).toBeNull()
+      expect(isSpareLinkTextlet(store, textlet.id)).toBe(true)
       expect(fields(id)).toMatchObject({ participant: B, evidence: ['p1', 'p2'] })
       // a moment that cannot say who (and untimed) leaves the participant alone
       placeGroundingAct(on(store, LIVE), id, { anchors: [], participantId: null })
@@ -150,12 +160,24 @@ describe('grounding writes', () => {
   })
 
   describe('change tracking (suggest mode)', () => {
+    it('an act said at a suggested textlet: accepting the act accepts the textlet first', () => {
+      const write = on(store, SUGGEST).write
+      const textletId = write.add(TEXTLET_TYPE, [{ type: 'mark', markId: 'm-said' }], linkTextletFeatures())
+      const id = addGroundingAct(on(store, SUGGEST), 'x', { participantId: A, saidId: textletId })
+      expect(store.getAnnotation(textletId)).toBeUndefined()
+      const actSuggestion = store.allSuggestions().find(s => s.change.type === 'annotation:add' && s.change.annotation.id === id)!
+      store.acceptSuggestion(actSuggestion.id)
+      expect(fields(id).said).toBe(textletId)
+      expect(store.getAnnotation(textletId)).toBeDefined()
+      expect(store.allSuggestions()).toEqual([])
+    })
+
     it('adding an act is exactly ONE suggestion and leaves the document untouched', () => {
       const id = addGroundingAct(on(store, SUGGEST), 'x', { participantId: A, evidenceIds: ['p1'], replaces: 'y' })
       expect(acts()).toEqual([])
       expect(store.allSuggestions()).toHaveLength(1)
       store.acceptSuggestion(store.allSuggestions()[0]!.id)
-      expect(fields(id)).toEqual({ target: 'x', participant: A, act: 'introduce', stance: 'holds', evidence: ['p1'], replaces: 'y' })
+      expect(fields(id)).toEqual({ target: 'x', participant: A, act: 'introduce', stance: 'holds', evidence: ['p1'], said: null, replaces: 'y' })
       expect(store.allSuggestions()).toEqual([])
     })
 

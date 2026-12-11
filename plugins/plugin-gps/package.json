@@ -1,0 +1,23 @@
+{
+  "name": "@mumo/plugin-gps",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mumo/plugin-api": "workspace:*",
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "@mumo/core": "workspace:*",
+    "@mumo/plugin-host": "workspace:*",
+    "@types/leaflet": "^1.9.21",
+    "typescript": "^6.0.3"
+  }
+}

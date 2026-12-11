@@ -103,6 +103,7 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-menu: 0;   /* menus are square-cornered, always */
+  --radius-dialog: 0; /* dialogs and floating windows too */
 
   /* Font sizes */
   --font-2xs: 0.68rem;

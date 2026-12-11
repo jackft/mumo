@@ -16,7 +16,7 @@ function hostWith(activate: (ctx: PluginContext) => void, options: { suggest?: b
   const host = new PluginHost(store, fakeTime, {
     writeMode: () => ({ suggest: options.suggest ?? false }),
     transcript: {
-      doc: () => null, anchorText: () => null, textAt: () => null, removeMark: (markId) => { removedMarks.push(markId) },
+      doc: () => null, linkTextlet: () => null, linkTextletOnMark: () => null, textAt: () => null, removeMark: (markId) => { removedMarks.push(markId) },
       speakerOf: () => null, reveal: () => {}, highlightMark: () => {},
       ...options.transcript,
     },

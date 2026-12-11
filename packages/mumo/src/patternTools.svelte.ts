@@ -8,13 +8,13 @@
 //    a slot, by click or from the hover menu;
 //  · creating patterns from a selection.
 
-import { getMarkRawText, USER_ORIGIN, newId, isAnnotationReferenced, markAnchorOf } from '@mumo/core'
+import { getMarkRawText, USER_ORIGIN, newId, linkTextletFeatures, TEXTLET_TYPE, textletOnMark } from '@mumo/core'
+import { ensureLinkTextlet, textletOver } from './textlets.svelte.js'
 import type { TokenRecord, ID, Annotation, SlotInstance } from '@mumo/core'
 import { HOVER_UNDERLINE_CSS } from './hoverCss.js'
 import type { TokenRef, BlockHighlightOverlayPlugin } from '@mumo/editor'
 import { SvelteSet } from 'svelte/reactivity'
 import type { CollabManager } from './collab.js'
-import type { PluginHost } from '@mumo/plugin-host'
 import { resolveTokenRanges } from '@mumo/editor'
 
 // Slot fill
@@ -33,20 +33,21 @@ export interface HoverMenuState {
 }
 import { utteranceContentRange } from './docRanges.js'
 import type { Session } from './session.svelte.js'
+import { getOrCreateStyle } from './dom.js'
+import { notify } from './ask.svelte.js'
 
 export interface PatternToolsDeps {
-  readonly getOrCreateStyle: (id: string) => HTMLStyleElement
   /** Draws the block highlight behind the tokens a hovered pattern covers. */
   readonly blockHighlightPlugin: BlockHighlightOverlayPlugin
   readonly collab: CollabManager
-  readonly pluginHost: PluginHost
 }
 
 export function createPatternTools(session: Session, app: PatternToolsDeps) {
   /** The pattern selected in the patterns panel. */
   let selectedPatternId = $state<ID | null>(null)
   const { store, tokenStore } = session
-  const { getOrCreateStyle, blockHighlightPlugin, collab, pluginHost } = app
+  const { pluginHost } = session
+  const { blockHighlightPlugin, collab } = app
 
   // The tokens the block highlight covers; the overlay reads them when it draws.
   let currentTokenRefs: TokenRef[] = []
@@ -431,26 +432,14 @@ export function createPatternTools(session: Session, app: PatternToolsDeps) {
       session.slotFillMode = null; hoverMenu = null; setRowHighlight(null); clearHighlight()
       return
     }
+    // The rules of its tier hold here too: it is fitted into the room there
+    // is, and with none nothing is added (the fill stays armed).
+    const placed = store.placeAnnotation(anchors, features)
+    if (!Array.isArray(placed)) { void notify(`${placed.message}.`); return }
     store.ydoc.transact(() => {
-      const ann = store.addAnnotation(type, anchors, features)
+      const ann = store.addAnnotation(type, placed, features)
       fillSlot(patternId, slotSchemaId, ann.id)
     }, USER_ORIGIN)
-  }
-
-  /** A displaced annotation (e.g. a pattern slot refilled with something
-   *  else) is a true orphan only once nothing else still depends on it —
-   *  then delete it, and its mark (unless some
-   *  other still-live annotation shares that same mark, per store.byMarkId
-   *  — marks aren't 1:1 with annotations). */
-  function cleanupIfOrphaned(annId: ID): void {
-    if (isAnnotationReferenced(store, annId)) return
-    const ann = store.getAnnotation(annId)
-    if (!ann) return
-    const markAnchor = markAnchorOf(ann.anchors)
-    store.transact(() => {
-      store.removeAnnotation(annId)
-      if (markAnchor && store.byMarkId(markAnchor.markId).length === 0) session.editor?.removeAnnotationMark(markAnchor.markId)
-    })
   }
 
   function fillSlot(patternId: ID, slotSchemaId: ID, annotationId: ID) {
@@ -479,30 +468,20 @@ export function createPatternTools(session: Session, app: PatternToolsDeps) {
     const schema = store.getPatternSchema(pattern.schemaId)
     const isVariadic = schema?.slots.find(s => s.id === slotSchemaId)?.variadic ?? false
 
-    let displacedAnnotationId: ID | undefined
-    {
-      let newSlots: SlotInstance[]
-      if (isVariadic) {
-        const inst = { id: newId(), schemaSlotId: slotSchemaId, annotationId, metrics: [] }
-        newSlots = [...pattern.slots, inst]
-        lastFilledInstance = { patternId, instanceId: inst.id }
-      } else {
-        const existing = pattern.slots.find(s => s.schemaSlotId === slotSchemaId)
-        const inst = { id: existing?.id ?? newId(), schemaSlotId: slotSchemaId, annotationId, metrics: existing?.metrics ?? [] }
-        newSlots = [...pattern.slots.filter(s => s.schemaSlotId !== slotSchemaId), inst]
-        lastFilledInstance = { patternId, instanceId: inst.id }
-        // Refilling a non-variadic slot displaces whatever annotation it
-        // used to point at — clean it up once it's a true orphan (checked
-        // below, AFTER the pattern no longer references it).
-        if (existing && existing.annotationId !== annotationId) displacedAnnotationId = existing.annotationId
-      }
-      // One transaction: the slot update and any displaced-orphan cleanup
-      // are a single undo step, and remote peers never see the in-between.
-      store.transact(() => {
-        store.updatePattern(patternId, { slots: newSlots })
-        if (displacedAnnotationId) cleanupIfOrphaned(displacedAnnotationId)
-      })
+    // What the slot pointed at before is let go by whoever watches the
+    // document's links (see watchLinkTextlets).
+    let newSlots: SlotInstance[]
+    if (isVariadic) {
+      const inst = { id: newId(), schemaSlotId: slotSchemaId, annotationId, metrics: [] }
+      newSlots = [...pattern.slots, inst]
+      lastFilledInstance = { patternId, instanceId: inst.id }
+    } else {
+      const existing = pattern.slots.find(s => s.schemaSlotId === slotSchemaId)
+      const inst = { id: existing?.id ?? newId(), schemaSlotId: slotSchemaId, annotationId, metrics: existing?.metrics ?? [] }
+      newSlots = [...pattern.slots.filter(s => s.schemaSlotId !== slotSchemaId), inst]
+      lastFilledInstance = { patternId, instanceId: inst.id }
     }
+    store.updatePattern(patternId, { slots: newSlots })
     // Variadic slots keep fill mode armed so the coder can click turn after turn;
     // Escape / the panel's cancel button disarms. Non-variadic slots disarm as before.
     if (!isVariadic) session.slotFillMode = null
@@ -561,7 +540,7 @@ export function createPatternTools(session: Session, app: PatternToolsDeps) {
       const p = store.getPattern(newPatternId)
       const first = p?.slots[0]
       if (first) lastFilledInstance = { patternId: newPatternId, instanceId: first.id }
-      session.showInspector = true
+      session.view.showInspector = true
     }
   }
 
@@ -658,7 +637,7 @@ export function createPatternTools(session: Session, app: PatternToolsDeps) {
       const anns = store.byMarkId(markId)
       if (anns.length > 0) {
         const text = getMarkTextFromDoc(markId)
-        items.push({ label: `textlet: "${text.slice(0, 28) || markId.slice(0, 8)}"`, kind: 'annotation', id: anns[0]!.id, el: annEl })
+        items.push({ label: `textlet: "${text.slice(0, 28) || markId.slice(0, 8)}"`, kind: 'annotation', id: (textletOnMark(store, markId) ?? anns[0]!).id, el: annEl })
       }
     }
 
@@ -775,17 +754,34 @@ export function createPatternTools(session: Session, app: PatternToolsDeps) {
       return
     }
 
-    // Span fill: drag selection across text
+    // Span fill: drag selection across text. The slot takes the textlet over
+    // that text: the one there already, or one made for it.
     const range = session.editor?.getSelectionRange()
     if (range) {
+      const existing = textletOver(session, range)
+      if (existing) { fillSlot(patternId, slotSchemaId, existing.id); return }
+      if (!session.suggestMode) {
+        // One transaction: undo takes the mark, the textlet and the fill together.
+        store.transact(() => {
+          const textlet = ensureLinkTextlet(session, range)
+          if (textlet) fillSlot(patternId, slotSchemaId, textlet.id)
+        })
+        return
+      }
       const markId = newId()
       session.editor?.addAnnotationMarkToRange(markId, range.from, range.to)
       const liveDoc = session.editor?.liveDoc() ?? session.currentDoc
       const rpos = liveDoc.resolve(range.from)
       const uttId = rpos.depth >= 1 ? (rpos.node(1).attrs['id'] as string | undefined) : undefined
-      fillSlotWithNewAnnotation(patternId, slotSchemaId, 'textlet', [{ type: 'mark', markId }], uttId ? { utteranceId: uttId } : {})
+      fillSlotWithNewAnnotation(patternId, slotSchemaId, TEXTLET_TYPE, [{ type: 'mark', markId }], linkTextletFeatures(uttId ? { utteranceId: uttId } : {}))
     }
   }
+
+  // The utterances inside the loop region are marked in the transcript.
+  $effect(() => {
+    const ids = session.loopRegion ? blockIdsForTimeRange(session.loopRegion.start, session.loopRegion.end) : []
+    session.editor?.setLoopIds(ids)
+  })
 
   return {
     get selectedPatternId() { return selectedPatternId },

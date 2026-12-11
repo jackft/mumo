@@ -3,6 +3,7 @@ import type { Node } from 'prosemirror-model'
 import type { Lane, BarItem } from '@mumo/timeline'
 import type { TierDef, Annotation, TokenStore, LinguisticType, TierConstraint, AnnotationStore, AnchorJSON } from '@mumo/core'
 import { isTokenLtId, TOKEN_LT_II_ID, baseTextContent, orderTiersDepthFirst, buildTierDepths } from '@mumo/core'
+import { tileTokens } from './docOps.js'
 
 // Dark grey — provides contrast for the dx/dy/velocity motion curve overlays.
 const TRACK_PRESENCE_COLOR = 0x444444
@@ -34,6 +35,19 @@ export function uttLaneId(tierAttr: string | null | undefined, participant: stri
   return base
     ? (participant && participant !== base ? `${base}:${participant}` : base)
     : (participant ? `utterance:${participant}` : 'utterance:unknown')
+}
+
+/** The token tier behind each utterance lane, by lane ID. Tiers made here are
+ *  named tokens:<lane>; an imported one (any name) belongs to its participant's
+ *  default lane. */
+export function tokenTiersByBlockLane(tiers: TierDef[]): Map<string, TierDef> {
+  const byLane = new Map<string, TierDef>()
+  for (const tier of tiers) {
+    if (!isTokenLtId(tier.linguisticTypeId) || !tier.participant) continue
+    if (tier.name.startsWith('tokens:')) byLane.set(tier.name.slice('tokens:'.length), tier)
+    else byLane.set(uttLaneId('', tier.participant), tier)
+  }
+  return byLane
 }
 
 // Main transform
@@ -68,20 +82,7 @@ export function docToTimeline(
   const tokenNodeLookup = new Map<string, { start: number; end: number }>()
   const blockNodeLookup  = new Map<string, { start: number; end: number }>()
 
-  // lt-token TierDefs → block lane ID they belong to.
-  // Named (EAF-imported) token tiers always correspond to the default speech lane (utterance:participant).
-  // Generic tiers created by ensureWordTier are named tokens:${blockLaneId} and keyed that way.
-  const blockLaneTokenTier = new Map<string, TierDef>()
-  for (const tier of tiers) {
-    if (!isTokenLtId(tier.linguisticTypeId) || !tier.participant) continue
-    if (tier.name.startsWith('tokens:')) {
-      // tokens:${blockLaneId} — explicit block-lane association
-      blockLaneTokenTier.set(tier.name.slice('tokens:'.length), tier)
-    } else {
-      // EAF-imported tier (arbitrary name) — associate with default speech lane
-      blockLaneTokenTier.set(uttLaneId('', tier.participant), tier)
-    }
-  }
+  const blockLaneTokenTier = tokenTiersByBlockLane(tiers)
   const namedTokenLaneIds = new Set<string>()
 
   // Utterance time suggestion map
@@ -200,14 +201,18 @@ export function docToTimeline(
       const n = tokenNodes.length
       if (n > 0) {
         const uttDur = uttEnd - uttStart
-        // A "sentinel" stored time (ws === we) marks only the outer edge — it doesn't pin an
-        // interior boundary. Lane is considered time_subdivision if any token has a stored time.
-        const hasAnyStoredTime = tokenNodes.some(w => w.ws !== null)
+        const hasAnyStoredTime = tokenNodes.some(w => w.ws !== null || w.we !== null)
         const tokenTierIsIncludedIn = tokenTierDef?.linguisticTypeId === TOKEN_LT_II_ID
+        // Time subdivision: the tokens tile the utterance, the stored times
+        // fixing whichever boundaries they give. Included-in: each token is
+        // where its own time puts it, or in its slot when it has none.
+        const tiled = hasAnyStoredTime && !tokenTierIsIncludedIn
+          ? tileTokens(tokenNodes.map(w => ({ start: w.ws, end: w.we })), uttStart, uttEnd)
+          : null
         tokenNodes.forEach((w, i) => {
           const isSentinel = w.ws !== null && w.ws === w.we
-          const ws = (!isSentinel && w.ws !== null) ? w.ws : (uttStart + (i / n) * uttDur)
-          const we = (!isSentinel && w.we !== null) ? w.we : (uttStart + ((i + 1) / n) * uttDur)
+          const ws = tiled ? tiled[i]!.start : (!isSentinel && w.ws !== null) ? w.ws : (uttStart + (i / n) * uttDur)
+          const we = tiled ? tiled[i]!.end   : (!isSentinel && w.we !== null) ? w.we : (uttStart + ((i + 1) / n) * uttDur)
           tokenNodeLookup.set(w.id, { start: ws, end: we })
           bars.push({
             id: w.id,
@@ -330,7 +335,20 @@ export function docToTimeline(
         for (const ann of tierAnns) parentIds.add(ann.features.parentAnnId)
         for (const parentId of parentIds) {
           const ordered = store.getOrderedAnnotations(tier.id, parentId)
-          ordered.forEach((ann, i) => { annListIndex.set(ann.id, i); annSiblingCount.set(ann.id, ordered.length) })
+          if (parentId !== undefined) {
+            ordered.forEach((ann, i) => { annListIndex.set(ann.id, i); annSiblingCount.set(ann.id, ordered.length) })
+            continue
+          }
+          // With no parent annotation, siblings are those under the same utterance (if any).
+          const byUtterance = new Map<string, typeof ordered>()
+          for (const ann of ordered) {
+            const key = ann.features.blockNodeId ?? ''
+            if (!byUtterance.has(key)) byUtterance.set(key, [])
+            byUtterance.get(key)!.push(ann)
+          }
+          for (const group of byUtterance.values()) {
+            group.forEach((ann, i) => { annListIndex.set(ann.id, i); annSiblingCount.set(ann.id, group.length) })
+          }
         }
       }
     }
@@ -423,15 +441,16 @@ export function docToTimeline(
           }
         }
         const tokenNodeId = ann.features.tokenNodeId
-        if (tokenNodeId && start === undefined) {
-          const pt = tokenNodeLookup.get(tokenNodeId)
-          if (pt) {
-            const i     = annListIndex.get(ann.id) ?? 0
-            const count = annSiblingCount.get(ann.id) ?? 1
-            const span  = pt.end - pt.start
-            start = pt.start + span * i / count
-            end   = pt.start + span * (i + 1) / count
-          }
+        const blockNodeId = ann.features.blockNodeId
+        const pt = start !== undefined ? undefined
+          : (tokenNodeId ? tokenNodeLookup.get(tokenNodeId) : undefined)
+            ?? (blockNodeId ? blockNodeLookup.get(blockNodeId) : undefined)
+        if (pt) {
+          const i     = annListIndex.get(ann.id) ?? 0
+          const count = annSiblingCount.get(ann.id) ?? 1
+          const span  = pt.end - pt.start
+          start = pt.start + span * i / count
+          end   = pt.start + span * (i + 1) / count
         }
       }
 
@@ -454,7 +473,10 @@ export function docToTimeline(
       // ID (word-tier EAF ref not in the annotation store), while tokenNodeId is the real token.
       const annParentNodeId = tokenNodeId ?? parentAnnId ?? blockNodeId
       const annLI = annListIndex.get(ann.id)
-      const annConstraint = resolveConstraint(tier)
+      // A time subdivision of nothing is an ordinary, freely placed annotation.
+      const annConstraint = resolveConstraint(tier) === 'time_subdivision' && annParentNodeId === undefined
+        ? undefined
+        : resolveConstraint(tier)
       const annSugEntry = annSugMap.get(ann.id)
       bars.push({
         id: ann.id,
@@ -601,7 +623,10 @@ export function docToTimeline(
       if (!tierId) continue
       const laneId = `ann:${tierId}`
       if (!reordered.has(laneId)) continue
+      // A symbolic annotation has no time of its own: it shows where its parent does.
+      const parentId = ann.features.parentAnnId ?? ann.features.tokenNodeId ?? ann.features.blockNodeId
       const ta = ann.anchors.find(a => a.type === 'time')
+        ?? (parentId ? bars.find(b => b.nodeId === parentId) : undefined)
       if (!ta) continue
       bars.push({
         id:             `suggestion:${sug.id}`,

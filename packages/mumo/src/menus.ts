@@ -90,6 +90,7 @@ export function appMenus(flags: MenuFlags): Menu[] {
         { command: 'file:exportVTT' },
         { command: 'file:exportTXT' },
         { command: 'file:exportCSV' },
+        { command: 'file:exportBoxesCSV' },
       ],
     },
     ...(flags.fileOpen ? [SEPARATOR, { command: 'file:openTemplate' }] : []),
@@ -119,8 +120,8 @@ export function appMenus(flags: MenuFlags): Menu[] {
     { command: 'edit:undo', kbd: flags.mac ? '⌘Z' : 'Ctrl+Z' },
     { command: 'edit:redo', kbd: flags.mac ? '⌘⇧Z' : 'Ctrl+Y' },
     SEPARATOR,
-    { command: 'edit:insertVisualization', kbd: 'Alt+Shift+↵' },
-    { command: 'edit:insertComment', kbd: 'Alt+/' },
+    { command: 'edit:insertVisualization', kbd: flags.mac ? '⌥⇧↵' : 'Alt+Shift+↵' },
+    { command: 'edit:insertComment', kbd: flags.mac ? '⌥/' : 'Alt+/' },
     SEPARATOR,
     { command: 'edit:participants' },
     { command: 'edit:tiers' },
@@ -131,8 +132,8 @@ export function appMenus(flags: MenuFlags): Menu[] {
   ]
 
   const selection: MenuEntry[] = [
-    { command: 'selection:createTextlet', label: 'Create Textlet', kbd: 'Alt+A' },
-    { command: 'selection:linkEntity', kbd: 'Alt+E' },
+    { command: 'selection:createTextlet', label: 'Create Textlet', kbd: flags.mac ? '⌥A' : 'Alt+A' },
+    { command: 'selection:linkEntity', kbd: flags.mac ? '⌥E' : 'Alt+E' },
   ]
 
   const guides = ['view:guideLeft', 'view:guideSeparator', 'view:guideRight']
@@ -141,6 +142,7 @@ export function appMenus(flags: MenuFlags): Menu[] {
     { command: 'view:toggleInspector', keepOpen: true },
     { command: 'view:toggleGlosses', keepOpen: true },
     { command: 'view:toggleMentions', keepOpen: true },
+    { command: 'view:toggleTextlets', keepOpen: true },
     { command: 'view:toggleUttTiers', keepOpen: true },
     {
       label: 'Guides',
@@ -166,7 +168,7 @@ export function appMenus(flags: MenuFlags): Menu[] {
     {
       label: 'Video',
       tickSpace: true,
-      submenu: [{ command: 'view:toggleVideoInfo' }],
+      submenu: [{ command: 'view:toggleVideoInfo' }, { command: 'video:toggleBoxDraw' }],
     },
     SEPARATOR,
     { command: 'view:trackViz', tickSpace: true },

@@ -18,7 +18,7 @@ import { createContext } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { AnnotationStore, TokenStore, TrackSetStore, TimeKeeper, createEmptyDoc, schema } from '@mumo/core'
 import type {
-  Annotation, Bookmark, ControlledVocabulary, DocumentJSON, LinguisticType, ParticipantJSON, Pattern, PatternSchema, TierDef,
+  Annotation, Bookmark, ControlledVocabulary, DocumentJSON, LinguisticType, ParticipantJSON, Pattern, PatternSchema, SymbolDef, TierDef,
 } from '@mumo/core'
 import { initYXmlFragment } from '@mumo/editor'
 import type { TranscriptEditor } from '@mumo/editor'
@@ -26,10 +26,12 @@ import type { Timeline, SignalChannel } from '@mumo/timeline'
 import type { VadSegment } from '@mumo/media-player'
 import type { PluginHost } from '@mumo/plugin-host'
 import { desktopApi } from './desktopApi.js'
+import { PluginClock, PluginMedia } from './pluginHost.svelte.js'
 import { docToTimeline } from './docToTimeline.js'
 import type { EmbedConfig } from './embed.js'
 import type { SlotFillMode } from './patternTypes.js'
 import type { PlatformIO } from './platform.js'
+import { ViewState } from './view.svelte.js'
 
 /** What the page hosting the app gives it (both can change while it runs). */
 export interface SessionHost {
@@ -51,6 +53,12 @@ export class Session {
   readonly desktop = desktopApi()
   /** Media time, and which utterances are active at it. */
   readonly timeKeeper = new TimeKeeper()
+  /** What plugins talk to. */
+  readonly pluginHost: PluginHost
+  /** Media time as plugins see it. */
+  readonly pluginClock = new PluginClock()
+  /** The linked media as plugins see them. */
+  readonly pluginMedia = new PluginMedia()
 
   // ── The document's data ───────────────────────────────────────────────
   /** The shared document: the stores' collections and the transcript live in it. */
@@ -80,6 +88,8 @@ export class Session {
   timelineData = $state<ReturnType<typeof docToTimeline>>(undefined as unknown as ReturnType<typeof docToTimeline>)
   /** A bar is being dragged: timeline rebuilds wait until it is dropped. */
   isDragging = false
+  /** The app has finished starting (the embedding page is told of changes from then on). */
+  loaded = false
   transcriptFont = $state(this.store.getTranscriptFont())
   documentLanguage = $state<string>(typeof navigator !== 'undefined' ? navigator.language : 'und')
 
@@ -92,6 +102,13 @@ export class Session {
   patterns = $state<Pattern[]>([])
   bookmarks = $state<Bookmark[]>([])
   participants = $state<ParticipantJSON[]>([])
+
+  /** The symbols defined for this document's symbolic tiers. */
+  symbolDefs = $state<SymbolDef[]>([])
+  /** Utterances whose gap to the next one is not a valid duration. */
+  invalidGapIds = new Set<string>()
+  /** The gutter beside the transcript, once it has mounted. */
+  gutter: { refresh(liveDoc?: Node): void } | undefined
 
   // ── Playback and selection ────────────────────────────────────────────
   playhead = $state(0)
@@ -113,20 +130,19 @@ export class Session {
   /** Where speech was detected, all channels merged. */
   mergedVadSegments = $state<VadSegment[]>([])
 
-  // ── What is showing ───────────────────────────────────────────────────
-  currentView = $state<'editor' | 'collection'>('editor')
-  showInspector = $state(true)
-  linkedMediaOpen = $state(false)
-  /** The menubar menu that is open, if any. */
-  openMenu = $state<string | null>(null)
+  // ── What the window is showing (not part of the document) ─────────────
+  readonly view = new ViewState()
 
-  constructor(host: SessionHost) {
+  /** `makePluginHost` builds the plugin host for this session (see
+   *  pluginHost.svelte.ts); it is called last, when everything else here exists. */
+  constructor(host: SessionHost, makePluginHost: (session: Session) => PluginHost) {
     this.#host = host
     const embedded = host.embedConfig?.doc
     this.initialDoc = embedded ? schema.nodeFromJSON(embedded.doc) : createEmptyDoc()
     this.currentDoc = this.initialDoc
     this.timelineDoc = this.initialDoc
     this.timelineData = this.#initialTimeline()
+    this.pluginHost = makePluginHost(this)
   }
 
   /** Put the starting document into the shared one. Not done when joining a
@@ -136,6 +152,67 @@ export class Session {
     if (json) this.store.loadJSON(json)
     this.transcriptFont = this.store.getTranscriptFont()
     this.timelineData = this.#initialTimeline()
+  }
+
+  /** Re-read the whole mirror from the store (after a document loads). */
+  syncFromStore(): void {
+    const { store } = this
+    this.tiers = store.allTiersOrdered()
+    this.annotations = store.allAnnotations()
+    this.vocabs = store.allVocabularies()
+    this.lingTypes = store.allLinguisticTypes()
+    this.patternSchemas = store.allPatternSchemas()
+    this.patterns = store.allPatterns()
+    this.bookmarks = store.allBookmarks()
+    this.participants = store.allParticipants()
+  }
+
+  /** Keep the mirror in step with the store from now on. `changed` runs
+   *  after each update, once the mirror shows it. */
+  mirrorStore(changed: () => void): void {
+    const { store } = this
+    store.on('tiers:changed', () => { this.tiers = store.allTiersOrdered(); changed() })
+    // One event arrives per annotation in a transaction. Reassigning the
+    // array and telling the app each time makes loading a document
+    // O(annotations × everything derived from them): do it once per burst.
+    let annotationsPending = false
+    store.on('annotations:changed', () => {
+      if (annotationsPending) return
+      annotationsPending = true
+      queueMicrotask(() => { annotationsPending = false; this.annotations = store.allAnnotations(); changed() })
+    })
+    const vocabs = () => { this.vocabs = store.allVocabularies(); changed() }
+    const lingTypes = () => { this.lingTypes = store.allLinguisticTypes(); changed() }
+    const patternSchemas = () => { this.patternSchemas = store.allPatternSchemas(); changed() }
+    const patterns = () => { this.patterns = store.allPatterns(); changed() }
+    for (const change of ['add', 'update', 'remove'] as const) {
+      store.on(`vocabulary:${change}`, vocabs)
+      store.on(`linguistic-type:${change}`, lingTypes)
+      store.on(`pattern-schema:${change}`, patternSchemas)
+      store.on(`pattern:${change}`, patterns)
+    }
+    store.on('participant:changed', () => { this.participants = store.allParticipants(); changed() })
+    store.on('bookmarks:changed', () => { this.bookmarks = store.allBookmarks() })
+  }
+
+  /** The whole document as plain JSON. */
+  documentJSON(): DocumentJSON {
+    return {
+      version: 1,
+      doc: (this.editor?.liveDoc() ?? this.currentDoc).toJSON(),
+      ...this.store.toJSON(),
+    } as DocumentJSON
+  }
+
+  setTranscriptFont = (family: string): void => {
+    this.store.setTranscriptFont(family)
+    this.transcriptFont = family
+  }
+
+  /** Switch between editing the text and annotating it. */
+  setEditorMode = (mode: 'edit' | 'annotate'): void => {
+    this.view.editorMode = mode
+    if (mode === 'edit') this.editor?.focus()
   }
 
   #initialTimeline() {

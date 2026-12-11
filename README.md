@@ -55,6 +55,15 @@ set `MUMO_BASE_PATH`:
 MUMO_BASE_PATH=/app/ pnpm run build:web
 ```
 
+To deploy without the ONNX audio models (Silero VAD, SwiftF0 pitch, and the
+onnxruntime wasm — about 70 MB), set `MUMO_AUDIO_MODELS=0`. VAD is then hidden
+and pitch tracking uses YIN, which needs no model. This also applies to
+`build:lib`; the desktop app always ships the models.
+
+```sh
+MUMO_AUDIO_MODELS=0 pnpm run build:web
+```
+
 The embeddable library build writes to `packages/mumo/dist-lib/`:
 
 ```sh

@@ -2,7 +2,7 @@
   // The Audio processing window: settings for the spectrogram, voice-activity
   // detection and pitch tracking. Draggable by its header; it opens at its
   // default spot each time.
-  import { SPEC_PRESETS } from '@mumo/media-player'
+  import { AUDIO_MODELS, SPEC_PRESETS } from '@mumo/media-player'
   import type { createAudioAnalysis } from './audioAnalysis.svelte.js'
 
   let { open = $bindable(), audio, onvadoff }: {
@@ -42,7 +42,7 @@
       <button class="spec-modal-close" aria-label="Close" onclick={() => open = false}>✕</button>
     </div>
     <div class="spec-modal-tabs" role="tablist">
-      {#each [['spectrogram', 'Spectrogram'], ['vad', 'VAD'], ['pitch', 'Pitch']] as [id, label] (id)}
+      {#each AUDIO_MODELS ? [['spectrogram', 'Spectrogram'], ['vad', 'VAD'], ['pitch', 'Pitch']] : [['spectrogram', 'Spectrogram'], ['pitch', 'Pitch']] as [id, label] (id)}
         <button type="button" role="tab" class="spec-modal-tab" class:spec-modal-tab-active={tab === id}
           aria-selected={tab === id}
           onclick={() => tab = id as typeof tab}>{label}</button>
@@ -176,7 +176,7 @@
           <select id="pitch-backend" class="spec-modal-sel" value={audio.pitchSettings.backend}
             onchange={(e) => audio.applyPitchDetect({ backend: e.currentTarget.value as 'yin' | 'swiftf0' })}>
             <option value="yin">YIN (fast)</option>
-            <option value="swiftf0">SwiftF0 (robust)</option>
+            {#if AUDIO_MODELS}<option value="swiftf0">SwiftF0 (robust)</option>{/if}
           </select>
         </div>
         {@render numCombo('pitch-confidence', 'Confidence', '',
@@ -221,7 +221,7 @@
     z-index: 201;
     background: var(--color-bg-0);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-dialog);
     box-shadow: 0 8px 32px rgba(0,0,0,0.18);
     min-width: 280px;
     font-size: var(--font-sm);

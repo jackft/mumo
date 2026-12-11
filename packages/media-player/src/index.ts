@@ -1,5 +1,6 @@
 export type { SpectrogramSettings, MediaState, MediaTrack, WorkerRequest, WorkerResponse, VadSegment, VadSettings, PitchTrack, PitchSettings, PitchBackend, SpectrogramTile, WaveformBins, FrameStat } from './types.js'
 export { SPEC_PRESETS, DEFAULT_SPEC_SETTINGS, PREVIEW_SPEC_SETTINGS, DEFAULT_VAD_SETTINGS, DEFAULT_PITCH_SETTINGS } from './types.js'
+export { AUDIO_MODELS } from './audioModels.js'
 
 export type { PlatformIO, DesktopPlatformIO, FontEntry, SystemFonts } from './platform.js'
 export { guessMime, isDesktop } from './platform.js'
@@ -29,6 +30,8 @@ export * as PIXI from 'pixi.js'
 
 export { TrackOverlayPlugin, TRACK_COLORS } from './plugins/video/TrackOverlayPlugin.js'
 export type { VizOptions } from './plugins/video/TrackOverlayPlugin.js'
+export { VideoBoxPlugin } from './plugins/video/VideoBoxPlugin.js'
+export type { VideoBox } from './plugins/video/VideoBoxPlugin.js'
 export { OrientationPlugin } from './plugins/video/OrientationPlugin.js'
 export type { LevelState, OrientationGizmoData } from './plugins/video/OrientationPlugin.js'
 export { computeEnergyVad } from './plugins/signal/vad.js'

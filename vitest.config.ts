@@ -1,6 +1,9 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
+  // Compiles .svelte and .svelte.ts so the app's controllers can be tested.
+  plugins: [svelte()],
   test: {
     coverage: {
       provider: 'v8',

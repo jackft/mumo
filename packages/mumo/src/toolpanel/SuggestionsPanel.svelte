@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AnnotationStore, Suggestion, SuggestedChange, PatternSchema, Pattern, TokenStore, Annotation } from '@mumo/core'
   import { getMarkText, getWordRangeText } from '@mumo/core'
-  import { usesRelationSlot } from '@mumo/core'
+  import { TEXTLET_TYPE, usesRelationSlot } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
 
   const {
@@ -146,7 +146,8 @@
     // A plugin names the annotation types it owns (propositions, acts, …).
     const named = annotationLabel?.(ann)
     if (named) return named
-    if (ann.type === 'textlet' || ann.type === 'token' || ann.type === 'utterance') return `${ann.type} evidence`
+    if (ann.type === TEXTLET_TYPE) return 'textlet'
+    if (ann.type === 'token' || ann.type === 'utterance') return `${ann.type} evidence`
     if (ann.type === 'artifact-grounding') return 'artifact evidence'
     return undefined
   }

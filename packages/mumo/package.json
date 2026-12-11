@@ -21,6 +21,7 @@
     "@annotorious/annotorious": "^3.9.5",
     "@mumo/core": "workspace:*",
     "@mumo/editor": "workspace:*",
+    "@mumo/plugin-gps": "workspace:*",
     "@mumo/plugin-logic": "workspace:*",
     "@mumo/media-player": "workspace:*",
     "@mumo/plugin-api": "workspace:*",

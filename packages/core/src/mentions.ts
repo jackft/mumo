@@ -1,6 +1,8 @@
 import type { EntityJSON } from './types.js'
 
-/** Annotation type for a span/time/track reference to an entity. */
+/** Annotation type for a reference to an entity that is not in transcript
+ *  text (a time, a track). In the transcript a mention is a textlet with a
+ *  `mentions` relation (see textlet.ts). */
 export const MENTION_TYPE = 'mention'
 
 /** Relation type linking a mention annotation to its entity. */

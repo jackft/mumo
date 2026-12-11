@@ -7,6 +7,8 @@ export interface RebuildResult {
   newIds: ReadonlySet<ID>
   shrunkBlocks: ReadonlySet<ID>
   removedIds: ReadonlySet<ID>
+  /** Utterances that are no longer in the document (full rebuilds only). */
+  removedBlocks?: ReadonlySet<ID>
 }
 
 export class TokenStore {
@@ -81,9 +83,10 @@ export class TokenStore {
       for (const id of newIds) allNewIds.add(id)
     })
     const removedIds = new Set([...this._byId.keys()].filter(id => !newById.has(id)))
+    const removedBlocks = new Set([...this._byBlock.keys()].filter(id => !newByBlock.has(id)))
     this._byBlock = newByBlock
     this._byId    = newById
-    return { newIds: allNewIds, shrunkBlocks: new Set<ID>(), removedIds }
+    return { newIds: allNewIds, shrunkBlocks: new Set<ID>(), removedIds, removedBlocks }
   }
 
   /** Tokens for a given utterance or event block, in document order. */

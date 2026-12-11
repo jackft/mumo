@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import wasm from 'vite-plugin-wasm'
 import { visualizer } from 'rollup-plugin-visualizer'
+import { audioModelsPlugin } from './audio-models.config'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 
@@ -24,6 +25,7 @@ export default defineConfig(({ command }) => ({
   },
   plugins: [
     process.env['ANALYZE'] && visualizer({ open: true, gzipSize: true, brotliSize: true }),
+    audioModelsPlugin(),
     svelte({
     onwarn(warning, defaultHandler) {
       // currentDoc is intentionally non-reactive (plain assignment for perf)

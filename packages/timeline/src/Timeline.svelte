@@ -292,9 +292,28 @@
   // just unbuilt: 'series' had no real consumer until now.
   function seriesGroups(): { key: string; channels: SignalChannel[] }[] { return groupChannels(seriesChannels()) }
 
-  function startSignalPairResize(e: PointerEvent, key: string, channels: SignalChannel[]): void {
+  /** Follow a drag that starts on a resize handle until the button is
+   *  released. Nothing on the page gets selected meanwhile: the press does
+   *  not start a text selection, and the page is unselectable for the drag. */
+  function _trackHandleDrag(e: PointerEvent, onMove: (ev: PointerEvent) => void): void {
     const el = e.currentTarget as HTMLElement
+    e.preventDefault()
     el.setPointerCapture(e.pointerId)
+    const root = document.documentElement
+    const userSelect = root.style.userSelect
+    root.style.userSelect = 'none'
+    function end() {
+      root.style.userSelect = userSelect
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', end)
+      el.removeEventListener('pointercancel', end)
+    }
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerup', end)
+    el.addEventListener('pointercancel', end)
+  }
+
+  function startSignalPairResize(e: PointerEvent, key: string, channels: SignalChannel[]): void {
     const startY  = e.clientY
     const count   = channels.length
     const startH  = pairHeights[key] ?? channels[0]?.height ?? SIGNAL_H
@@ -302,9 +321,7 @@
       pairHeights = { ...pairHeights, [key]: Math.max(12, startH - (ev.clientY - startY) / count) }
       if (app) scheduleResize()
     }
-    function onUp() { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp) }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
+    _trackHandleDrag(e, onMove)
   }
 
 
@@ -561,14 +578,10 @@
   }
 
   function startPanelResize(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
     const startX = e.clientX
     const startW = panelWidth
     function onMove(ev: PointerEvent) { panelWidth = Math.max(60, Math.min(400, startW + ev.clientX - startX)) }
-    function onUp() { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp) }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
+    _trackHandleDrag(e, onMove)
   }
 
   function handlePanelDragStart(e: DragEvent, laneId: string) {
@@ -794,12 +807,14 @@
 
   // Drag bounds
 
+  /** The least a time-subdivision piece may be left with when a neighbour's edge is dragged into it, in seconds. */
+  const MIN_SUBDIVISION = 0.001
+
   function dragBoundsFor(bar: BarItem): { minStart: number; maxEnd: number; maxStart?: number; minEnd?: number } {
-    // included_in annotation bars: sibling overlap is allowed — only parent bounds constrain.
-    // included_in token bars: no overlap allowed, same as other constraint modes.
+    // Bars in a lane never overlap: a bar moves between its neighbours.
     let minStart = 0
     let maxEnd = Infinity
-    if (bar.constraint !== 'included_in' || bar.type === 'token') {
+    {
       const laneBars = _bars
         .filter(b => {
           if (b.laneId !== bar.laneId || b.id === bar.id) return false
@@ -841,10 +856,12 @@
     for (const cid of childIds) {
       const childObj = barObjs.get(cid)
       if (!childObj || childObj.bar.constraint !== 'time_subdivision') continue
+      // A parent's children span every dependent lane; siblings share this one.
+      if (childObj.bar.laneId !== bar.laneId) continue
       all.push(childObj.bar)
     }
-    // Sort by listIndex (document/list order) when available, fall back to start time
-    if (all.some(b => b.listIndex !== undefined)) {
+    // Tokens: text order (untimed ones have only a slot). Annotations: time order.
+    if (bar.type === 'token' && all.some(b => b.listIndex !== undefined)) {
       all.sort((a, b) => (a.listIndex ?? Infinity) - (b.listIndex ?? Infinity))
     } else {
       all.sort((a, b) => a.start - b.start)
@@ -857,6 +874,19 @@
   }
 
   // Bar position during drag
+
+  /** Whether a bar that follows the drag was scaled by it — rather than
+   *  being the bar dragged (or its neighbour across the boundary), or an
+   *  included-in bar clipped to one of those. What a scaled bar includes
+   *  scales with it; nothing in it is clipped. */
+  function _scaledByDrag(bar: BarItem): boolean {
+    const d = drag
+    if (d.kind !== 'resizeLeft' && d.kind !== 'resizeRight') return false
+    if (bar.nodeId === d.nodeId || bar.nodeId === d.siblingId) return false
+    if (bar.constraint !== 'included_in') return true
+    const parent = bar.parentNodeId ? barObjs.get(bar.parentNodeId)?.bar : undefined
+    return !!parent && _scaledByDrag(parent)
+  }
 
   function getBarTimes(bar: BarItem): { start: number; end: number } {
     const d = drag  // snapshot so TypeScript retains narrowing across function calls
@@ -881,7 +911,7 @@
           const parentNew  = getBarTimes(parentObj.bar)  // recursive — reads drag state, no mutation
           if (parentNew.start !== parentOrig.start || parentNew.end !== parentOrig.end) {
             const dt = parentNew.start - parentOrig.start
-            if (bar.constraint === 'included_in') {
+            if (bar.constraint === 'included_in' && !_scaledByDrag(parentObj.bar)) {
               if (d.kind === 'moveBar') {
                 return { start: bar.start + dt, end: bar.end + dt }
               }
@@ -1082,6 +1112,8 @@
     hzGfx.clear()
     _hzIdx = 0
     _tierIdx = 0
+    // Displayed frequency window per spectrogram lane — the pitch contour on that lane shares it.
+    const specWindows = new Map<string, { viewMin: number; viewMax: number }>()
 
     // Draw group separator at the top of each signal group (matches panel handle)
     let lastRenderedGroup: string | null = null
@@ -1112,6 +1144,7 @@
         const ceiling = (overview?.maxFreqHz ?? tiles?.find(t => t?.maxFreqHz)?.maxFreqHz ?? ch.maxFreqHz) || 0
         const viewMin = Math.max(0, ch.viewMinHz ?? 0)
         const viewMax = Math.min(ceiling || (ch.viewMaxHz ?? ch.maxFreqHz ?? 0), ch.viewMaxHz ?? ch.maxFreqHz ?? ceiling)
+        if (viewMax > viewMin) specWindows.set(ch.id, { viewMin, viewMax })
         const cropActive = ceiling > 0 && (viewMin > 1 || viewMax < ceiling - 1) && viewMax > viewMin
         const freqCrop: FreqCrop | null = cropActive
           ? { top01: 1 - viewMax / ceiling, bot01: 1 - viewMin / ceiling }
@@ -1270,15 +1303,22 @@
         }
       }
     }
-    // Pitch contour — drawn into pitchGfx (topmost) over whichever lane carries `ch.pitch` (the
-    // waveform channel). Own y-scale (percentile), unvoiced frames lift the pen; viewport-sliced.
+    // Pitch contour — drawn into pitchGfx (topmost) over whichever lane carries `ch.pitch`. On a
+    // spectrogram lane it uses the lane's own Hz window, so the contour sits on F0; on a waveform
+    // lane (fallback when the spectrogram is hidden) it uses its own percentile y-scale + Hz ticks.
+    // Unvoiced frames lift the pen; viewport-sliced.
     for (const ch of _signals) {
       if (!ch.pitch || ch.pitch.samples.length < 2) continue
       const sl = sigLayouts.get(ch.id)
       if (!sl) continue
-      const { samples, yMin, yMax } = ch.pitch
+      const onSpec = ch.kind === 'spectrogram'
+      const win = onSpec ? specWindows.get(ch.id) : undefined
+      if (onSpec && !win) continue  // spectrogram frequency range not known yet
+      const { samples } = ch.pitch
+      const yMin = win ? win.viewMin : ch.pitch.yMin
+      const yMax = win ? win.viewMax : ch.pitch.yMax
       const pRange = yMax - yMin || 1
-      const pvpad = sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
+      const pvpad = onSpec ? 0 : sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
       const tOffset = ch.timeOffset ?? 0
       const tLo = viewStart - tOffset, tHi = viewEnd - tOffset
       let lo = 0, hi = samples.length
@@ -1290,13 +1330,15 @@
         const v = samples[i]![1]
         if (Number.isNaN(v)) { pPen = false; continue }
         const px = xScale.map(st + tOffset)
+        if (onSpec && (v < yMin || v > yMax)) { pPen = false; continue }  // outside the displayed band
         const py = Math.max(sl.y, Math.min(sl.y + sl.specH, sl.y + pvpad + (1 - (v - yMin) / pRange) * pdrawH))
         if (!pPen) { pitchGfx.moveTo(px, py); pPen = true } else pitchGfx.lineTo(px, py)
       }
       pitchGfx.stroke({ width: 1.5, color: palette.pitch, alpha: 0.95 })
 
       // Pitch Hz ticks — right edge, over the pitch's own [yMin, yMax] range (shares the Hz label pool).
-      if (pRange > 0) {
+      // A spectrogram lane already draws its own Hz axis.
+      if (!onSpec && pRange > 0) {
         const interval = pickHzInterval(pdrawH / pRange, pRange)
         const TICK_W = 10
         const firstHz = Math.ceil((yMin + 1) / interval) * interval
@@ -2072,7 +2114,7 @@
         } else if (ch.kind === 'waveform') {
           waveBands.push({ y: sl.y, bottom: sl.y + sl.specH })
         }
-        if (ch.pitch && ch.pitch.samples.length >= 2) {
+        if (ch.kind !== 'spectrogram' && ch.pitch && ch.pitch.samples.length >= 2) {
           const pvpad = sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
           pitchBands.push({ y: sl.y, bottom: sl.y + sl.specH, pTop: sl.y + pvpad, pBot: sl.y + pvpad + pdrawH, yMin: ch.pitch.yMin, yMax: ch.pitch.yMax })
         }
@@ -2404,14 +2446,20 @@
         if (clickEdge === 'left') {
           const sib = _findTimeSubdivSibling(bar, 'left')
           if (sib) {
+            // The boundary stops short of emptying the neighbour, and of the
+            // children either side includes.
+            const own = dragBoundsFor(bar)
+            const minStart = Math.max(sib.start + MIN_SUBDIVISION, dragBoundsFor(sib).minEnd ?? -Infinity)
             _pendingEdge = { kind: 'resizeLeft', nodeId: bar.nodeId, origStart: bar.start, origEnd: bar.end, startX: x,
-              minStart: sib.start, siblingId: sib.nodeId, siblingOrigEnd: sib.end }
+              minStart, ...(own.maxStart !== undefined ? { maxStart: own.maxStart } : {}), siblingId: sib.nodeId, siblingOrigEnd: sib.end }
           }
         } else {
           const sib = _findTimeSubdivSibling(bar, 'right')
           if (sib) {
+            const own = dragBoundsFor(bar)
+            const maxEnd = Math.min(sib.end - MIN_SUBDIVISION, dragBoundsFor(sib).maxStart ?? Infinity)
             _pendingEdge = { kind: 'resizeRight', nodeId: bar.nodeId, origStart: bar.start, origEnd: bar.end, startX: x,
-              maxEnd: sib.end, siblingId: sib.nodeId, siblingOrigStart: sib.start }
+              maxEnd, ...(own.minEnd !== undefined ? { minEnd: own.minEnd } : {}), siblingId: sib.nodeId, siblingOrigStart: sib.start }
           }
         }
       } else if (bar.nodeId !== _selectedId) {

@@ -9,11 +9,13 @@ import type { PMNode } from './utils.js'
 // Re-exported from utils.ts (its real home — frameBlockIndices there needs
 // it too, and utils can't import query without a cycle).
 import { utteranceRefOf } from './utils.js'
+import { isSaidAt } from './textlet.js'
 export { utteranceRefOf }
 
 /** Is this annotation referenced by anything besides itself — a pattern
- *  slot, a relation (mentions/realizes/etc., either endpoint), or another
- *  annotation's parentAnnId (ELAN-style child tiers)? Callers use this
+ *  slot, a relation (mentions/realizes/etc., either endpoint), another
+ *  annotation's parentAnnId (ELAN-style child tiers), or a grounding act
+ *  said there? Callers use this
  *  before deleting an annotation that's been displaced from whatever used
  *  to point at it (e.g. a pattern slot refilled with something else) — an
  *  annotation can be legitimately shared (the same textlet filling two
@@ -26,7 +28,8 @@ export function isAnnotationReferenced(store: AnnotationStore, annId: ID): boole
   return (
     store.allPatterns().some(p => p.slots.some(s => s.annotationId === annId)) ||
     store.relationsFor(annId).length > 0 ||
-    store.allAnnotations().some(a => a.id !== annId && a.features.parentAnnId === annId)
+    store.allAnnotations().some(a => a.id !== annId && a.features.parentAnnId === annId) ||
+    isSaidAt(store, annId)
   )
 }
 

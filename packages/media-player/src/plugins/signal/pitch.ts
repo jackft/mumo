@@ -2,6 +2,7 @@ import type { PitchSettings, PitchTrack } from '../../types.js'
 import { DEFAULT_PITCH_SETTINGS } from '../../types.js'
 import type { SignalPlugin, SignalRun, StreamInit, AudioSegment, SignalPost } from './SignalPlugin.js'
 import { getSampleBuffer } from './spectrogram.js'
+import { loadOrt } from '../../audioModels.js'
 
 // Rust YIN (audio-analysis-wasm SampleBuffer.compute_pitch) runs at 16 kHz. FRAME=1024 (64 ms)
 // supports down to ~50 Hz (max lag 320 < FRAME/2); HOP=256 → 16 ms frame spacing.
@@ -170,7 +171,7 @@ function createSwiftRun(init: StreamInit, post: SignalPost, assets: VadAssetsLik
   const ready = (async () => {
     if (disabled) return
     try {
-      ort = await import('onnxruntime-web')
+      ort = await loadOrt()
       ort.env.wasm.numThreads = 1
       ort.env.wasm.wasmPaths = assets!.wasmBase
       const bytes = await (await fetch(assets!.modelUrl)).arrayBuffer()

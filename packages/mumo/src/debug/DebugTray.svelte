@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackHandleDrag } from '../dom.js'
   import { onMount, onDestroy } from 'svelte'
   import type { MultiMediaPlayer, FrameStat } from '@mumo/media-player'
   import * as d3 from 'd3'
@@ -240,14 +241,10 @@
   let trayH = $state(320)
 
   function startResize(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
     const startY = e.clientY
     const startH = trayH
     function onMove(ev: PointerEvent) { trayH = Math.max(120, Math.min(800, startH - (ev.clientY - startY))) }
-    function onUp() { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp) }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
+    trackHandleDrag(e, onMove)
   }
 </script>
 

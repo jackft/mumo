@@ -3,11 +3,12 @@ import { TypedEmitter } from './events.js'
 import { TimeIntervalTree } from './interval-tree.js'
 import type {
   ID, AnnotationJSON, AnchorJSON, AnnotationFeatures,
-  TierDefJSON, VocabularyJSON, LinguisticTypeJSON,
+  TierDefJSON, VocabularyJSON, LinguisticTypeJSON, LinkDisplay,
   MetricType, PatternSchemaJSON, PatternJSON,
   PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry, EntityJSON, ArtifactJSON,
 } from './types.js'
 import { REL_MENTIONS } from './mentions.js'
+import { carryKeyframes } from './video-region.js'
 export type { AnnotationFeatures }
 export type { SymbolDef }
 export type { ParticipantJSON }
@@ -15,7 +16,7 @@ export type { EntityJSON }
 export type { ArtifactJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
-import { GROUNDING_ACT_TYPE, groundingActFields } from './symbolic.js'
+import { FEATURE_SAID, GROUNDING_ACT_TYPE, groundingActFields } from './symbolic.js'
 import type { TokenizeOpts } from './tokenize.js'
 export type { TokenizeOpts }
 import type { PMNode } from './utils.js'
@@ -39,8 +40,34 @@ export interface Relation {
 export type TierConstraint = 'time_subdivision' | 'included_in' | 'symbolic_association' | 'symbolic_subdivision'
 
 export interface ConstraintViolation {
-  kind: 'out_of_parent' | 'sibling_overlap' | 'symbolic_no_time'
+  kind: 'out_of_parent' | 'sibling_overlap' | 'symbolic_no_time' | 'one_per_parent'
   message: string
+}
+
+/** Thrown when an annotation cannot be added because a rule of its tier
+ *  leaves no place for it (see AnnotationStore.placeAnnotation). */
+export class ConstraintError extends Error {
+  readonly violation: ConstraintViolation
+  constructor(violation: ConstraintViolation) {
+    super(violation.message)
+    this.name = 'ConstraintError'
+    this.violation = violation
+  }
+}
+
+/** Times this close are the same time: an edge shared by two annotations
+ *  does not make them overlap. */
+const SAME_TIME = 1e-6
+
+/** Whether two spans on a tier overlap. An instant (start = end) overlaps a
+ *  span it falls inside, and another instant at the same time. */
+function spansOverlap(start: number, end: number, otherStart: number, otherEnd: number): boolean {
+  const instant = end - start < SAME_TIME
+  const otherInstant = otherEnd - otherStart < SAME_TIME
+  if (instant && otherInstant) return Math.abs(start - otherStart) < SAME_TIME
+  if (instant) return start > otherStart + SAME_TIME && start < otherEnd - SAME_TIME
+  if (otherInstant) return otherStart > start + SAME_TIME && otherStart < end - SAME_TIME
+  return start < otherEnd - SAME_TIME && end > otherStart + SAME_TIME
 }
 
 export interface TierDef {
@@ -57,6 +84,8 @@ export interface TierDef {
   inlineGloss?: boolean
   /** If set, tier lane renders as a track visualization backed by this track. */
   trackRef?: { trackSetId: ID; trackId: ID }
+  /** If set, the tier is tied to one video (a video-region mediaKey): its boxes are drawn there only. */
+  videoKey?: string
 }
 
 export const DEFAULT_LT_ID = 'default-lt'
@@ -80,6 +109,9 @@ export interface VocabEntry {
   langRef?: string
   /** Optional short glyph (1–2 chars) shown in the gutter for pattern members. */
   abbrev?: string
+  /** Optional picture for the value (`data:image/…`), drawn where the value
+   *  is shown over transcript text. */
+  symbol?: string
 }
 
 export interface ControlledVocabulary {
@@ -87,6 +119,8 @@ export interface ControlledVocabulary {
   name: string
   entries: VocabEntry[]
   extRefUrl?: string
+  /** How its values are drawn where they are shown over transcript text. */
+  display?: LinkDisplay
 }
 
 export interface TextletCode {
@@ -339,8 +373,8 @@ function syncPluginMap(target: Y.Map<unknown>, source: Record<string, unknown>):
     }
     const existing = target.get(key)
     const child = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
-    syncPluginMap(child, value)
     if (existing !== child) target.set(key, child)
+    syncPluginMap(child, value)
   }
 }
 
@@ -392,6 +426,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   constructor(ydoc: Y.Doc = new Y.Doc()) {
     super()
     this.ydoc             = ydoc
+    // Observers run between these two; a write made inside one starts a
+    // transaction of its own, reported after this one has finished.
+    ydoc.on('beforeObserverCalls', (tr: Y.Transaction) => { this._applyingRemote = !tr.local })
+    ydoc.on('afterTransaction', () => { this._applyingRemote = false })
     this.yAnnotations     = ydoc.getMap('annotations')
     this.yRelations       = ydoc.getMap('relations')
     this.yTiers           = ydoc.getMap('tiers')
@@ -830,10 +868,24 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     features: AnnotationFeatures = {},
     id: ID = newId(),
     insertAfter?: ID | null,
+    skipValidation = false,
   ): Annotation {
+    // The rules of its tier hold whoever adds it: it is fitted into the
+    // place there is (see placeAnnotation), and refused when there is none.
+    // `skipValidation` is for callers that keep the rules themselves across
+    // several writes, where one write alone may not.
+    if (!skipValidation) {
+      const placed = this.placeAnnotation(anchors, features)
+      if (!Array.isArray(placed)) throw new ConstraintError(placed)
+      anchors = placed
+    }
     const ann: Annotation = { id, type, anchors, features }
     const tierId    = features.tierId
     const parentId  = features.parentAnnId
+    this._addToTierIndex(id, tierId)
+    // The observer does this too, but only when the outermost transaction
+    // ends; callers that go on working inside one need childrenOf to be right.
+    this._addToChildIndex(id, parentId, features.tokenNodeId)
     this.ydoc.transact(() => {
       this.yAnnotations.set(id, ann)
       if (tierId) {
@@ -870,6 +922,21 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       .filter(Boolean) as Annotation[]
   }
 
+  /** Put the annotations of a tier under one parent in the given order. Any
+   *  the list holds that `ids` leaves out follow, in the order they had. */
+  setAnnotationOrder(tierId: ID, parentAnnId: ID | undefined, ids: ID[]): void {
+    const list = this._getList(tierId, parentAnnId)
+    if (!list) return
+    const current = list.toArray()
+    const wanted = new Set(ids)
+    const next = [...ids.filter(id => current.includes(id)), ...current.filter(id => !wanted.has(id))]
+    if (next.every((id, i) => id === current[i])) return
+    this.ydoc.transact(() => {
+      list.delete(0, list.length)
+      list.insert(0, next)
+    }, USER_ORIGIN)
+  }
+
   // Returns a violation if [newStart, newEnd] overlaps any sibling's time anchor.
   private _findSiblingOverlap(
     sibIds: Iterable<ID> | undefined,
@@ -885,58 +952,51 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       if (!sib || (filter && !filter(sib))) continue
       const sta = sib.anchors.find(a => a.type === 'time')
       if (!sta) continue
-      if (newStart < sta.end && newEnd > sta.start) {
-        return { kind: 'sibling_overlap', message: 'Annotation overlaps sibling' }
+      if (spansOverlap(newStart, newEnd, sta.start, sta.end)) {
+        return { kind: 'sibling_overlap', message: 'Annotations on a tier cannot overlap' }
       }
     }
     return null
   }
 
-  /** Validate proposed time bounds for an annotation against its tier constraint. O(siblings). */
+  /** Validate proposed time bounds for an annotation against the rules of its
+   *  tier: annotations on a tier never overlap, and one that has a parent
+   *  stays inside it. O(annotations on the tier). */
   validateAnnotationTimes(annId: ID, newStart: number, newEnd: number): ConstraintViolation | null {
     const ann = this.yAnnotations.get(annId)
     if (!ann) return null
+    return this._validateSpan(annId, ann.features, newStart, newEnd, true)
+  }
 
-    const tierId = ann.features.tierId
+  /** The rules for a span on a tier, for an annotation that is there
+   *  (`annId`) or about to be (null). */
+  private _validateSpan(annId: ID | null, features: AnnotationFeatures, newStart: number, newEnd: number, symbolicHasNoTime: boolean): ConstraintViolation | null {
+    const tierId = features.tierId
+    const tier = tierId ? this.yTiers.get(tierId) : undefined
+    // The annotations that mirror utterances follow the transcript, where
+    // one speaker's turns may run into each other.
+    if (!tierId || !tier || tier.isUttTier) return null
     const constraint = this.resolveTierConstraint(tierId)
-    if (!constraint) return null
 
     if (constraint === 'symbolic_association' || constraint === 'symbolic_subdivision') {
-      return { kind: 'symbolic_no_time', message: 'Symbolic tiers have no independent time bounds' }
+      return symbolicHasNoTime ? { kind: 'symbolic_no_time', message: 'Symbolic tiers have no independent time bounds' } : null
     }
 
-    const { parentAnnId: parentId, tokenNodeId } = ann.features
-
+    const { parentAnnId: parentId, tokenNodeId } = features
     if (parentId) {
-      // Standard ELAN parent-child: validate against the parent annotation's time bounds.
-      const parent = this.yAnnotations.get(parentId)
-      if (!parent) return null
-      const pta = parent.anchors.find(a => a.type === 'time')
-      if (!pta) return null
-
-      if (newStart < pta.start || newEnd > pta.end) {
+      const pta = this.yAnnotations.get(parentId)?.anchors.find(a => a.type === 'time')
+      if (pta && (newStart < pta.start - SAME_TIME || newEnd > pta.end + SAME_TIME)) {
         return { kind: 'out_of_parent', message: `Must be within parent [${pta.start}, ${pta.end}]` }
       }
-
-      if (constraint === 'time_subdivision') {
-        return this._findSiblingOverlap(this._childrenIndex.get(parentId), annId, newStart, newEnd)
-      }
     } else if (tokenNodeId) {
-      // Token-subtier annotation: validate against the parent token's time bounds.
       const tokenTime = this.yTokenTimes.get(tokenNodeId)
-      if (tokenTime && tokenTime.start != null && tokenTime.end != null) {
-        if (newStart < tokenTime.start || newEnd > tokenTime.end) {
-          return { kind: 'out_of_parent', message: `Must be within token [${tokenTime.start}, ${tokenTime.end}]` }
-        }
-
-        if (constraint === 'time_subdivision') {
-          return this._findSiblingOverlap(this._tokenChildrenIndex.get(tokenNodeId), annId, newStart, newEnd)
-        }
+      if (tokenTime && tokenTime.start != null && tokenTime.end != null
+        && (newStart < tokenTime.start - SAME_TIME || newEnd > tokenTime.end + SAME_TIME)) {
+        return { kind: 'out_of_parent', message: `Must be within token [${tokenTime.start}, ${tokenTime.end}]` }
       }
-    } else if (tierId) {
-      // No parent annotation: check if this tier's parent is a track-ref tier.
-      const tier = this.yTiers.get(tierId)
-      const parentTier = tier?.parentTierId ? this.yTiers.get(tier.parentTierId) : undefined
+    } else {
+      // No parent annotation: the tier may sit under a track, present for a while.
+      const parentTier = tier.parentTierId ? this.yTiers.get(tier.parentTierId) : undefined
       if (parentTier?.trackRef && this.trackPresenceProvider) {
         const range = this.trackPresenceProvider(parentTier.trackRef.trackSetId, parentTier.trackRef.trackId)
         if (range && (newStart < range.startSeconds || newEnd > range.endSeconds)) {
@@ -946,17 +1006,67 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
           }
         }
       }
+    }
+    return this._findSiblingOverlap(this._annsByTier.get(tierId), annId ?? '', newStart, newEnd)
+  }
 
-      if (constraint === 'time_subdivision') {
-        // Sibling overlap among all annotations on the same tier that also have no parent.
-        return this._findSiblingOverlap(
-          this._annsByTier.get(tierId), annId, newStart, newEnd,
-          sib => !sib.features.parentAnnId,
-        )
+  /**
+   * Where a new annotation with these anchors and features can go, by the
+   * rules every tier keeps: inside its parent, clear of the others on its
+   * tier, one association per parent. A span is fitted — clipped to its
+   * parent, then to the room around its middle; an instant either has its
+   * place or not. Returns the anchors to add it with, or what stands in the
+   * way. Anything not on a tier is unaffected.
+   */
+  placeAnnotation(anchors: AnchorJSON[], features: AnnotationFeatures = {}): AnchorJSON[] | ConstraintViolation {
+    const tierId = features.tierId
+    const tier = tierId ? this.yTiers.get(tierId) : undefined
+    if (!tierId || !tier || tier.isUttTier) return anchors
+    const constraint = this.resolveTierConstraint(tierId)
+    if (constraint === 'symbolic_association') {
+      const refs = ['parentAnnId', 'tokenNodeId', 'blockNodeId'] as const
+      if (refs.some(ref => features[ref])) {
+        for (const id of this._annsByTier.get(tierId) ?? []) {
+          const other = this.yAnnotations.get(id)
+          if (other && refs.every(ref => other.features[ref] === features[ref])) {
+            return { kind: 'one_per_parent', message: 'There is already an association for this parent' }
+          }
+        }
+      }
+      return anchors
+    }
+    const ta = anchors.find(a => a.type === 'time')
+    if (!ta || constraint === 'symbolic_subdivision') return anchors
+    let { start, end } = ta
+    const instant = end - start < SAME_TIME
+
+    // Inside its parent.
+    const pta = features.parentAnnId ? this.yAnnotations.get(features.parentAnnId)?.anchors.find(a => a.type === 'time') : undefined
+    const token = !features.parentAnnId && features.tokenNodeId ? this.yTokenTimes.get(features.tokenNodeId) : undefined
+    const bounds = pta ? { start: pta.start, end: pta.end }
+      : token && token.start != null && token.end != null ? { start: token.start, end: token.end } : null
+    if (bounds) {
+      start = Math.max(start, bounds.start)
+      end   = Math.min(end, bounds.end)
+      if (end < start || (!instant && end - start < SAME_TIME)) {
+        return { kind: 'out_of_parent', message: `Must be within its parent [${bounds.start}, ${bounds.end}]` }
       }
     }
-
-    return null
+    // Clear of the others on its tier: the room around its middle.
+    const mid = (start + end) / 2
+    for (const id of this._annsByTier.get(tierId) ?? []) {
+      const other = this.yAnnotations.get(id)?.anchors.find(a => a.type === 'time')
+      if (!other || !spansOverlap(start, end, other.start, other.end)) continue
+      const taken: ConstraintViolation = { kind: 'sibling_overlap', message: 'Annotations on a tier cannot overlap' }
+      if (instant || (other.start < mid && other.end > mid)) return taken
+      if (other.end <= mid) start = Math.max(start, other.end)
+      else end = Math.min(end, other.start)
+      if (end - start < SAME_TIME) return taken
+    }
+    const violation = this._validateSpan(null, features, start, end, false)
+    if (violation) return violation
+    if (start === ta.start && end === ta.end) return anchors
+    return anchors.map(a => a.type === 'time' ? { ...a, start, end } : a)
   }
 
   private _clipToParentBounds(annId: ID, start: number, end: number): { start: number; end: number } | null {
@@ -1022,7 +1132,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       }
     }
     let updated = ann
-    if (effectivePatch.anchors !== undefined) updated = { ...updated, anchors: effectivePatch.anchors }
+    // A moved annotation takes its video-box keyframes with it (video-region.ts).
+    if (effectivePatch.anchors !== undefined) updated = { ...updated, anchors: carryKeyframes(ann.anchors, effectivePatch.anchors) }
     if (effectivePatch.type !== undefined) updated = { ...updated, type: effectivePatch.type }
     if (effectivePatch.features !== undefined) {
       const merged = { ...ann.features, ...effectivePatch.features }
@@ -1040,6 +1151,11 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     const oldParent = ann.features.parentAnnId
     const newTier   = updated.features.tierId
     const newParent = updated.features.parentAnnId
+    if (oldParent !== newParent || ann.features.tokenNodeId !== updated.features.tokenNodeId) {
+      // Ahead of the observer, so childrenOf is right for the rest of this transaction.
+      this._removeFromChildIndex(id, oldParent, ann.features.tokenNodeId)
+      this._addToChildIndex(id, newParent, updated.features.tokenNodeId)
+    }
     this.ydoc.transact(() => {
       this.yAnnotations.set(id, updated)
       // Keep ordered-list membership in sync when the annotation moves to a
@@ -1195,16 +1311,25 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return parentId ? this.yAnnotations.get(parentId) : undefined
   }
 
+  private _applyingRemote = false
+
+  /** Whether the change now being reported came from another client. What
+   *  follows from a change — a child annotation under a new parent, times
+   *  settled after an edit — is written by the client that made the change
+   *  and arrives with it; a client that repeats it for a change it only
+   *  received writes it twice. */
+  get applyingRemote(): boolean { return this._applyingRemote }
+
   /** Batch multiple store mutations into a single Yjs transaction (observers fire once). */
   transact(fn: () => void): void {
     this.ydoc.transact(fn, USER_ORIGIN)
   }
 
   // --- Token Times ---
-  // A null on either side is a sentinel: the token's boundary is open and inherits
-  // the utterance edge. { start: X, end: null } = left-anchored outer token;
-  // { start: null, end: X } = right-anchored outer token. docToTimeline resolves
-  // the open side from the adjacent timed token or the utterance boundary.
+  // A null on either side is a boundary nobody has placed (an unaligned ELAN
+  // time slot, as an import may bring). In a time-subdivided lane the timeline
+  // spaces such boundaries evenly between the placed ones (tileTokens); edits
+  // made here always store both sides.
 
   setTokenTime(id: ID, start: number | null, end: number | null, origin: symbol = USER_ORIGIN): void {
     if (start != null && end != null && start > end) return
@@ -1236,7 +1361,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     }
   }
 
-  addTier(name: string, opts: { parentTierId?: ID; linguisticTypeId?: ID; constraint?: TierConstraint; participant?: string; annotator?: string; defaultLocale?: string; trackRef?: { trackSetId: ID; trackId: ID }; inlineGloss?: boolean; isUttTier?: boolean } = {}, id: ID = newId()): TierDef {
+  addTier(name: string, opts: { parentTierId?: ID; linguisticTypeId?: ID; constraint?: TierConstraint; participant?: string; annotator?: string; defaultLocale?: string; trackRef?: { trackSetId: ID; trackId: ID }; inlineGloss?: boolean; isUttTier?: boolean; videoKey?: string } = {}, id: ID = newId()): TierDef {
     const { constraint, linguisticTypeId: ltIdOpt, ...rest } = opts
     let linguisticTypeId = ltIdOpt
     if (constraint && !linguisticTypeId) {
@@ -1256,6 +1381,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     parentTierId?: ID | undefined
     participant?: string | undefined
     trackRef?: { trackSetId: ID; trackId: ID } | undefined
+    videoKey?: string | undefined
   }): void {
     const tier = this.yTiers.get(id)
     if (!tier) return
@@ -1263,6 +1389,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     if ('parentTierId' in patch && patch.parentTierId === undefined) delete next.parentTierId
     if ('participant'  in patch && patch.participant  === undefined) delete next.participant
     if ('trackRef'     in patch && patch.trackRef     === undefined) delete next.trackRef
+    if ('videoKey'     in patch && patch.videoKey     === undefined) delete next.videoKey
     this.ydoc.transact(() => { this.yTiers.set(id, next as TierDef) }, USER_ORIGIN)
   }
 
@@ -1530,8 +1657,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     }
     const existing = this.yPluginData.get(pluginId)
     const target = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
-    syncPluginMap(target, value)
+    // Into the document first: Yjs warns when a map is read before that,
+    // and syncing reads it.
     if (existing !== target) this.yPluginData.set(pluginId, target)
+    syncPluginMap(target, value)
   }
 
   // --- Relations ---
@@ -1585,7 +1714,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return vocab
   }
 
-  updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, 'name' | 'entries'>>): void {
+  updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, 'name' | 'entries' | 'display'>>): void {
     const vocab = this.yVocabularies.get(id)
     if (!vocab) return
     this.ydoc.transact(() => { this.yVocabularies.set(id, { ...vocab, ...patch }) }, USER_ORIGIN)
@@ -2207,6 +2336,14 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
         if (dep) this.acceptSuggestion(dep.id)
       }
     }
+    // An act said at a textlet that is itself still suggested: accept the
+    // textlet first, so the act never points at nothing.
+    const saidAt = s.change.type === 'annotation:add' ? s.change.annotation.features[FEATURE_SAID]
+      : s.change.type === 'annotation:update' ? s.change.patch.features?.[FEATURE_SAID] : undefined
+    if (typeof saidAt === 'string' && !this.getAnnotation(saidAt)) {
+      const dep = pendingAddFor(saidAt)
+      if (dep) this.acceptSuggestion(dep.id)
+    }
     if (s.change.type === 'pattern:fill-slot' || s.change.type === 'pattern:fill-metric') {
       const { patternId } = s.change
       if (!this.yPatterns.get(patternId)) {
@@ -2230,8 +2367,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     }
 
     this.emit('suggestion:pre-accept', s)
-    // Re-read after pre-accept: the handler may have updated the suggestion (e.g. anchor conversion).
-    const latest = this.ySuggestions.get(id) ?? s
+    // Re-read after pre-accept: the handler may have updated the suggestion
+    // (e.g. anchor conversion) — or withdrawn it, when it can no longer apply.
+    const latest = this.ySuggestions.get(id)
+    if (!latest) return
     this.ydoc.transact(() => {
       applySuggestedChange(this, latest.change)
       this.ySuggestions.delete(id)

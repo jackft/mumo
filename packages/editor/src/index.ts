@@ -8,6 +8,8 @@ export { redrawAllRepresentations, setRepresentationsVisible, isRepresentationsV
 export type {
   ResolveMention, ResolvedMention, RenderEntityWidget, RenderTermPreview,
 } from './nodeviews/RepresentationLayer.js'
+export type { ResolveTranscriptLinks, ResolvedTranscriptLink, TranscriptLinkEventDetail } from './nodeviews/TranscriptLinkLayer.js'
+export type { MarkMenuEntry, GetMarkMenuItems, SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
 export { createCalculusEditorView, selectAll } from './nodeviews/calculus-editor.js'
 export type { CalculusEditorOptions } from './nodeviews/calculus-editor.js'
 export { default as TranscriptOverlay } from './TranscriptOverlay.svelte'

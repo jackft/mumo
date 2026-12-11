@@ -113,6 +113,17 @@ function anchorToMM(anchor: AnchorJSON): Record<string, string> | null {
       ...(anchor.selector ? { '@_selector_json': JSON.stringify(anchor.selector) } : {}),
     }
   }
+  if (anchor.type === 'video-region') {
+    return { '@_type': 'video_region', '@_media_key': anchor.mediaKey, '@_keyframes_json': JSON.stringify(anchor.keyframes) }
+  }
+  if (anchor.type === 'track-segment') {
+    return {
+      '@_type': 'track_segment',
+      '@_track_set_id': anchor.trackSetId, '@_track_id': anchor.trackId,
+      '@_frame_start': String(anchor.frameStart), '@_frame_end': String(anchor.frameEnd),
+      ...(anchor.keypointIds?.length ? { '@_keypoint_ids': anchor.keypointIds.join(' ') } : {}),
+    }
+  }
   return null
 }
 
@@ -872,7 +883,8 @@ export function emitMMEAF(
       .map(ann => ({
         id: ann.id,
         feats: featureElems(ann.features, new Set(['tierId', 'eafAnnotationId'])),
-        anchors: anchorsToMM(ann.anchors.filter(anchor => anchor.type === 'artifact')),
+        // Anchors native EAF can't hold (its TIME_SLOTs carry the time anchor).
+        anchors: anchorsToMM(ann.anchors.filter(anchor => anchor.type === 'artifact' || anchor.type === 'video-region' || anchor.type === 'track-segment')),
       }))
       .filter(x => x.feats.length > 0 || x.anchors.length > 0)
     if (annFeatureElems.length > 0) {
@@ -1043,7 +1055,7 @@ export function emitMMEAF(
 
   // mm:tier_extensions
 
-  const tiersWithExt = store.allTiers().filter(t => t.trackRef || t.isUttTier)
+  const tiersWithExt = store.allTiers().filter(t => t.trackRef || t.isUttTier || t.videoKey)
   if (tiersWithExt.length > 0) {
     mumoData['mm:tier_extensions'] = {
       'mm:tier_ext': tiersWithExt.map(tier => {
@@ -1053,21 +1065,33 @@ export function emitMMEAF(
           extObj['@_track_id']     = tier.trackRef.trackId
         }
         if (tier.isUttTier) extObj['@_is_utt_tier'] = 'true'
+        if (tier.videoKey) extObj['@_video_key'] = tier.videoKey
         return extObj
       }),
     }
   }
 
-  // mm:vocab_meta — per-vocab-entry extras not expressible in EAF CV (e.g. abbrev
-  // glyphs). Keyed by CVE_ID, which already round-trips via CV_ENTRY_ML.
+  // mm:vocab_meta — extras not expressible in EAF CV: per entry (abbrev
+  // glyphs, pictures), keyed by CVE_ID, which already round-trips via
+  // CV_ENTRY_ML; and per vocabulary (how its values are drawn over the
+  // transcript), keyed by CV_ID.
   {
     const cveElems: Record<string, unknown>[] = []
+    const cvElems: Record<string, unknown>[] = []
     for (const vocab of store.allVocabularies()) {
+      if (vocab.display) cvElems.push({ '@_id': vocab.id, '@_placement': vocab.display.placement, '@_marking': vocab.display.marking })
       for (const entry of vocab.entries) {
-        if (entry.abbrev) cveElems.push({ '@_id': entry.id, '@_abbrev': entry.abbrev })
+        if (entry.abbrev || entry.symbol) cveElems.push({
+          '@_id': entry.id,
+          ...(entry.abbrev ? { '@_abbrev': entry.abbrev } : {}),
+          ...(entry.symbol ? { '@_symbol': entry.symbol } : {}),
+        })
       }
     }
-    if (cveElems.length > 0) mumoData['mm:vocab_meta'] = { 'mm:cve': cveElems }
+    if (cveElems.length > 0 || cvElems.length > 0) mumoData['mm:vocab_meta'] = {
+      ...(cveElems.length > 0 ? { 'mm:cve': cveElems } : {}),
+      ...(cvElems.length > 0 ? { 'mm:cv': cvElems } : {}),
+    }
   }
 
   // Attach mm:mumo_data and build

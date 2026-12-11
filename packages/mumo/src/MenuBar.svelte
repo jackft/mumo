@@ -2,6 +2,7 @@
   // The menubar. It draws the menus it is given (menus.ts) and runs their
   // commands (commands.ts); it knows nothing about what any of them do.
   import type { CommandRegistry } from './commands.js'
+  import { formatCombo } from './keybindings.js'
   import { HELP_MENU_ID, type Menu, type MenuEntry, type MenuItem } from './menus.js'
   import type { CollabMode, CollabStatus } from './collab.js'
 
@@ -111,8 +112,8 @@
             <div class="mb-help-row"><kbd>Space</kbd><span>Play / pause</span></div>
             <div class="mb-help-row"><kbd>Ctrl+Space</kbd><span>Play / pause (works while editing)</span></div>
             <div class="mb-help-row"><kbd>Ctrl+Shift+Space</kbd><span>Loop current utterance / stop loop play</span></div>
-            <div class="mb-help-row"><kbd>Alt+→</kbd><span>Next utterance</span></div>
-            <div class="mb-help-row"><kbd>Alt+←</kbd><span>Restart current utterance (tap twice for previous)</span></div>
+            <div class="mb-help-row"><kbd>{formatCombo('alt+arrowright')}</kbd><span>Next utterance</span></div>
+            <div class="mb-help-row"><kbd>{formatCombo('alt+arrowleft')}</kbd><span>Restart current utterance (tap twice for previous)</span></div>
             <div class="mb-help-row"><kbd>L</kbd><span>Play</span></div>
             <div class="mb-help-row"><kbd>K</kbd><span>Pause</span></div>
             <div class="mb-help-row"><kbd>J</kbd><span>Pause &amp; skip back 2s</span></div>

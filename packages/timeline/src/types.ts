@@ -114,8 +114,9 @@ export interface SignalChannel {
   imageTimeEnd?: number              // seconds; defaults to document end
   /** Time offset in seconds — shifts the entire channel (waveform + spectrogram) forward in the timeline */
   timeOffset?: number
-  // 'waveform': optional pitch contour drawn over the lane (per channel). times are in the
-  // channel's own timebase (timeOffset applies); NaN value = unvoiced gap (pen lifts).
+  // 'spectrogram' / 'waveform': optional pitch contour drawn over the lane (per channel). times are
+  // in the channel's own timebase (timeOffset applies); NaN value = unvoiced gap (pen lifts). On a
+  // spectrogram it's plotted in the lane's Hz window (yMin/yMax ignored); on a waveform, over [yMin, yMax].
   pitch?: { samples: Array<[number, number]>; yMin: number; yMax: number }
   // 'waveform': draw only the pitch overlay, not the waveform bars (lane hidden but pitch on)
   pitchOnly?: boolean

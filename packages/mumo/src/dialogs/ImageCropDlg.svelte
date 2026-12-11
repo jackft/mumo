@@ -247,7 +247,7 @@
     flex-direction: column;
     gap: 10px;
     background: #1e1e1e;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-dialog);
     padding: 16px;
     max-width: 90vw;
     max-height: 90vh;

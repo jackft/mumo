@@ -24,6 +24,9 @@
     id: string
     title: string
     render(el: HTMLElement, atSeconds: number): void
+    /** The panel pans and zooms itself (a map): it fills its tile and gets
+     *  the pointer and the wheel untouched. */
+    interactive?: boolean
   }
 
   type Tile =
@@ -37,7 +40,15 @@
     speed           = $bindable(1),
     displayPanels   = [],
     playhead        = 0,
+    controlsOnly    = false,
+    layoutToggles   = [],
   }: {
+    /** Switches the host adds to the end of the bar, for how the pane
+     *  around the tiles is laid out (e.g. something shown beside them). */
+    layoutToggles?: Array<{ label: string; title: string; active: boolean; toggle(): void }>
+    /** Show the playback controls without the tiles — for when something
+     *  else (the artifacts) has the pane and playback goes on beneath it. */
+    controlsOnly?: boolean
     multiPlayer: MultiMediaPlayer
     showVideoInfo?: boolean
     showDecodeDebug?: boolean
@@ -320,7 +331,8 @@
   {@const tiles = allTiles()}
   {@const vt = visibleTiles()}
   {@const cols = focusedId ? 1 : gridCols(vt.length)}
-  <div class="vtl">
+  <div class="vtl" class:vtl-controls-only={controlsOnly}>
+    {#if !controlsOnly}
     <div class="vtl-tiles"
          class:vtl-grid={!focusedId && vt.length > 1}
          style:--cols={cols}>
@@ -352,12 +364,16 @@
             {@const displayZoom = displayZoomFor(tile.id)}
             <div class="vtl-display">
               <span class="vtl-display-label">{tile.panel.title}</span>
+              {#if tile.panel.interactive}
+                <div class="vtl-display-fill" use:mountDisplay={tile.panel.id}></div>
+              {:else}
               <div class="vtl-display-viewport" use:zoomPanViewport={tile.id}>
                 <div class="vtl-display-body" use:mountDisplay={tile.panel.id}
                      style:transform="translate({displayZoom.panX}px, {displayZoom.panY}px) scale({displayZoom.zoom})"
                 ></div>
               </div>
-              {#if displayZoom.zoom !== 1}
+              {/if}
+              {#if displayZoom.zoom !== 1 && !tile.panel.interactive}
                 <button class="vtl-zoom-badge" title={ZOOM_TOOLTIP} onclick={() => resetDisplayZoom(tile.id)}>
                   {Math.round(displayZoom.zoom * 100)}%
                 </button>
@@ -367,6 +383,7 @@
         </div>
       {/each}
     </div>
+    {/if}
 
     <div class="mpv-controls">
       <!-- Core transport (ELAN-style) -->
@@ -458,7 +475,7 @@
       {/if}
 
       <!-- Focus/tile toggle (only when multiple tiles — video or display) -->
-      {#if tiles.length > 1}
+      {#if tiles.length > 1 && !controlsOnly}
         <div class="mc-sep"></div>
         {#if focusedId}
           <button class="mc-btn" title="Show all views tiled" onclick={() => focusedId = null}>⊞</button>
@@ -473,12 +490,19 @@
           </button>
         {/each}
       {/if}
+      {#if layoutToggles.length > 0}
+        <div class="mc-sep"></div>
+        {#each layoutToggles as item (item.label)}
+          <button class="mc-btn" class:mc-active={item.active} aria-pressed={item.active} title={item.title} onclick={item.toggle}>{item.label}</button>
+        {/each}
+      {/if}
     </div>
   </div>
 {/if}
 
 <style>
   .vtl { display: flex; flex-direction: column; min-width: 0; flex: 1; min-height: 0; }
+  .vtl.vtl-controls-only { flex: none; }
   .vtl-tiles { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .vtl-grid {
     display: grid;
@@ -588,6 +612,8 @@
     display: flex; align-items: flex-start; justify-content: flex-start;
     overflow: hidden;
   }
+  /* A panel that pans and zooms itself: the whole tile is its own. */
+  .vtl-display-fill { flex: 1; min-height: 0; position: relative; isolation: isolate; }
   .vtl-display-body {
     padding: 10px 12px;
     display: flex; align-items: flex-start; justify-content: flex-start;

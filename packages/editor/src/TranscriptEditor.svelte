@@ -39,7 +39,7 @@
   import { buildSelectionSpacerPlugin, setSelectionMarkSpacers as _setSelectionMarkSpacers } from './plugins/selection-spacer.js'
   import { setUttTiersVisible } from './utt-tier.js'
   import { UtteranceNodeView } from './nodeviews/UtteranceNodeView.js'
-  import type { SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
+  import type { GetMarkMenuItems, SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
   import { ImageNodeView } from './nodeviews/ImageNodeView.js'
   import { VisualizationNodeView } from './nodeviews/VisualizationNodeView.js'
   import { buildAnchorPlugin, buildAnchorAlignmentPlugin } from './plugins/anchor.js'
@@ -47,6 +47,7 @@
   import { buildSpectInputRulePlugin } from './commands/viz-commands.js'
   import type { GetIntonation } from './nodeviews/ProsodyLayer.js'
   import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './nodeviews/RepresentationLayer.js'
+  import type { ResolveTranscriptLinks } from './nodeviews/TranscriptLinkLayer.js'
   import { buildSymbolInputRulePlugin } from './plugins/symbol-input.js'
   import type { SymbolDef } from '@mumo/core'
   import type { VizContextMenuCallback } from './nodeviews/VisualizationNodeView.js'
@@ -72,12 +73,15 @@
     getIntonation?: GetIntonation
     getAudioChannels?: () => Array<{ index: number; label: string }>
     getParticipantChannel?: (participant: string) => number | null
-    onLinkEntity?: (clientX: number, clientY: number) => void
     resolveMention?: ResolveMention
     renderEntityWidget?: RenderEntityWidget
     /** Entries added to the menu for a selected span (see SelectionMenuEntry). */
     selectionMenuItems?: SelectionMenuEntry[]
+    /** The menu for a right-click on marked text, with nothing selected (see MarkMenuEntry). */
+    markMenuItems?: GetMarkMenuItems
     renderTermPreview?: RenderTermPreview
+    /** The timeline annotations linked to a mark's text, drawn above it (see TranscriptLinkLayer). */
+    resolveTranscriptLinks?: ResolveTranscriptLinks
     editable?: boolean
     tokenClickMode?: boolean
     ontokenclick?: (token: TokenRecord) => void
@@ -122,11 +126,12 @@
     getIntonation,
     getAudioChannels,
     getParticipantChannel,
-    onLinkEntity,
     resolveMention,
     renderEntityWidget,
     selectionMenuItems = [],
+    markMenuItems,
     renderTermPreview,
+    resolveTranscriptLinks,
     editable = true,
     tokenClickMode = false,
     ontokenclick,
@@ -497,7 +502,7 @@
       },
       nodeViews: {
         utterance: (node, editorView, getPos) =>
-          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, onLinkEntity, resolveMention, renderEntityWidget, () => selectionMenuItems, renderTermPreview),
+          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, resolveMention, renderEntityWidget, () => selectionMenuItems, renderTermPreview, resolveTranscriptLinks, (markIds, at) => markMenuItems?.(markIds, at) ?? []),
         visualization: (node, editorView, getPos) =>
           new VisualizationNodeView(node, editorView, getPos, onSeek, onVizContextMenu),
         image: (node, editorView, getPos) =>
@@ -1450,6 +1455,37 @@
     color: var(--color-primary);
   }
 
+  :global(.utt-ctx-item:disabled) {
+    color: var(--color-text-muted);
+    cursor: default;
+    background: none;
+  }
+
+  /* An entry with something at its right: a shortcut, or what a click does. */
+  :global(.utt-ctx-row) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+  }
+
+  :global(.utt-ctx-detail) {
+    font-size: 0.72rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
+  /* The words a textlet covers, as its menu's caption. */
+  :global(.utt-ctx-quote) {
+    text-transform: none;
+    letter-spacing: 0;
+    font-style: italic;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   :global(.utt-ctx-new) {
     color: var(--color-text-muted);
     font-style: italic;
@@ -1593,6 +1629,75 @@
     stroke-linejoin: round;
     stroke-linecap: round;
   }
+
+  /* Linked timeline annotations: pictures or values above or below the
+     stretch of text they are linked to, in rows
+     (see TranscriptLinkLayer.ts; --tlink-row-h is its ROW_H). As for mentions
+     and intonation, extra leading makes room around every line and padding
+     beyond the first and last; here the amount follows the number of rows.
+     Leading is split above and below a line, so it follows whichever side
+     needs more, and is more than one row's height. */
+  :global(.utt--tlink-has-content) {
+    --tlink-row-h: 20px;
+    --tlink-brace-h: 5px;
+    --tlink-h: calc(var(--tlink-rows, 0) * var(--tlink-row-h));
+    --tlink-below-h: calc(var(--tlink-rows-below, 0) * var(--tlink-row-h));
+    padding-top: var(--tlink-h);
+    padding-bottom: var(--tlink-below-h);
+  }
+  :global(.utt--tlink-has-content .utt-content) {
+    line-height: calc(1.5em + max(var(--tlink-h), var(--tlink-below-h)) * 1.5);
+  }
+  :global(.utt--tlink-has-content.utt--mentions-has-content) {
+    padding-top: calc(20px + var(--tlink-h));
+  }
+  :global(.utt--tlink-has-content.utt--mentions-has-content .utt-content) {
+    line-height: calc(1.5em + max(1.1em + var(--tlink-h) * 1.5, var(--tlink-below-h) * 1.5));
+  }
+  :global(.utt-tlink-overlay) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+  :global(.utt-tlink) {
+    --tlink-line: var(--color-border-strong);
+    position: absolute;
+    height: var(--tlink-row-h);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    pointer-events: auto;
+    cursor: pointer;
+    font-family: system-ui, sans-serif;
+    font-size: 10.5px;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+  }
+  /* Above: the row hangs from its bottom edge, the text side. Below: it
+     starts at its top edge, and everything in it is mirrored. */
+  :global(.utt-tlink--above) { transform: translateY(-100%); }
+  :global(.utt-tlink--below) { flex-direction: column-reverse; }
+  :global(.utt-tlink:hover) { --tlink-line: var(--color-primary); }
+  /* Its time is implausible for this text. */
+  :global(.utt-tlink-warn) { --tlink-line: var(--color-status-warn); }
+  :global(.utt-tlink-content) { display: flex; align-items: center; flex: 1; min-height: 0; }
+  :global(.utt-tlink-warn .utt-tlink-content::after) { content: '⚠'; color: var(--color-status-warn); font-size: 9px; margin-left: 2px; }
+  :global(.utt-tlink img) {
+    height: 100%;
+    max-height: calc(var(--tlink-row-h) - 3px);
+    width: auto;
+    flex-shrink: 0;
+    pointer-events: none;
+    user-select: none;
+  }
+  :global(.utt-tlink-brace) { flex-shrink: 0; overflow: visible; }
+  :global(.utt-tlink-brace path) { fill: none; stroke: var(--tlink-line); stroke-width: 1; }
+  :global(.utt-tlink--below .utt-tlink-brace) { transform: scaleY(-1); }
 
   /* Entity mentions float directly above the word they're about (a gloss
      on that one word), kept visually and structurally separate from the

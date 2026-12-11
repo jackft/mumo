@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import type { AnnotationStore, Pattern, PatternSchema, TokenStore, Annotation } from '@mumo/core'
   import type { ID } from '@mumo/core'
@@ -41,7 +40,7 @@
     onHoverNoteItem?: (type: 'pattern' | 'textlet', sourceId: string | null) => void
   } = $props()
 
-  const COLUMN_WIDTH = 20   // the bracket; position marks sit inside it
+  const COLUMN_WIDTH = 14  // the bracket; position marks sit inside it
   const COLUMN_GAP   = 3
   const GUTTER_PAD   = 10
   const MIN_GUTTER   = 80
@@ -395,7 +394,6 @@
 
   // Setup
 
-  let _ro: ResizeObserver | null = null
   // Holds the doc passed to the most recent refresh() call, so computeStripes
   // always uses the live document rather than the potentially-stale doc prop
   // (currentDoc in App.svelte is non-reactive and may lag behind in collab).
@@ -406,18 +404,24 @@
     requestAnimationFrame(computeStripes)
   }
 
-  onMount(() => {
-    if (editorPane) {
-      _ro = new ResizeObserver(() => requestAnimationFrame(computeStripes))
-      _ro.observe(editorPane)
-      editorPane.addEventListener('scroll', computeStripes)
+  // Recompute whenever the scroll container OR the transcript content changes size.
+  // The container alone is not enough: text can rewrap (and utterances move) without
+  // the container's box changing — e.g. the editor re-aligning overlaps a frame after a
+  // resize, the gutter's own width changing the text column, or fonts/images loading.
+  $effect(() => {
+    const pane = editorPane
+    if (!pane) return
+    const schedule = () => requestAnimationFrame(computeStripes)
+    const ro = new ResizeObserver(schedule)
+    ro.observe(pane)
+    const content = pane.querySelector('.transcript-editor')
+    if (content) ro.observe(content)
+    pane.addEventListener('scroll', computeStripes)
+    schedule()
+    return () => {
+      ro.disconnect()
+      pane.removeEventListener('scroll', computeStripes)
     }
-    requestAnimationFrame(computeStripes)
-  })
-
-  onDestroy(() => {
-    _ro?.disconnect()
-    editorPane?.removeEventListener('scroll', computeStripes)
   })
 
   const patternFillMode = $derived(slotFillMode != null)

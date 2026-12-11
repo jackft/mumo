@@ -10,22 +10,20 @@
 //    the safety rule in @mumo/plugin-host's userPlugins.ts).
 
 import { UserPluginManager, pluginUrlForPath, importFromSource } from '@mumo/plugin-host'
-import type { UserPluginStatus, UserPluginEntry, PluginHost } from '@mumo/plugin-host'
-import type { PluginDirTrust, AppPrefsPatch } from './appPrefs.js'
+import type { UserPluginStatus, UserPluginEntry } from '@mumo/plugin-host'
+import { saveAppPrefs } from './appPrefs.js'
+import type { PluginDirTrust } from './appPrefs.js'
 import { askConfirm } from './ask.svelte.js'
 import type { Session } from './session.svelte.js'
 
 export interface UserPluginsDeps {
-  readonly pluginHost: PluginHost
-  /** Write part of the app's preferences. */
-  readonly savePrefs: (patch: AppPrefsPatch) => Promise<void>
   /** A plugin loaded, failed or was removed. */
   readonly onStatusChange: () => void
 }
 
 export function createUserPlugins(session: Session, app: UserPluginsDeps) {
   const { desktop } = session
-  const { pluginHost } = app
+  const { pluginHost } = session
 
   const PLUGIN_SRC_KEY = (key: string) => `mumolia:plugin-src:${key}`
   let dialogOpen = $state(false)
@@ -62,7 +60,7 @@ export function createUserPlugins(session: Session, app: UserPluginsDeps) {
       if (!src) return Promise.reject(new Error('stored plugin source missing — Remove the plugin and add it again'))
       return importFromSource(src)
     },
-    persist: (entries) => app.savePrefs({ plugins: entries }),
+    persist: (entries) => saveAppPrefs(session.desktop, { plugins: entries }),
     onStatusChange: (s) => { statuses = s; app.onStatusChange() },
   })
 
@@ -127,7 +125,7 @@ export function createUserPlugins(session: Session, app: UserPluginsDeps) {
       )
       decision = ok ? 'always' : 'never'
       _trustedPluginDirs = { ..._trustedPluginDirs, [dir]: { decision, files } }
-      void app.savePrefs({ trustedPluginDirs: _trustedPluginDirs })
+      void saveAppPrefs(session.desktop, { trustedPluginDirs: _trustedPluginDirs })
     }
     if (decision !== 'always') { await manager.syncEnv([]); return }
     await api.pluginsAllowEnv(found.map(f => f.path))
@@ -139,7 +137,7 @@ export function createUserPlugins(session: Session, app: UserPluginsDeps) {
   function revokeDirTrust(dir: string): void {
     const { [dir]: _dropped, ...rest } = _trustedPluginDirs
     _trustedPluginDirs = rest
-    void app.savePrefs({ trustedPluginDirs: _trustedPluginDirs })
+    void saveAppPrefs(session.desktop, { trustedPluginDirs: _trustedPluginDirs })
     void manager.syncEnv([])
   }
 

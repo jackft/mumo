@@ -110,6 +110,14 @@ export function annAnchoringByAnnId(doc: PMNode, store: StoreReader, view: Ancho
       })
     }
   }
+  // An act is where what it was said at is: the textlet over the words, or
+  // an utterance / token record.
+  for (const act of annotations) {
+    if (act.type !== GROUNDING_ACT_TYPE) continue
+    const said = groundingActFields(act.features).said
+    const at = said ? result.get(said) : undefined
+    if (at) result.set(act.id, at)
+  }
   anchorPropositionsByFirstGrounding(store, annotations, result)
   return result
 }

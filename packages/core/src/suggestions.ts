@@ -1,3 +1,4 @@
+import { ConstraintError } from './store.js'
 import type { AnnotationStore, SuggestedChange, TextletCode } from './store.js'
 
 /**
@@ -10,7 +11,9 @@ export function applySuggestedChange(store: AnnotationStore, change: SuggestedCh
   case 'textlet:add':
   case 'annotation:add': {
       const a = change.annotation
-      store.addAnnotation(a.type, a.anchors, a.features, a.id)
+      // By now there may be no place left for it; then it is not added.
+      try { store.addAnnotation(a.type, a.anchors, a.features, a.id) }
+      catch (error) { if (!(error instanceof ConstraintError)) throw error }
       break
     }
   case 'textlet:delete':

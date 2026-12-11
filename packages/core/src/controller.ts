@@ -12,6 +12,8 @@ export interface ControllerMeta {
   newIds: ReadonlySet<ID>
   shrunkBlocks: ReadonlySet<ID>
   removedIds: ReadonlySet<ID>
+  /** Utterances the change removed from the document. */
+  removedBlocks?: ReadonlySet<ID>
 }
 
 const EMPTY_META: ControllerMeta = { newIds: new Set<ID>(), shrunkBlocks: new Set<ID>(), removedIds: new Set<ID>() }
@@ -220,7 +222,7 @@ export function createUttSyncPlugin(store: AnnotationStore, yjsSyncKey?: PluginK
           const existing = store.getAnnotation(id)
           if (!existing) {
             const tier = _ensureUttTier(store, node.attrs.participant as string, node.attrs.tierId as string | null)
-            store.addAnnotation('', anchors, { tierId: tier.id }, id)
+            store.addAnnotation('', anchors, { tierId: tier.id }, id, undefined, true)
           } else {
             const oldNode = oldUtts.get(id)
             if (oldNode &&

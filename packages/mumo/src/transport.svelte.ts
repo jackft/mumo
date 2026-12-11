@@ -67,6 +67,31 @@ export function createTransport(session: Session, app: TransportDeps) {
     return true
   }
 
+  /** Loop the timeline's selection, or else the selected bar; or stop looping. */
+  function toggleLoop() {
+    if (session.loopRegion) {
+      session.loopRegion = null
+      session.timeline?.setLoopRegion(null)
+      multiPlayer.setLoop(null)
+      return
+    }
+    // Prefer active timeline drag selection, then selected bar
+    if (session.timelineSelection) {
+      session.loopRegion = { ...session.timelineSelection }
+    } else if (session.selectedId) {
+      const bar = session.timelineData.bars.find(b => b.nodeId === session.selectedId)
+      if (bar && bar.start != null && bar.end != null) {
+        session.loopRegion = { start: bar.start, end: bar.end }
+      }
+    }
+    session.timeline?.setLoopRegion(session.loopRegion)
+    multiPlayer.setLoop(session.loopRegion)
+    if (session.loopRegion) {
+      multiPlayer.seek(session.loopRegion.start)
+      multiPlayer.play()
+    }
+  }
+
   function playNextUtt(): boolean {
     const utts = _timedUtts()
     if (utts.length === 0) return false
@@ -118,6 +143,7 @@ export function createTransport(session: Session, app: TransportDeps) {
     togglePlay,
     skip,
     toggleLoopPlay,
+    toggleLoop,
     playNextUtt,
     playCurrentOrPrevUtt,
     stepSpeedUp,

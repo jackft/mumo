@@ -15,7 +15,7 @@
 import type { AnnotationJSON, AnnotationStore, EntityJSON, EventSchema, ID, OwnerRule, PMNode, UnmetPluginUses, WriteMode } from '@mumo/core'
 import { marksFreedByRemoving, readOnlyStore, recordPluginUse, unmetPluginUses, writeAnnotationAdd, writeAnnotationRemove, writeAnnotationUpdate, writeEntityAdd, writeEntityRemove, writeEntityUpdate, writeModeFor, writeRelationAdd, writeRelationRemove } from '@mumo/core'
 import type {
-  MumoPlugin, PluginContext, Unsub, TimeApi, WriteApi,
+  MumoPlugin, PluginContext, Unsub, TimeApi, WriteApi, MediaApi,
   StateLane, DisplayPanel, Command, Diagnostic,
   TranscriptPick, PickRequest, SelectionMenuItem, ToolPanel, TranscriptApi,
 } from '@mumo/plugin-api'
@@ -27,13 +27,16 @@ type EventSchemaProvider = (annotation: AnnotationJSON) => EventSchema | null
 type AnnotationLabel = (annotation: AnnotationJSON) => string | null
 
 /** The app's side of the transcript API: everything but arming picks, which
- *  the host arbitrates itself (one armed at a time, across plugins). */
-export type TranscriptHost = Omit<TranscriptApi, 'requestPick'>
+ *  the host arbitrates itself (one armed at a time, across plugins) — and
+ *  taking a mark out of the transcript, which the host does when a plugin's
+ *  removal leaves a mark with nothing on it. */
+export type TranscriptHost = Omit<TranscriptApi, 'requestPick'> & { removeMark(markId: ID): void }
 
 /** What a host without a transcript (tests, headless use) offers plugins. */
 const NO_TRANSCRIPT: TranscriptHost = {
   doc: () => null,
-  anchorText: () => null,
+  linkTextlet: () => null,
+  linkTextletOnMark: () => null,
   textAt: () => null,
   removeMark: () => {},
   speakerOf: () => null,
@@ -51,7 +54,12 @@ export interface HostedToolPanel {
   mount(el: HTMLElement): Unsub
 }
 
+/** What a host without media (tests, headless use) offers plugins. */
+const NO_MEDIA: MediaApi = { list: () => [], onChange: () => () => {} }
+
 export interface PluginHostOptions {
+  /** The document's linked media, for `ctx.media`. Omitted = none. */
+  media?: MediaApi
   /** The app's transcript, for `ctx.transcript`. Omitted = none (headless). */
   transcript?: TranscriptHost
   /** The document's editing mode, read at each write: in suggest mode
@@ -146,6 +154,7 @@ export class PluginHost {
   private serviceUses: ServiceUse[] = []
   private writeMode: () => WriteMode
   private transcript: TranscriptHost
+  private media: MediaApi
   private pick: { pluginId: string; request: PickRequest } | null = null
   private showToolPanelListeners: Array<(key: string) => void> = []
   private reportError: (pluginId: string, what: string, error: unknown) => void
@@ -175,6 +184,7 @@ export class PluginHost {
     this.timeApi = timeApi
     this.writeMode = options.writeMode ?? (() => ({ suggest: false }))
     this.transcript = options.transcript ?? NO_TRANSCRIPT
+    this.media = options.media ?? NO_MEDIA
     const wake = () => { this.storeDirty = true; this.queueWake() }
     for (const ev of WAKE_EVENTS) {
       // TypedEmitter is typed per-event; the payloads are irrelevant here.
@@ -555,6 +565,10 @@ export class PluginHost {
         },
       },
       time: this.timeApi,
+      media: {
+        list: () => this.media.list(),
+        onChange: cb => track(this.media.onChange(() => { this.guard(pluginId, 'media change listener', cb, undefined) })),
+      },
       transcript: {
         ...this.transcript,
         requestPick: (request) => {

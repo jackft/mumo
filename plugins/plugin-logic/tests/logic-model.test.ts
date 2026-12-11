@@ -333,12 +333,8 @@ describe('buildLogicModel', () => {
 })
 
 describe('describeGroundingPolicy', () => {
-  it('says what the measure is, and warns when it cannot be met', () => {
-    expect(describeGroundingPolicy({ quorum: 2 }, 3)).toEqual({
-      text: 'In common ground: held by at least 2 of 3 participants, with no one in trouble and no one rejecting it.',
-      warning: null,
-    })
-    expect(describeGroundingPolicy({ quorum: 'all' }, 3).text).toContain('all 3 participants')
+  it('warns when the measure cannot be met', () => {
+    expect(describeGroundingPolicy({ quorum: 2 }, 3)).toEqual({ warning: null })
     expect(describeGroundingPolicy({ quorum: 4 }, 3).warning).toBe('This needs 4 participants and the document has 3: nothing can reach common ground.')
     // 'all' never means fewer than two
     expect(describeGroundingPolicy({ quorum: 'all' }, 1).warning).toContain('needs 2 participants')

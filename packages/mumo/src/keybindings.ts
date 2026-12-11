@@ -20,6 +20,9 @@ export type ActionId =
   | 'cycle_snap'
   | 'create_textlet'
   | 'link_entity'
+  | 'toggle_box_draw'
+  | 'remove_box_keyframe'
+  | 'extend_box_here'
   | 'mode_edit'
   | 'mode_annotate'
   | 'save'
@@ -62,6 +65,9 @@ export const ACTION_DEFS: ActionDef[] = [
   // Annotation
   { id: 'create_textlet',    label: 'Create textlet from selection',      group: 'Annotation', defaultBinding: 'alt+a' },
   { id: 'link_entity',       label: 'Link selection to entity',           group: 'Annotation', defaultBinding: 'alt+e' },
+  { id: 'toggle_box_draw',   label: 'Draw boxes on the video',            group: 'Annotation', defaultBinding: 'b' },
+  { id: 'remove_box_keyframe', label: 'Remove box keyframe at this frame', group: 'Annotation', defaultBinding: 'shift+b' },
+  { id: 'extend_box_here',   label: 'Extend selected box to this frame',  group: 'Annotation', defaultBinding: 'x' },
   { id: 'mode_edit',         label: 'Switch to edit mode',                group: 'Annotation', defaultBinding: 'e' },
   { id: 'mode_annotate',     label: 'Switch to annotate mode',            group: 'Annotation', defaultBinding: '' },
   // Timeline
@@ -107,11 +113,19 @@ const KEY_LABELS: Record<string, string> = {
   '\\':          '\\',
 }
 
-export function formatCombo(combo: string): string {
+/** Whether this is a Mac, where the Alt key is Option (⌥): it is written
+ *  differently, and held with a letter it types another character. */
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+/** A combo as the user reads it: "Alt+A" — on a Mac "⌥A", in the order and
+ *  with the signs a Mac's own menus use. */
+export function formatCombo(combo: string, mac: boolean = IS_MAC): string {
   if (!combo) return '—'
   const parts: string[] = []
   let rest = combo
-  const modLabels: Record<string, string> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: '⌘' }
+  const modLabels: Record<string, string> = mac
+    ? { ctrl: '⌃', alt: '⌥', shift: '⇧', meta: '⌘' }
+    : { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: '⌘' }
   for (const mod of ['ctrl', 'alt', 'shift', 'meta']) {
     if (rest.startsWith(mod + '+')) {
       parts.push(modLabels[mod] ?? mod)
@@ -119,16 +133,37 @@ export function formatCombo(combo: string): string {
     }
   }
   parts.push(KEY_LABELS[rest] ?? rest.toUpperCase())
-  return parts.join('+')
+  return parts.join(mac ? '' : '+')
 }
 
-export function normalizeKeyEvent(e: KeyboardEvent): string {
+/** Keys whose character Option changes on a Mac, by where they are on the
+ *  keyboard (KeyboardEvent.code). */
+const CODE_KEYS: Record<string, string> = {
+  Slash: '/', Backslash: '\\', Minus: '-', Equal: '=', Comma: ',', Period: '.', Semicolon: ';',
+  Quote: "'", BracketLeft: '[', BracketRight: ']', Backquote: '`', Space: ' ',
+}
+
+/** The key a key press is for, in lower case. On a Mac, Option held with a
+ *  key types another character (Option+A is "å", Option+E starts an
+ *  accent), so there the key is read from where it is on the keyboard:
+ *  Option+A is "a", as Alt+A is everywhere else. */
+export function eventKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'altKey'>, mac: boolean = IS_MAC): string {
+  if (mac && e.altKey) {
+    const letter = /^(?:Key([A-Z])|Digit(\d))$/.exec(e.code)
+    if (letter) return (letter[1] ?? letter[2]!).toLowerCase()
+    const other = CODE_KEYS[e.code]
+    if (other !== undefined) return other
+  }
+  return e.key.toLowerCase()
+}
+
+export function normalizeKeyEvent(e: KeyboardEvent, mac: boolean = IS_MAC): string {
   const parts: string[] = []
   if (e.ctrlKey)  parts.push('ctrl')
   if (e.altKey)   parts.push('alt')
   if (e.shiftKey) parts.push('shift')
   if (e.metaKey)  parts.push('meta')
-  const key = e.key.toLowerCase()
+  const key = eventKey(e, mac)
   if (['control', 'alt', 'shift', 'meta'].includes(key)) return ''
   parts.push(key)
   return parts.join('+')

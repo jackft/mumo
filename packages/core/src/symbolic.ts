@@ -91,8 +91,13 @@ export interface EventSchema {
  *   features.act          the act kind above (absent: an older document —
  *                         read from features.stance, see below)
  *   features.evidence     action annotation ids: what was DONE (optional)
+ *   features.said         where it was SAID: the id of the textlet over the
+ *                         words (see textlet.ts), or of a record of the
+ *                         utterance or the word when it is said of one of
+ *                         those as a whole
  *   features.replaces     on introduce/acknowledge: the proposition it supersedes
- *   anchors               where it was SAID (mark / utterance / time)
+ *   anchors               a time of its own, if it has one (older documents:
+ *                         also where it was said, as a mark / utterance)
  *
  * Ids in features may dangle after a deletion; readers ignore the dangling
  * ones. Everything else — said vs. done, who derived the proposition,
@@ -105,6 +110,7 @@ export const FEATURE_ACT = 'act'
 /** Older documents' holds/disputes field; read (as acknowledge/reject), never written. */
 export const FEATURE_STANCE = 'stance'
 export const FEATURE_EVIDENCE = 'evidence'
+export const FEATURE_SAID = 'said'
 export const FEATURE_REPLACES = 'replaces'
 export const GROUNDING_ACT_KINDS = ['introduce', 'acknowledge', 'trouble', 'reject'] as const
 export type GroundingActKind = typeof GROUNDING_ACT_KINDS[number]
@@ -128,6 +134,8 @@ export interface GroundingActFields {
   act: GroundingActKind | null
   stance: GroundingStance
   evidence: ID[]
+  /** What it was said at: a textlet, or a record of an utterance or a word. */
+  said: ID | null
   replaces: ID | null
 }
 export function groundingActFields(features: Record<string, unknown>): GroundingActFields {
@@ -143,6 +151,7 @@ export function groundingActFields(features: Record<string, unknown>): Grounding
     participant: id(features[FEATURE_PARTICIPANT]),
     act,
     stance: stanceOfAct(act),
+    said: id(features[FEATURE_SAID]),
     evidence: Array.isArray(rawEvidence) ? [...new Set(rawEvidence.filter((x): x is ID => typeof x === 'string' && x !== ''))] : [],
     // Only a positive act supersedes anything, and never the very
     // proposition it is about.
