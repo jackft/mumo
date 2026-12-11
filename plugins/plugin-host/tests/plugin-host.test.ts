@@ -14,7 +14,7 @@ const fakeTime: TimeApi = { now: () => 0, seek: () => {}, onTick: () => () => {}
 
 function makePressPlugin(): MumoPlugin & { wakes: number } {
   const self = {
-    id: 'mini-machine', apiVersion: 3,
+    id: 'mini-machine', apiVersion: 1,
     wakes: 0,
     activate(ctx: PluginContext) {
       const lane = (): StateLane[] => {
@@ -108,7 +108,7 @@ describe('PluginHost', () => {
   it('config.onChange fires when pluginData is written (e.g. by a collaborator)', async () => {
     let configChanges = 0
     host.use({
-      id: 'watcher', apiVersion: 3,
+      id: 'watcher', apiVersion: 1,
       activate(ctx) { ctx.config.onChange(() => configChanges++) },
     })
     store.setPluginData('watcher', { v: 2 })
@@ -122,7 +122,7 @@ describe('PluginHost', () => {
 
   it('a config write wakes onStoreChange too — one subscription covers everything', async () => {
     let wakes = 0
-    host.use({ id: 'p', apiVersion: 3, activate(ctx) { ctx.onStoreChange(() => wakes++) } })
+    host.use({ id: 'p', apiVersion: 1, activate(ctx) { ctx.onStoreChange(() => wakes++) } })
     store.setPluginData('p', { v: 1 })
     await flush()
     expect(wakes).toBe(1)
@@ -131,7 +131,7 @@ describe('PluginHost', () => {
   it("a panel's `when` gates its presence declaratively — no register/unregister toggling", () => {
     let on = false
     host.use({
-      id: 'p', apiVersion: 3,
+      id: 'p', apiVersion: 1,
       activate(ctx) {
         ctx.ui.registerDisplayPanel({ id: 'x', title: 'X', when: () => on, render: () => {} })
       },
@@ -143,7 +143,7 @@ describe('PluginHost', () => {
 
   it('one throwing plugin is contained — other contributions still work', () => {
     host.use({
-      id: 'bad', apiVersion: 3,
+      id: 'bad', apiVersion: 1,
       activate(ctx) {
         ctx.ui.registerLaneProvider(() => { throw new Error('boom') })
         ctx.ui.registerDisplayPanel({ id: 'bad-panel', title: 'B', render: () => { throw new Error('boom') } })
@@ -159,7 +159,7 @@ describe('PluginHost', () => {
 
   it('a plugin whose activate throws is fully deactivated, not left half-registered', () => {
     host.use({
-      id: 'half', apiVersion: 3,
+      id: 'half', apiVersion: 1,
       activate(ctx) {
         ctx.ui.registerLaneProvider(() => [{ id: 'half:lane', label: 'x', segments: [] }])
         throw new Error('activation failure')
@@ -171,7 +171,7 @@ describe('PluginHost', () => {
 
   it('destroy detaches ALL store listeners — including the config listener', async () => {
     let configChanges = 0
-    host.use({ id: 'p', apiVersion: 3, activate(ctx) { ctx.config.onChange(() => configChanges++) } })
+    host.use({ id: 'p', apiVersion: 1, activate(ctx) { ctx.config.onChange(() => configChanges++) } })
     host.destroy()
     store.setPluginData('p', { v: 1 })
     await flush()
@@ -230,7 +230,7 @@ describe('PluginHost: the wider contract', () => {
     const seen: unknown[] = []
     let storeWakes = 0
     let surfaceRefreshes = 0
-    host.use({ id: 'reader', apiVersion: 3, activate(ctx) {
+    host.use({ id: 'reader', apiVersion: 1, activate(ctx) {
       ctx.onDocumentChange(doc => { seen.push(doc) })
       ctx.onStoreChange(() => { storeWakes++ })
     } })
@@ -251,8 +251,8 @@ describe('PluginHost: the wider contract', () => {
   it('a throwing document listener is contained', async () => {
     const host = new PluginHost(store, fakeTime)
     const seen: unknown[] = []
-    host.use({ id: 'bad', apiVersion: 3, activate(ctx) { ctx.onDocumentChange(() => { throw new Error('boom') }) } })
-    host.use({ id: 'good', apiVersion: 3, activate(ctx) { ctx.onDocumentChange(doc => { seen.push(doc) }) } })
+    host.use({ id: 'bad', apiVersion: 1, activate(ctx) { ctx.onDocumentChange(() => { throw new Error('boom') }) } })
+    host.use({ id: 'good', apiVersion: 1, activate(ctx) { ctx.onDocumentChange(doc => { seen.push(doc) }) } })
     const error = console.error
     console.error = () => {}
     store.emit('doc:change', docOf('x'))
@@ -264,13 +264,13 @@ describe('PluginHost: the wider contract', () => {
   it('services: use works whichever plugin activates first, and is undone when either side goes', () => {
     const host = new PluginHost(store, fakeTime)
     const log: string[] = []
-    const user = (id: string): MumoPlugin => ({ id, apiVersion: 3, activate(ctx) {
+    const user = (id: string): MumoPlugin => ({ id, apiVersion: 1, activate(ctx) {
       ctx.services.use<{ name: string }>('greeter', service => {
         log.push(`${id} got ${service.name}`)
         return () => { log.push(`${id} released ${service.name}`) }
       })
     } })
-    const provider = (id: string, name: string): MumoPlugin => ({ id, apiVersion: 3, activate(ctx) { ctx.services.provide('greeter', { name }) } })
+    const provider = (id: string, name: string): MumoPlugin => ({ id, apiVersion: 1, activate(ctx) { ctx.services.provide('greeter', { name }) } })
 
     host.use(user('early'))                       // before any provider: waits
     expect(log).toEqual([])
@@ -290,7 +290,7 @@ describe('PluginHost: the wider contract', () => {
     let suggest = false
     const host = new PluginHost(store, fakeTime, { writeMode: () => ({ suggest }) })
     let context!: PluginContext
-    host.use({ id: 'writer', apiVersion: 3, activate(ctx) { context = ctx } })
+    host.use({ id: 'writer', apiVersion: 1, activate(ctx) { context = ctx } })
 
     const live = context.write.add('press', [{ type: 'time', start: 1, end: 1 }], { button: '1' })
     expect(store.getAnnotation(live)).toMatchObject({ type: 'press', features: { button: '1' } })
@@ -317,7 +317,7 @@ describe('PluginHost: the wider contract', () => {
     const press = store.addAnnotation('press', [{ type: 'time', start: 1, end: 1 }])
     const note = store.addAnnotation('note', [])
     expect(host.eventSchemaFor(press)).toBeNull()
-    host.use({ id: 'knows-presses', apiVersion: 3, activate(ctx) {
+    host.use({ id: 'knows-presses', apiVersion: 1, activate(ctx) {
       ctx.ui.registerEventSchemaProvider(annotation => annotation.type === 'press'
         ? { name: 'press', slots: [{ name: 'button', entityType: 'button' }], values: [] } : null)
     } })

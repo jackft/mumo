@@ -131,7 +131,7 @@ export interface LogicRelationRef {
   /** Earliest explicit temporal anchor on a cited action/evidence annotation. */
   atSeconds?: number
   endSeconds?: number
-  /** True only for time-positioned evidence records, never inferred from keypad semantics. */
+  /** True only for time-positioned evidence records, never inferred from what an event means. */
   isAction?: boolean
   /** Explicit performers attached to the evidence record itself. */
   actionActors?: Array<{ id: ID; label: string; role?: string }>

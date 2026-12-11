@@ -62,7 +62,7 @@ describe('module shims', () => {
 describe('createPluginTestHost', () => {
   /** Counts 'press' annotations into a lane; a command records one at the playhead. */
   const counter: MumoPlugin = {
-    id: 'counter', apiVersion: 3,
+    id: 'counter', apiVersion: 1,
     activate(ctx) {
       let count = 0
       ctx.onStoreChange(() => { count = ctx.store.allAnnotations().filter(a => a.type === 'press').length })
@@ -93,7 +93,7 @@ describe('createPluginTestHost', () => {
   it('passes on a command\'s menu, availability and tick; one that throws counts as unavailable and off', () => {
     let on = false
     const plugin: MumoPlugin = {
-      id: 'toggles', apiVersion: 3,
+      id: 'toggles', apiVersion: 1,
       activate(ctx) {
         ctx.commands.register({ id: 'overlay', title: 'Overlay', menu: 'view', checked: () => on, enabled: () => true, run: () => { on = !on } })
         ctx.commands.register({ id: 'plain', title: 'Plain', run: () => {} })
@@ -123,7 +123,7 @@ describe('createPluginTestHost', () => {
 
   it('surfaces errors the host contains, so a broken plugin fails its test', async () => {
     const broken: MumoPlugin = {
-      id: 'broken', apiVersion: 3,
+      id: 'broken', apiVersion: 1,
       activate(ctx) {
         ctx.onStoreChange(() => { throw new Error('bad recompute') })
         ctx.commands.register({ id: 'boom', title: 'Boom', run: () => { throw new Error('bad command') } })
@@ -137,7 +137,7 @@ describe('createPluginTestHost', () => {
     const tolerant = createPluginTestHost([broken], { tolerateErrors: true })
     tolerant.runCommand('boom')
     expect(tolerant.errors).toHaveLength(1)
-    expect(() => createPluginTestHost([{ id: 'dead', apiVersion: 3, activate() { throw new Error('no start') } }]))
+    expect(() => createPluginTestHost([{ id: 'dead', apiVersion: 1, activate() { throw new Error('no start') } }]))
       .toThrow(/plugin 'dead' activate threw: no start/)
   })
 })

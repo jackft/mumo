@@ -55,7 +55,7 @@ export function gpsPlugin(options: GpsPluginOptions = {}): MumoPlugin {
     id: GPS_PLUGIN_ID,
     apiVersion: PLUGIN_API_VERSION,
     name: 'GPS tracks',
-    version: '0.1.0',
+    version: '0.0.1',
     activate(ctx: PluginContext) {
       const config = (): GpsConfig => ctx.config.get<GpsConfig>() ?? EMPTY_CONFIG
       const save = (next: GpsConfig): void => { ctx.config.set(next) }

@@ -8,8 +8,8 @@ export interface ResolvedMention { entity: EntityJSON }
  *  doesn't depend on mumo's app-level plugin code. */
 export type ResolveMention = (markId: string) => ResolvedMention | null
 
-/** Let a plugin draw its own small widget for an entity (e.g. the actual
- *  keypad key for a button entity) instead of the generic text chip. Write
+/** Let a plugin draw its own small widget for an entity (e.g. an icon
+ *  for a tracked object) instead of the generic text chip. Write
  *  into `el` and return true to claim it; return false to decline, in which
  *  case the layer falls back to a text chip. Same shape as @mumo/plugin-api's
  *  UiApi.registerEntityRenderer callback, kept local so this package

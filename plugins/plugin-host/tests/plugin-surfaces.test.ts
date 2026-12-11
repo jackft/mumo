@@ -21,7 +21,7 @@ function hostWith(activate: (ctx: PluginContext) => void, options: { suggest?: b
       ...options.transcript,
     },
   })
-  const plugin: MumoPlugin = { id: 'p', apiVersion: 3, activate }
+  const plugin: MumoPlugin = { id: 'p', apiVersion: 1, activate }
   host.use(plugin)
   return { store, host, removedMarks }
 }
@@ -60,7 +60,7 @@ describe('tool panels', () => {
     const errors: string[] = []
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime, { onPluginError: (_id, what) => errors.push(what) })
-    host.use({ id: 'p', apiVersion: 3, activate(ctx) { ctx.ui.registerToolPanel({ id: 'bad', title: 'Bad', mount() { throw new Error('no') } }) } })
+    host.use({ id: 'p', apiVersion: 1, activate(ctx) { ctx.ui.registerToolPanel({ id: 'bad', title: 'Bad', mount() { throw new Error('no') } }) } })
     expect(() => { host.toolPanels()[0]!.mount({} as HTMLElement)() }).not.toThrow()
     expect(errors).toEqual(["tool panel 'bad' mount"])
   })
@@ -182,8 +182,8 @@ describe('ownership: annotations that belong to another', () => {
     const errors: string[] = []
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime, { onPluginError: (_id, what) => errors.push(what) })
-    host.use({ id: 'bad', apiVersion: 3, activate: c => { c.write.registerOwner(() => { throw new Error('boom') }) } })
-    host.use({ id: 'good', apiVersion: 3, activate: aboutOwner })
+    host.use({ id: 'bad', apiVersion: 1, activate: c => { c.write.registerOwner(() => { throw new Error('boom') }) } })
+    host.use({ id: 'good', apiVersion: 1, activate: aboutOwner })
     const claim = store.addAnnotation('claim', [], {})
     const note = store.addAnnotation('note', [], { about: claim.id })
     expect(store.removedWith(claim.id)).toEqual([claim.id, note.id])
@@ -251,7 +251,7 @@ describe('menu entries, labels and lanes', () => {
     changes = 0
     // Three store writes and a new plugin's lanes, all in one turn: one notice.
     store.addAnnotation('a', [], {}); store.addAnnotation('b', [], {}); store.addAnnotation('c', [], {})
-    host.use({ id: 'other', apiVersion: 3, activate(c) { c.ui.registerLaneProvider(() => [{ id: 'other:x', label: 'x', segments: [] }]) } })
+    host.use({ id: 'other', apiVersion: 1, activate(c) { c.ui.registerLaneProvider(() => [{ id: 'other:x', label: 'x', segments: [] }]) } })
     await flush(); await flush()
     expect(changes).toBe(1)
     expect(ctx.ui.lanes().map(lane => lane.id)).toEqual(['other:x'])
@@ -328,7 +328,7 @@ describe('entity writes and batching', () => {
     let suggest = true
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime, { writeMode: () => ({ suggest }) })
-    host.use({ id: 't', apiVersion: 3, activate(c) { ctx = c } })
+    host.use({ id: 't', apiVersion: 1, activate(c) { ctx = c } })
     const id = ctx.write.addEntity('scheme', 'from authority')
     suggest = false
     ctx.write.updateEntity(id, { name: 'from expertise' })
@@ -361,7 +361,7 @@ describe('what belongs to a suggested annotation is suggested too', () => {
     let suggest = true
     const store = new AnnotationStore()
     const host = new PluginHost(store, fakeTime, { writeMode: () => ({ suggest }) })
-    host.use({ id: 't', apiVersion: 3, activate(c) {
+    host.use({ id: 't', apiVersion: 1, activate(c) {
       ctx = c
       c.write.registerOwner(annotation => typeof annotation.features['about'] === 'string' ? annotation.features['about'] : null)
     } })
@@ -378,7 +378,7 @@ describe('what belongs to a suggested annotation is suggested too', () => {
 })
 
 describe('a document records the plugins that wrote to it', () => {
-  const argmap = (version: string, activate: (ctx: PluginContext) => void): MumoPlugin => ({ id: 'argmap', apiVersion: 3, version, activate })
+  const argmap = (version: string, activate: (ctx: PluginContext) => void): MumoPlugin => ({ id: 'argmap', apiVersion: 1, version, activate })
   const hostFor = (store: AnnotationStore, ...plugins: MumoPlugin[]) => {
     const host = new PluginHost(store, fakeTime)
     for (const plugin of plugins) host.use(plugin)

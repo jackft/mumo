@@ -214,8 +214,8 @@
    *  changes something, so wheel still bubbles normally once a pan hits
    *  its clamp or there's nothing to pan. ctrl+drag also pans; pointer
    *  capture doesn't engage on pointerdown — only once movement exceeds a
-   *  small threshold — so a zero-movement ctrl+click (e.g. the keypad's
-   *  own multi-select toggle, panel.ts's attachSelectToggle) still reaches
+   *  small threshold — so a zero-movement ctrl+click (e.g. a display
+   *  panel's own multi-select toggle) still reaches
    *  the content underneath untouched; only a genuine drag pans. */
   function zoomPanViewport(el: HTMLElement, tileId: string) {
     let dragStart: { x: number; y: number; originPanX: number; originPanY: number } | null = null
@@ -604,9 +604,9 @@
   /* Content aligns to the TOP-LEFT, not centered: the pan model has
      transform-origin 0 0 and a pan range of [negative, 0], so at the
      default pan (0,0) the content's top-left sits at the viewport's
-     top-left. Centering would push an oversized keypad's top up out of
+     top-left. Centering would push an oversized panel's top up out of
      view with no way to pan back to it (pan clamps at 0 = still centered) —
-     the "can't scroll up to see the keypad on a short window" bug. */
+     the "can't scroll up to the top on a short window" bug. */
   .vtl-display-viewport {
     flex: 1; min-height: 0; min-width: 0;
     display: flex; align-items: flex-start; justify-content: flex-start;

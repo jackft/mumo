@@ -67,7 +67,6 @@ describe('plugin types', () => {
   it('are valid declarations, and the example plugins type-check against them', () => {
     expect(diagnosticsOf(authorProgram([
       join(EXAMPLES, 'example-plugin.js'),
-      join(EXAMPLES, 'example-keypad-machine.js'),
     ]))).toEqual([])
   })
 

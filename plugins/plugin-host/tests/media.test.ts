@@ -19,7 +19,7 @@ describe('ctx.media', () => {
     })
     let ctx!: PluginContext
     const seen: string[][] = []
-    host.use({ id: 'p', apiVersion: 3, activate: (c) => { ctx = c; c.media.onChange(() => { seen.push(c.media.list().map(m => m.key)) }) } })
+    host.use({ id: 'p', apiVersion: 1, activate: (c) => { ctx = c; c.media.onChange(() => { seen.push(c.media.list().map(m => m.key)) }) } })
     expect(ctx.media.list()).toEqual([])
 
     items = [video]
@@ -37,12 +37,12 @@ describe('ctx.media', () => {
       media: { list: () => [video], onChange: (cb) => { fire = cb; return () => {} } },
       onPluginError: (_id, what) => { errors.push(what) },
     })
-    host.use({ id: 'p', apiVersion: 3, activate: (c) => { c.media.onChange(() => { throw new Error('boom') }) } })
+    host.use({ id: 'p', apiVersion: 1, activate: (c) => { c.media.onChange(() => { throw new Error('boom') }) } })
     expect(() => { fire() }).not.toThrow()
     expect(errors).toEqual(['media change listener'])
 
     let ctx!: PluginContext
-    new PluginHost(new AnnotationStore(), fakeTime).use({ id: 'q', apiVersion: 3, activate: (c) => { ctx = c } })
+    new PluginHost(new AnnotationStore(), fakeTime).use({ id: 'q', apiVersion: 1, activate: (c) => { ctx = c } })
     expect(ctx.media.list()).toEqual([])
   })
 })

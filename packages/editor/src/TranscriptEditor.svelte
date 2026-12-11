@@ -1745,7 +1745,7 @@
   :global(.utt-mention-badge.grounded) {
     font-weight: 600;
   }
-  /* A plugin claimed this entity chip (e.g. drew an actual mini keypad key)
+  /* A plugin claimed this entity chip (e.g. drew its own icon)
      — drop the generic chip chrome so its own widget styling shows cleanly;
      the label moves to the title tooltip instead of visible text. */
   :global(.utt-mention-badge.utt-representation-chip--widget) {

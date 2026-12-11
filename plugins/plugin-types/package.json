@@ -1,6 +1,6 @@
 {
   "name": "@mumo/plugin-types",
-  "version": "3.0.0",
+  "version": "1.0.0",
   "description": "Type definitions for the modules mumo offers to plugins: @mumo/plugin-api, @mumo/core and @mumo/symbolic-parser.",
   "license": "MIT",
   "type": "module",

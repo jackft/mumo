@@ -21,7 +21,7 @@ export interface PluginSurfacesDeps {
 export function createPluginSurfaces(session: Session, app: PluginSurfacesDeps) {
   const { pluginHost } = session
   let _pluginLanesTimer: ReturnType<typeof setTimeout> | null = null
-  // Display panels (e.g. a machine's keypad view) render in the media
+  // Display panels (a plugin's view of a task artifact) render in the media
   // pane's Artifacts tab — they reconstruct a task artifact's state, so
   // they live beside the artifact documents. The app redraws them
   // through render(el, atSeconds) as the playhead moves.

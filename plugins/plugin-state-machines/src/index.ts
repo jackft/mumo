@@ -23,10 +23,6 @@ import {
 } from './assertions.js'
 import {
   renderStatePanel,
-  renderStateMachineDisplay,
-  renderEntityButtonWidget,
-  resetDisplayState,
-  type StateMachineView,
 } from './panel.js'
 
 export { runStateMachine } from './engine.js'
@@ -49,8 +45,8 @@ export {
   applyStateAssertion,
 } from './assertions.js'
 export type { StateAssertion } from './assertions.js'
-export { renderStatePanel, renderStateMachineDisplay, renderEntityButtonWidget, labelAt } from './panel.js'
-export type { StateMachineView, StatePanelInput, StateMachineDisplayInput } from './panel.js'
+export { renderStatePanel, labelAt } from './panel.js'
+export type { StatePanelInput } from './panel.js'
 
 // Events — their `arg:` relations, reserved features and argument slots —
 // are core vocabulary (packages/core/src/symbolic.ts); this plugin is one
@@ -66,7 +62,6 @@ export interface PredicateSchema {
 export interface StateMachinesConfig {
   version: 1
   stateMachines: Record<string, StateMachineDefinition>
-  views?: Record<string, StateMachineView>
   predicates?: Record<string, PredicateSchema>
 }
 
@@ -319,10 +314,9 @@ export function stateMachinesPlugin(): MumoPlugin {
     id: STATE_MACHINES_PLUGIN_ID,
     apiVersion: PLUGIN_API_VERSION,
     name: 'StateMachines',
-    version: '1.0.0',
+    version: '0.0.1',
     activate(context: PluginContext) {
       let lanes: StateLane[] = []
-      let views: StateMachinesConfig['views'] = {}
       let active = false
       let actorByAnnId = new Map<ID, string>()
       let eventByAnnId = new Map<ID, { predicate: string; args: Record<string, unknown> }>()
@@ -363,15 +357,6 @@ export function stateMachinesPlugin(): MumoPlugin {
           })
         },
       }))
-      context.ui.registerDisplayPanel({
-        id: 'state-machines-display',
-        title: 'Display',
-        when: () => active && Object.values(views ?? {}).some(view => view.kind !== 'table'),
-        render: (element, atSeconds) => renderStateMachineDisplay(element, {
-          lanes, atSeconds, views: views ?? {},
-        }),
-      })
-
       const recompute = () => {
         const config = context.config.get<StateMachinesConfig>()
         const stateMachines = allStateMachines(config, registry.machines())
@@ -379,22 +364,17 @@ export function stateMachinesPlugin(): MumoPlugin {
         actions = Object.fromEntries(Object.entries(stateMachines).map(([id, definition]) => [id, stateMachineActions(definition)]))
         if (!active) {
           lanes = []
-          views = {}
           actorByAnnId = new Map()
           eventByAnnId = new Map()
           context.diagnostics.set([])
           return
         }
 
-        views = {
-          ...(config?.views ?? {}),
-          ...Object.fromEntries([...registry.machines()].flatMap(([id, machine]) => machine.view ? [[id, machine.view]] : [])),
-        }
         const annotations = context.store.allAnnotations()
         const relations = context.store.allRelations()
         entityNameById = new Map(context.store.allEntities().map(entity => [entity.id, entity.name]))
         // Default actor for an event = its tier's PARTICIPANT attribute
-        // (e.g. button_press → ACT) — the same convention the Logic panel's
+        // — the same convention the Logic panel's
         // conduct ratification uses; an explicit args.speaker still wins.
         const tierParticipantByTierId = new Map(context.store.allTiers()
           .flatMap(tier => tier.participant ? [[tier.id, tier.participant] as const] : []))
@@ -461,21 +441,10 @@ export function stateMachinesPlugin(): MumoPlugin {
       context.ui.registerEventSchemaProvider(annotation =>
         eventSchemaFor(annotation, context.config.get<StateMachinesConfig>(), registry.machines()))
       context.ui.registerLaneProvider(() => lanes)
-      context.ui.registerEntityRenderer((entity, element) => {
-        const keypad = Object.values(views ?? {}).find(
-          (view): view is Extract<StateMachineView, { kind: 'keypad' }> => view.kind === 'keypad',
-        )
-        if (!keypad) return false
-        const widget = renderEntityButtonWidget(element.ownerDocument, entity, keypad)
-        if (!widget) return false
-        element.replaceChildren(widget)
-        return true
-      })
       context.onStoreChange(recompute)
       const stopDuration = context.time.onDurationChange?.(recompute)
       return () => {
         stopDuration?.()
-        resetDisplayState()
       }
     },
   }

@@ -43,7 +43,7 @@ export default function () {
     apiVersion: PLUGIN_API_VERSION,
     name: 'Example: word count',
     // Your plugin's own version. Documents it writes to remember it.
-    version: '1.0.0',
+    version: '0.0.1',
 
     activate(ctx) {
       let lanes = []

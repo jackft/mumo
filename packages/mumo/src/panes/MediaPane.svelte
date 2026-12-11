@@ -49,7 +49,7 @@
       <div class="media-pane-body" class:media-pane-split={_mode === 'both'}>
       {#if _mode !== 'media'}
         <div class="media-pane-artifacts">
-        <!-- Machine display views (the keypad carriage) live with the
+        <!-- Plugins' display panels live with the
              artifacts: they ARE a task artifact's reconstructed state,
              not a video tile. -->
         {#if _artifactPanels.length > 0}
@@ -121,7 +121,7 @@
     min-width: 0;
     overflow: hidden;
   }
-  /* Machine display views (keypad carriage) above the artifact documents —
+  /* Plugins' display panels above the artifact documents —
      same dark surface as the artifact viewer so they read as one section. */
   .artifact-displays {
     flex-shrink: 0; max-height: 45%; overflow: auto;

@@ -125,7 +125,7 @@ describe('desktop app', () => {
 
   it('asks before loading a folder\'s plugins, shows the files, and asks again only when they change', async () => {
     const pluginFile = join(scratch, 'counter.js')
-    const pluginSource = (label: string) => `export default { id: 'e2e-counter', apiVersion: 3, version: '1.0.0', activate() { /* ${label} */ } }\n`
+    const pluginSource = (label: string) => `export default { id: 'e2e-counter', apiVersion: 1, version: '1.0.0', activate() { /* ${label} */ } }\n`
     writeFileSync(join(scratch, 'mumo.plugins.json'), JSON.stringify({ plugins: [{ name: 'Counter', file: './counter.js' }] }))
     writeFileSync(pluginFile, pluginSource('first'))
     const dialogText = (page: Page) => page.locator('.ask-dlg').innerText()

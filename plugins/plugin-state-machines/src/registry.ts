@@ -1,7 +1,7 @@
 // StateMachines defined in CODE (another plugin) rather than in the
 // document's config. A code-defined machine can compute its next state with
 // a function (`apply`), so consequences are derived instead of hand-coded: a
-// keypad's display follows from its presses. Registered machines run through
+// counter follows from the events it counts. Registered machines run through
 // the same fold and the same panels as configured ones; they are never
 // persisted — the plugin file is the definition.
 //
@@ -13,7 +13,6 @@
 import type { MumoPlugin, Unsub } from '@mumo/plugin-api'
 import { PLUGIN_API_VERSION } from '@mumo/plugin-api'
 import type { StateMachineDefinition, StateTransition } from './engine.js'
-import type { StateMachineView } from './panel.js'
 
 /** What a plugin writes: like a StateMachineDefinition, but `input` defaults
  *  to "the predicates my transitions name" and `set` is optional when
@@ -24,10 +23,9 @@ export interface CodeStateMachine {
   initial: StateMachineDefinition['initial']
   transitions: Array<Omit<StateTransition, 'set'> & { set?: StateTransition['set'] }>
   lanes?: string[]
-  view?: StateMachineView
 }
 
-export interface RegisteredStateMachine { definition: StateMachineDefinition; view?: StateMachineView }
+export interface RegisteredStateMachine { definition: StateMachineDefinition }
 
 /** The name the state-machines plugin provides its service under. */
 export const STATE_MACHINES_SERVICE = 'state-machines'
@@ -59,10 +57,7 @@ export function createStateMachineRegistry(onChange: () => void): StateMachineRe
   return {
     machines: () => registered,
     register(id, machine) {
-      const entry: RegisteredStateMachine = {
-        definition: codeStateMachineDefinition(machine),
-        ...(machine.view ? { view: machine.view } : {}),
-      }
+      const entry: RegisteredStateMachine = { definition: codeStateMachineDefinition(machine) }
       registered.set(id, entry)
       onChange()
       return () => {

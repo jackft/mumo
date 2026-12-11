@@ -2514,7 +2514,7 @@ declare module '@mumo/plugin-api' {
    *  different meaning); additions do not bump it. A plugin declares the
    *  version it was written for, and the host refuses any other — so an old
    *  plugin fails at load with a message, not later in some callback. */
-  export const PLUGIN_API_VERSION = 3;
+  export const PLUGIN_API_VERSION = 1;
   /** A tool-panel tab that simply shows "how things stand at the playhead":
    *  give it a `render(el, atSeconds)` and it is redrawn when the tab opens,
    *  as the playhead moves, and when anything it could show changes. The simplest way
@@ -2801,8 +2801,8 @@ declare module '@mumo/plugin-api' {
   	registerDisplayPanel(panel: DisplayPanel): Unsub;
   	/** Renderer for an entity wherever it's visualized inline (e.g. the
   	 *  transcript's entity-viz badges). Write into `el` and return true if
-  	 *  this entity is one the plugin knows how to draw (a keypad button, a
-  	 *  tracked object icon, ...); return false/leave `el` empty to decline, so
+  	 *  this entity is one the plugin knows how to draw (a tracked
+  	 *  object icon, ...); return false/leave `el` empty to decline, so
   	 *  the host can fall back to a generic text badge. Tried in registration
   	 *  order; the first renderer to return true wins. */
   	registerEntityRenderer(render: (entity: EntityJSON, el: HTMLElement) => boolean): Unsub;

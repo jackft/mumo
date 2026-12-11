@@ -32,7 +32,7 @@ In a JavaScript plugin, say what the default export returns so `ctx` is typed:
 ```js
 /** @returns {import('@mumo/plugin-api').MumoPlugin} */
 export default function () {
-  return { id: 'my-plugin', apiVersion: 3, activate(ctx) { /* … */ } }
+  return { id: 'my-plugin', apiVersion: 1, activate(ctx) { /* … */ } }
 }
 ```
 

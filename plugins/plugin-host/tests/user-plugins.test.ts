@@ -42,7 +42,7 @@ function makeManager(modules: Record<string, unknown>) {
 /** A minimal well-formed plugin factory contributing one lane. */
 const goodFactory = (id: string) => () => {
   return {
-    id, apiVersion: 3,
+    id, apiVersion: 1,
     activate(ctx: { ui: { registerLaneProvider(p: () => unknown[]): () => void } }) {
       ctx.ui.registerLaneProvider(() => [{ id: `${id}:lane`, label: id, segments: [] }])
     },
@@ -56,7 +56,7 @@ describe('validateUserPlugin', () => {
   })
 
   it('accepts a plugin object as well as a function returning one', () => {
-    const plugin = { id: 'direct', apiVersion: 3, activate() {} }
+    const plugin = { id: 'direct', apiVersion: 1, activate() {} }
     expect(validateUserPlugin({ default: plugin })).toBe(plugin)
     expect(validateUserPlugin({ default: () => plugin })).toBe(plugin)
   })
@@ -69,7 +69,7 @@ describe('validateUserPlugin', () => {
   it('refuses a plugin written for another version of the contract, or none', () => {
     expect(() => validateUserPlugin({ default: { id: 'old', activate() {} } })).toThrow(/does not declare an apiVersion/)
     expect(() => validateUserPlugin({ default: { id: 'old', apiVersion: 0, activate() {} } }))
-      .toThrow(/written for plugin API version 0; this app provides version 3/)
+      .toThrow(/written for plugin API version 0; this app provides version 1/)
   })
 
   it('rejects a factory returning the wrong shape', () => {
@@ -117,7 +117,7 @@ describe('UserPluginManager', () => {
   it('a plugin whose activate throws gets an error status and leaves no surfaces (host auto-deactivates)', async () => {
     const { manager, host, statuses } = makeManager({
       t: moduleOf(() => ({
-        id: 'thrower', apiVersion: 3,
+        id: 'thrower', apiVersion: 1,
         activate(ctx: { ui: { registerLaneProvider(p: () => unknown[]): () => void } }) {
           ctx.ui.registerLaneProvider(() => [{ id: 'thrower:lane', label: 'x', segments: [] }])
           throw new Error('activation failure')

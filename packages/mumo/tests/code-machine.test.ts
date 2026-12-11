@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { AnnotationStore } from '@mumo/core'
-import type { MumoPlugin } from '@mumo/plugin-api'
 import { PluginHost, writeApiFor } from '@mumo/plugin-host'
 import {
   codeStateMachineDefinition, codeStateMachinePlugin, recordStateMachineEvent,
@@ -132,35 +131,5 @@ describe('code-defined StateMachines', () => {
     // withdrawing a pending event withdraws its suggestion
     suggesting.write.remove(id)
     expect(store.allSuggestions()).toEqual([])
-  })
-})
-
-describe('the example keypad plugin file', () => {
-  it('loads with the plugin runtime and runs the keypad step by step', async () => {
-    // @ts-expect-error — a plain-JS user plugin, deliberately untyped
-    const factory = (await import('../../../plugins/examples/example-keypad-machine.js')).default as () => MumoPlugin
-    // Loaded into a real host next to the StateMachines plugin: it finds the
-    // service and its machine runs.
-    const store = new AnnotationStore(new Y.Doc())
-    const host = new PluginHost(store, { now: () => 0, duration: () => 100, seek: () => {}, onTick: () => () => {} })
-    let fromFile: CodeStateMachine | undefined
-    host.use({ id: 'spy', apiVersion: 3, activate: context => { context.services.provide('state-machines', {
-      register: (_id: string, machine: CodeStateMachine) => { fromFile = machine; return () => {} },
-    }) } })
-    host.use(factory())
-    host.destroy()
-    expect(fromFile).toBeDefined()
-
-    const step = (machine: CodeStateMachine, keys: string[]) => {
-      let state = { ...machine.initial }
-      const trace: unknown[] = []
-      for (const key of keys) {
-        state = { ...state, ...machine.transitions[0]!.apply!(state, { button: key }) }
-        trace.push({ ...state })
-      }
-      return trace
-    }
-    const keys = ['7', '4', '⌫', '⌫', '7', '8', '4', '2', '3', '⌫', '9', '5', '3', '4', '1', '7', '2', '3', '4']
-    expect(step(fromFile!, keys).at(-1)).toMatchObject({ entered: '1234', attempts: 3, buf: '1234' })
   })
 })
