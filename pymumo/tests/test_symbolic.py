@@ -95,11 +95,11 @@ def test_an_act_takes_the_place_of_what_it_was_said_at(tmp_path):
     record, record_utt = '1783311415414-1q4r452w1m2e', '1783311184358-5x52273d033c'
     who = '1783311190973-731o352a2o4l'
     logic = ('<mm:logic>'
-             '<mm:proposition id="p1"><mm:source>thanks(viv)</mm:source></mm:proposition>'
+             '<mm:propositions><mm:proposition id="p1"><mm:source>thanks(viv)</mm:source></mm:proposition></mm:propositions><mm:acts>'
              f'<mm:act id="a-words" target="p1" participant="{who}" type="introduce" said="{textlet}"></mm:act>'
              f'<mm:act id="a-utt" target="p1" participant="{who}" type="acknowledge" said="{record}"></mm:act>'
              f'<mm:act id="a-gone" target="p1" participant="{who}" type="acknowledge" said="no-such-id"></mm:act>'
-             '</mm:logic></mm:mumo_data>')
+             '</mm:acts></mm:logic></mm:mumo_data>')
     path = tmp_path / 'said.mmeaf'
     path.write_text(small.read_text(encoding='utf-8').replace('</mm:mumo_data>', logic), encoding='utf-8')
     acts = {a['act_id']: a for a in mumo.MumoDoc(str(path)).grounding_acts()}

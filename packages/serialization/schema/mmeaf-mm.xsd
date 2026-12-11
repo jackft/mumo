@@ -677,8 +677,20 @@
 
   <xs:complexType name="LogicType">
     <xs:sequence>
-      <xs:element name="proposition" type="mm:PropositionType" minOccurs="0" maxOccurs="unbounded"/>
-      <xs:element name="act"         type="mm:ActType"         minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="propositions" type="mm:PropositionsType" minOccurs="0"/>
+      <xs:element name="acts"         type="mm:ActsType"         minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="PropositionsType">
+    <xs:sequence>
+      <xs:element name="proposition" type="mm:PropositionType" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ActsType">
+    <xs:sequence>
+      <xs:element name="act" type="mm:ActType" maxOccurs="unbounded"/>
     </xs:sequence>
   </xs:complexType>
 

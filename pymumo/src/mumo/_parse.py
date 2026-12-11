@@ -335,7 +335,7 @@ def _parse_logic(mm_el: ET.Element, result: dict) -> None:
         return
     for tag, ann_type, attrs in (('proposition', 'interpretation', _PROPOSITION_ATTRS),
                                  ('act', 'grounding-act', _ACT_ATTRS)):
-        for el in logic_el.findall(_q(tag)):
+        for el in logic_el.findall(f"{_q(tag + 's')}/{_q(tag)}"):
             features = {}
             for attr, feature in attrs:
                 value = el.get(attr)

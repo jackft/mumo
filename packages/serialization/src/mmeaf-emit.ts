@@ -18,7 +18,9 @@
  */
 
 import type { AnchorJSON, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
+import { newId } from '@mumo/core'
 import { isLogicType, logicToMM } from './mmeaf-logic.js'
+import { cdataSections } from './cdata.js'
 import { MMEAF_FORMAT_VERSION } from './format-version.js'
 import { markAnchorOf } from '@mumo/core'
 import type { PMNodeJSON } from './types.js'
@@ -191,6 +193,7 @@ export function emitMMEAF(
   }
 
   const mumoData: Record<string, unknown> = { '@_format_version': String(MMEAF_FORMAT_VERSION) }
+  const cdata = cdataSections(newId())
 
   // mm:id_map
   // EAF ANNOTATION_IDs are sequential ("a1", "a2", …) and mumo IDs are not valid
@@ -564,7 +567,7 @@ export function emitMMEAF(
 
     } else if (c.type === 'annotation:add' && isLogicType(c.annotation.type) && !c.annotation.features['tierId']) {
       // A pending proposition/act has the same element as a live one.
-      const { tag, el } = logicToMM(c.annotation, anchorsToMM(c.annotation.anchors), featureElems)
+      const { tag, el } = logicToMM(c.annotation, anchorsToMM(c.annotation.anchors), featureElems, cdata)
       suggestionElems.push({ ...base, '@_type': 'add_annotation', [tag]: [el] })
 
     } else if (c.type === 'annotation:add') {
@@ -826,10 +829,11 @@ export function emitMMEAF(
   // to (a mark anchor is an mm:anchor here, like any other).
   const logicAnnotations = store.allAnnotations().filter(a => isLogicType(a.type) && !a.features['tierId'])
   if (logicAnnotations.length > 0) {
-    const logic: Record<string, Record<string, unknown>[]> = {}
-    for (const ann of logicAnnotations) {
-      const { tag, el } = logicToMM(ann, anchorsToMM(ann.anchors), featureElems)
-      ;(logic[tag] ??= []).push(el)
+    const encoded = logicAnnotations.map(ann => logicToMM(ann, anchorsToMM(ann.anchors), featureElems, cdata))
+    const logic: Record<string, unknown> = {}
+    for (const [group, tag] of [['mm:propositions', 'mm:proposition'], ['mm:acts', 'mm:act']] as const) {
+      const elements = encoded.filter(item => item.tag === tag).map(item => item.el)
+      if (elements.length > 0) logic[group] = { [tag]: elements }
     }
     mumoData['mm:logic'] = logic
   }
@@ -973,7 +977,7 @@ export function emitMMEAF(
   const pluginData = Object.entries(store.allPluginData()).filter(([, blob]) => blob !== undefined && blob !== null)
   if (pluginData.length > 0) {
     mumoData['mm:plugin_data'] = {
-      'mm:plugin': pluginData.map(([pluginId, blob]) => ({ '@_id': pluginId, '#text': JSON.stringify(blob) })),
+      'mm:plugin': pluginData.map(([pluginId, blob]) => ({ '@_id': pluginId, '#text': cdata.hold(JSON.stringify(blob)) })),
     }
   }
 
@@ -1098,7 +1102,7 @@ export function emitMMEAF(
 
   docObj.ANNOTATION_DOCUMENT['mm:mumo_data'] = mumoData
 
-  return eafXmlBuilder.build(docObj)
+  return cdata.fill(eafXmlBuilder.build(docObj))
 }
 
 export function emitMMETF(store: AnnotationStore, opts: Omit<EmitMMEAFOptions, 'isTemplate'> = {}): string {

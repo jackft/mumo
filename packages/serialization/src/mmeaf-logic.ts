@@ -1,13 +1,18 @@
 // mm:logic — the built-in symbolic layer has its own elements instead of
 // riding in the generic mm:annotation / mm:feature bag:
 //
-//   <mm:proposition id name label status>
-//     <mm:anchor …/> <mm:source>…</mm:source> <mm:term>{json}</mm:term>
-//   </mm:proposition>
-//   <mm:act id target participant act replaces said>   (act: introduce |
-//     acknowledge | trouble | replace | reject; older files: stance)
-//     <mm:anchor …/> <mm:evidence ref="…"/>
-//   </mm:act>
+//   <mm:propositions>
+//     <mm:proposition id name label status>
+//       <mm:anchor …/> <mm:source><![CDATA[…]]></mm:source>
+//       <mm:term><![CDATA[{json}]]></mm:term>
+//     </mm:proposition>
+//   </mm:propositions>
+//   <mm:acts>
+//     <mm:act id target participant type replaces said>   (type: introduce |
+//       acknowledge | trouble | replace | reject)
+//       <mm:anchor …/> <mm:evidence ref="…"/>
+//     </mm:act>
+//   </mm:acts>
 //
 // References are attributes, so a reader can follow them without knowing
 // feature names. mm:feature stays for OPEN fields: anything on a
@@ -20,6 +25,7 @@ import {
   FEATURE_SOURCE, FEATURE_NAME, FEATURE_TERM, FEATURE_LABEL, FEATURE_EPISTEMIC_STATUS,
   FEATURE_TARGET, FEATURE_PARTICIPANT, FEATURE_ACT, FEATURE_STANCE, FEATURE_EVIDENCE, FEATURE_REPLACES, FEATURE_SAID,
 } from '@mumo/core'
+import type { CdataSections } from './cdata.js'
 
 type Rec = Record<string, unknown>
 
@@ -45,6 +51,7 @@ export function logicToMM(
   annotation: { id: string; type: string; features: Record<string, unknown> },
   anchorElems: Rec[],
   featureElems: (features: Record<string, unknown>, skip: ReadonlySet<string>) => Rec[],
+  cdata: CdataSections,
 ): LogicElement {
   const isAct = annotation.type === GROUNDING_ACT_TYPE
   const el: Rec = { '@_id': annotation.id }
@@ -64,9 +71,9 @@ export function logicToMM(
     }
   } else {
     const source = annotation.features[FEATURE_SOURCE]
-    if (typeof source === 'string') { el['mm:source'] = { '#text': source }; typed.add(FEATURE_SOURCE) }
+    if (typeof source === 'string') { el['mm:source'] = { '#text': cdata.hold(source) }; typed.add(FEATURE_SOURCE) }
     const term = annotation.features[FEATURE_TERM]
-    if (typeof term === 'object' && term !== null) { el['mm:term'] = { '#text': JSON.stringify(term) }; typed.add(FEATURE_TERM) }
+    if (typeof term === 'object' && term !== null) { el['mm:term'] = { '#text': cdata.hold(JSON.stringify(term)) }; typed.add(FEATURE_TERM) }
   }
   const open = featureElems(annotation.features, typed)
   if (open.length > 0) el['mm:feature'] = open

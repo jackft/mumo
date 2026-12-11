@@ -943,8 +943,8 @@ export function parseMMEAF(xml: string): MMEAFParseResult {
   // written before this section existed carry them as mm:textlet /
   // mm:annotation with the same feature names, and are read by the code above.
   const logicEl = mmDataEl['mm:logic'] as Rec | undefined
-  for (const tag of ['mm:proposition', 'mm:act'] as const) {
-    for (const el of ((logicEl?.[tag] ?? []) as Rec[])) {
+  for (const [group, tag] of [['mm:propositions', 'mm:proposition'], ['mm:acts', 'mm:act']] as const) {
+    for (const el of (((logicEl?.[group] as Rec | undefined)?.[tag] ?? []) as Rec[])) {
       const { type, features } = logicFromMM(tag, el, parseFeatureElems((el['mm:feature'] ?? []) as Rec[]))
       uttTokAnnotations.push({
         id: ga(el, 'id') ?? newId(), type,

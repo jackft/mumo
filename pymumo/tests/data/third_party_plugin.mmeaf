@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ANNOTATION_DOCUMENT AUTHOR="mumo" DATE="2026-12-09T00:42:31" FORMAT="3.0" VERSION="3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.mpi.nl/tools/elan/EAFv3.0.xsd" xmlns:mm="https://mumo.io/ns/mmeaf/1">
+<ANNOTATION_DOCUMENT AUTHOR="mumo" DATE="2026-12-11T12:34:54" FORMAT="3.0" VERSION="3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.mpi.nl/tools/elan/EAFv3.0.xsd" xmlns:mm="https://mumo.io/ns/mmeaf/1">
   <HEADER MEDIA_FILE="" TIME_UNITS="milliseconds"></HEADER>
   <TIME_ORDER>
     <TIME_SLOT TIME_SLOT_ID="ts1" TIME_VALUE="1000"></TIME_SLOT>
@@ -73,8 +73,8 @@
       <mm:relation id="r2" type="argmap.instantiates" source="c1" target="e1" source_name="argmap.claim" target_name="from authority"></mm:relation>
     </mm:relations>
     <mm:plugin_data>
-      <mm:plugin id="argmap">{&quot;layout&quot;:&quot;tree&quot;,&quot;weights&quot;:[1,2.5]}</mm:plugin>
-      <mm:plugin id="mumo:plugins">{&quot;argmap&quot;:{&quot;version&quot;:&quot;1.2.0&quot;,&quot;types&quot;:[&quot;argmap.claim&quot;,&quot;argmap.instantiates&quot;,&quot;argmap.rebuts&quot;,&quot;argmap.scheme&quot;]}}</mm:plugin>
+      <mm:plugin id="argmap"><![CDATA[{"layout":"tree","weights":[1,2.5]}]]></mm:plugin>
+      <mm:plugin id="mumo:plugins"><![CDATA[{"argmap":{"version":"1.2.0","types":["argmap.claim","argmap.instantiates","argmap.rebuts","argmap.scheme"]}}]]></mm:plugin>
     </mm:plugin_data>
   </mm:mumo_data>
 </ANNOTATION_DOCUMENT>
