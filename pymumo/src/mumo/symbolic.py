@@ -37,6 +37,7 @@ FEATURE_PARTICIPANT = 'participant'  # who
 FEATURE_ACT = 'act'                  # introduce | acknowledge | trouble | reject
 FEATURE_STANCE = 'stance'            # older files: 'holds' | 'disputes' (read only)
 FEATURE_EVIDENCE = 'evidence'        # action annotation ids: what was DONE
+FEATURE_SAID = 'said'                # what it was SAID at: a textlet, or an utterance / token record
 FEATURE_REPLACES = 'replaces'        # replacement repair: proposition dropped
 GROUNDING_POLICY_KEY = 'mumo:groundingPolicy'
 
@@ -117,6 +118,9 @@ def _anchor_context(doc: 'MumoDoc', ann: dict) -> dict:
             utt = doc._utt_by_id.get(anchor.get('utt_id', ''))
         if anchor.get('type') == 'time' and start_s is None:
             start_s = anchor.get('start_ms', 0) / 1000.0
+    if utt is None and ann.get('type') in ('utterance', 'token'):
+        # An utterance / token record names its utterance in a feature too.
+        utt = doc._utt_by_id.get(ann.get('features', {}).get('utteranceId') or '')
     if utt is None and start_s is not None:
         # Time-anchored act: resolve to the CONTAINING utterance — the same
         # walk the app's annAnchoringByAnnId does for time anchors.
@@ -233,7 +237,10 @@ def _grounding_acts(doc: 'MumoDoc') -> list[dict]:
         target = _id(f.get(FEATURE_TARGET))
         if target not in cell_ids:
             continue  # dangling: its proposition is gone
-        ctx = _anchor_context(doc, ann)
+        # An act is where what it was said at is (the textlet over the words,
+        # or an utterance / token record), as in the app's annAnchoringByAnnId.
+        said = anns.get(_id(f.get(FEATURE_SAID)) or '')
+        ctx = _anchor_context(doc, said if said is not None else ann)
         raw_evidence = f.get(FEATURE_EVIDENCE)
         # ids that no longer resolve are ignored, as in the app
         cited = sorted({e for e in raw_evidence if isinstance(e, str)

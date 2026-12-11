@@ -260,3 +260,27 @@ def test_edge_cases_match_the_app_exactly():
         for field, value in expected.items():
             if field != 'cell':
                 assert mine[field] == _approx(value), (expected['cell'], field)
+
+
+# --- an act is where what it was said at is ------------------------------------
+
+def test_an_act_takes_the_place_of_what_it_was_said_at(tmp_path):
+    """`said` names a textlet (the words), or an utterance / token record —
+    the act has no anchor of its own."""
+    import mumo
+    small = Path(__file__).parent / 'fixtures' / 'test.mmeaf'
+    textlet, textlet_utt = '1783311612992-61154q19265p', '1783311184358-2o3z3w2j6j5t'
+    record, record_utt = '1783311415414-1q4r452w1m2e', '1783311184358-5x52273d033c'
+    who = '1783311190973-731o352a2o4l'
+    logic = ('<mm:logic>'
+             '<mm:proposition id="p1"><mm:source>thanks(viv)</mm:source></mm:proposition>'
+             f'<mm:act id="a-words" target="p1" participant="{who}" type="introduce" said="{textlet}"></mm:act>'
+             f'<mm:act id="a-utt" target="p1" participant="{who}" type="acknowledge" said="{record}"></mm:act>'
+             f'<mm:act id="a-gone" target="p1" participant="{who}" type="acknowledge" said="no-such-id"></mm:act>'
+             '</mm:logic></mm:mumo_data>')
+    path = tmp_path / 'said.mmeaf'
+    path.write_text(small.read_text(encoding='utf-8').replace('</mm:mumo_data>', logic), encoding='utf-8')
+    acts = {a['act_id']: a for a in mumo.MumoDoc(str(path)).grounding_acts()}
+    assert acts['a-words']['utt_id'] == textlet_utt and acts['a-words']['mode'] == 'said'
+    assert acts['a-utt']['utt_id'] == record_utt and acts['a-utt']['mode'] == 'said'
+    assert acts['a-gone']['utt_id'] is None and acts['a-gone']['mode'] == 'untimed'

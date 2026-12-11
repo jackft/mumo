@@ -324,7 +324,7 @@ def _parse_ann_features(mm_el: ET.Element, result: dict) -> None:
 # attribute → feature name, mirroring packages/serialization/src/mmeaf-logic.ts
 _PROPOSITION_ATTRS = (('name', 'name'), ('label', 'label'), ('status', 'epistemicStatus'))
 _ACT_ATTRS = (('target', 'target'), ('participant', 'participant'), ('type', 'act'),
-              ('stance', 'stance'), ('replaces', 'replaces'))
+              ('stance', 'stance'), ('replaces', 'replaces'), ('said', 'said'))
 
 
 def _parse_logic(mm_el: ET.Element, result: dict) -> None:
