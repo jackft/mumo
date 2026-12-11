@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { emitMMEAF, emitMMETF, parseMMEAF, parseMMETF, emitEAF } from '../src/index.js'
 import { AnnotationStore, TokenStore, newId } from '@mumo/core'
-import type { AnnotationSection, TokenRecord } from '@mumo/core'
+import type { TokenRecord } from '@mumo/core'
 import type { PMNodeJSON } from '../src/types.js'
 import { readFileSync, existsSync } from 'fs'
 import { resolve } from 'path'
@@ -1735,67 +1735,68 @@ describe('grounding act round-trip', () => {
   })
 })
 
-describe('annotation sections — a plugin\'s annotations in elements of their own', () => {
+describe('annotations of any type — what a plugin keeps is written generically', () => {
   const doc = (): PMNodeJSON => ({ type: 'doc', content: [{ type: 'utterance', attrs: { id: newId(), participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 }, content: [{ type: 'text', text: 'hi' }] }] })
-  const section: AnnotationSection = {
-    name: 'reviews',
-    elements: [{
-      type: 'review', group: 'verdicts', tag: 'verdict',
-      attributes: { about: 'about', by: 'reviewer' }, text: { body: 'body' }, json: { scores: 'scores' }, refs: { cites: 'cite' },
-    }],
-  }
-  const opts = { annotationSections: [section] }
-  const review = { about: 'ann-1', by: 'p-1', body: 'a < b && "c"\nsecond line', scores: { clarity: 4 }, cites: ['ann-2', 'ann-3'], extra: 7 }
+  const proposition = { source: '// why\ncode = [9, 5, 3, 4] && "x" < y', name: 'code', term: { kind: 'list', items: [{ kind: 'lit', value: 9 }] }, epistemicStatus: 'inferred' }
+  const act = { target: 'cell-1', participant: 'p-1', act: 'acknowledge', said: 'textlet-1', evidence: ['press-1', 'press-2'] }
 
-  it('writes the described fields as attributes and child elements, the rest as features', () => {
+  it('text the writer would escape is CDATA, so code and JSON read as typed; plain values stay plain', () => {
     const store = new AnnotationStore()
-    store.addAnnotation('review', [{ type: 'mark', markId: 'mark-1' }], review, 'r-1')
-    store.addAnnotation('other', [{ type: 'time', start: 1, end: 2 }], {}, 'other-1')
-    const xml = emitMMEAF(doc(), store, opts)
-    expect(xml).toMatch(/<mm:reviews>\s*<mm:verdicts>\s*<mm:verdict id="r-1" about="ann-1" reviewer="p-1">/)
-    expect(xml).toContain('<mm:body><![CDATA[a < b && "c"\nsecond line]]></mm:body>')
-    expect(xml).toContain('<mm:scores><![CDATA[{"clarity":4}]]></mm:scores>')
-    expect(xml).toContain('<mm:cite ref="ann-2">')
-    expect(xml).toMatch(/<mm:feature name="extra" value_type="number">/)
-    expect(xml).not.toContain('type="review"')
-    expect(xml).not.toMatch(/<mm:feature name="(about|by|body|scores|cites)"/)
-    expect(xml).toContain('<mm:annotation id="other-1" type="other">')
-    expect(parseMMEAF(xml, opts).annotations.find(a => a.id === 'r-1'))
-      .toEqual({ id: 'r-1', type: 'review', anchors: [{ type: 'mark', markId: 'mark-1' }], features: review })
+    store.addAnnotation('interpretation', [], proposition, 'cell-1')
+    store.addAnnotation('grounding-act', [{ type: 'time', start: 3, end: 4 }], act, 'act-1')
+    const xml = emitMMEAF(doc(), store)
+    expect(xml).toContain('<mm:feature name="source"><![CDATA[// why\ncode = [9, 5, 3, 4] && "x" < y]]></mm:feature>')
+    expect(xml).toContain('<mm:feature name="term" value_type="json"><![CDATA[{"kind":"list","items":[{"kind":"lit","value":9}]}]]></mm:feature>')
+    expect(xml).toContain('<mm:feature name="target">cell-1</mm:feature>')
+    expect(xml).not.toContain('&quot;')
+    const parsed = parseMMEAF(xml)
+    expect(parsed.annotations.find(a => a.id === 'cell-1')).toEqual({ id: 'cell-1', type: 'interpretation', anchors: [], features: proposition })
+    expect(parsed.annotations.find(a => a.id === 'act-1')).toEqual({ id: 'act-1', type: 'grounding-act', anchors: [{ type: 'time', start: 3, end: 4 }], features: act })
   })
 
-  it('a value that is not of the described type stays a feature and survives', () => {
+  it('text that would end a CDATA section survives', () => {
     const store = new AnnotationStore()
-    const odd = { about: 42, by: 'multi\nline', body: '', scores: 'not-an-object', cites: [] }
-    store.addAnnotation('review', [], odd, 'r-odd')
-    const xml = emitMMEAF(doc(), store, opts)
-    expect(xml).toMatch(/<mm:verdict id="r-odd">/)
-    expect(parseMMEAF(xml, opts).annotations.find(a => a.id === 'r-odd')?.features).toEqual(odd)
+    const features = { source: 'a[b[0]]> c && "]]>"', note: ' <kept> ' }
+    store.addAnnotation('interpretation', [], features, 'cell-1')
+    expect(parseMMEAF(emitMMEAF(doc(), store)).annotations.find(a => a.id === 'cell-1')?.features).toEqual(features)
   })
 
-  it('a pending annotation uses the same element inside its suggestion', () => {
+  it('annotations are written grouped by type, in document order within a type', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('interpretation', [], { name: 'a' }, 'cell-1')
+    store.addAnnotation('grounding-act', [], { target: 'cell-1' }, 'act-1')
+    store.addAnnotation('interpretation', [], { name: 'b' }, 'cell-2')
+    store.addAnnotation('grounding-act', [], { target: 'cell-2' }, 'act-2')
+    const xml = emitMMEAF(doc(), store)
+    const written = [...xml.matchAll(/<mm:annotation id="([^"]+)"/g)].map(match => match[1])
+    expect(written).toEqual(['act-1', 'act-2', 'cell-1', 'cell-2'])
+    expect(parseMMEAF(xml).annotations.filter(a => a.type === 'interpretation').map(a => a.id)).toEqual(['cell-1', 'cell-2'])
+  })
+
+  it('only a textlet is an mm:textlet: anything else on a mark is an annotation with a mark anchor', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('textlet', [{ type: 'mark', markId: 'mark-1' }], { madeForLink: true }, 'textlet-1')
+    store.addAnnotation('interpretation', [{ type: 'mark', markId: 'mark-1' }], { name: 'a' }, 'cell-1')
+    const xml = emitMMEAF(doc(), store)
+    expect(xml).toMatch(/<mm:textlet id="textlet-1" mark_id="mark-1" type="textlet">/)
+    expect(xml).toMatch(/<mm:annotation id="cell-1" type="interpretation">\s*<mm:anchor type="mark" mark_id="mark-1">/)
+    expect(xml).not.toMatch(/<mm:textlet [^>]*type="interpretation"/)
+    const parsed = parseMMEAF(xml)
+    expect(parsed.annotations.find(a => a.id === 'cell-1')).toEqual({ id: 'cell-1', type: 'interpretation', anchors: [{ type: 'mark', markId: 'mark-1' }], features: { name: 'a' } })
+    expect(parsed.annotations.find(a => a.id === 'textlet-1')?.anchors).toEqual([{ type: 'mark', markId: 'mark-1' }])
+  })
+
+  it('a pending annotation keeps its anchors and features inside its suggestion', () => {
     const store = new AnnotationStore()
     const pending = store.addSuggestion({ type: 'annotation:add', annotation: {
-      id: 'r-p', type: 'review', features: review,
-      anchors: [{ type: 'word-range', fromWordId: 'w1', toWordId: 'w3' }, { type: 'time', start: 2, end: 3 }],
+      id: 'act-p', type: 'grounding-act', features: act,
+      anchors: [{ type: 'time', start: 2, end: 3 }, { type: 'word-range', fromWordId: 'w1', toWordId: 'w3' }],
     } }, 'user:local')
-    const xml = emitMMEAF(doc(), store, opts)
-    expect(xml).toMatch(/<mm:suggestion [^>]*type="add_annotation"[^>]*>\s*<mm:verdict id="r-p" about="ann-1"/)
-    expect(xml).not.toContain('ann_type="review"')
-    const parsed = parseMMEAF(xml, opts)
+    const pendingCell = store.addSuggestion({ type: 'annotation:add', annotation: { id: 'cell-p', type: 'interpretation', anchors: [], features: proposition } }, 'user:local')
+    const parsed = parseMMEAF(emitMMEAF(doc(), store))
     expect(parsed.suggestions.find(s => s.id === pending.id)?.change).toEqual(pending.change)
-    expect(parsed.annotations.some(a => a.id === 'r-p')).toBe(false)
-  })
-
-  it('without the section the same annotations are written whole in the generic form, and read either way', () => {
-    const store = new AnnotationStore()
-    store.addAnnotation('review', [{ type: 'time', start: 1, end: 2 }], review, 'r-1')
-    const generic = emitMMEAF(doc(), store)
-    expect(generic).toContain('<mm:annotation id="r-1" type="review">')
-    expect(generic).not.toContain('<mm:reviews>')
-    for (const options of [{}, opts]) {
-      expect(parseMMEAF(generic, options).annotations.find(a => a.id === 'r-1')?.features).toEqual(review)
-    }
+    expect(parsed.suggestions.find(s => s.id === pendingCell.id)?.change).toEqual(pendingCell.change)
+    expect(parsed.annotations.some(a => a.id === 'act-p' || a.id === 'cell-p')).toBe(false)
   })
 })
 

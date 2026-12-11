@@ -12,7 +12,7 @@
 // that one contribution instead of taking down the timeline, a panel, or a
 // keystroke for the whole app.
 
-import type { AnnotationJSON, AnnotationSection, AnnotationStore, EntityJSON, EventSchema, ID, OwnerRule, PMNode, ReferenceRule, UnmetPluginUses, WriteMode } from '@mumo/core'
+import type { AnnotationJSON, AnnotationStore, EntityJSON, EventSchema, ID, OwnerRule, PMNode, ReferenceRule, UnmetPluginUses, WriteMode } from '@mumo/core'
 import { marksFreedByRemoving, readOnlyStore, recordPluginUse, unmetPluginUses, writeAnnotationAdd, writeAnnotationRemove, writeAnnotationUpdate, writeEntityAdd, writeEntityRemove, writeEntityUpdate, writeModeFor, writeRelationAdd, writeRelationRemove } from '@mumo/core'
 import type {
   MumoPlugin, PluginContext, Unsub, TimeApi, WriteApi, MediaApi,
@@ -152,7 +152,6 @@ export class PluginHost {
   private documentListeners = new Map<string, Array<(doc: PMNode) => void>>()  // pluginId → cbs
   private pendingDocument: PMNode | null = null
   private services = new Map<string, { pluginId: string; service: unknown }>()
-  private sections: AnnotationSection[] = []
   private serviceUses: ServiceUse[] = []
   private writeMode: () => WriteMode
   private transcript: TranscriptHost
@@ -316,12 +315,6 @@ export class PluginHost {
   }
 
   activeIds(): string[] { return [...this.active.keys()] }
-
-  /** The file sections the active plugins have described for their
-   *  annotations: what to hand the serializer when saving or opening. */
-  annotationSections(): AnnotationSection[] {
-    return [...this.sections]
-  }
 
   /** The plugins the document has data from that are not loaded here, or
    *  are loaded in an older version than the one that wrote it. */
@@ -553,12 +546,6 @@ export class PluginHost {
         add: (type, anchors, features) => recording(type, () => write.add(type, anchors, features)),
         addRelation: (type, source, target) => { recording(type, () => { write.addRelation(type, source, target) }) },
         addEntity: (type, name, props) => recording(type, () => write.addEntity(type, name, props)),
-      },
-      files: {
-        registerAnnotationSection: (section) => {
-          this.sections.push(section)
-          return track(() => { remove(this.sections, section) })
-        },
       },
       services: {
         provide: (name, service) => {

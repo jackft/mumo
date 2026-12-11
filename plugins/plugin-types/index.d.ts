@@ -1119,24 +1119,6 @@ declare module '@mumo/core' {
   	anchors: AnchorJSON[];
   	features: AnnotationFeatures;
   }
-  /** One annotation type's element. Each map is feature name → the name it
-   *  is written under. */
-  export interface AnnotationElement {
-  	/** The annotation type written this way. */
-  	type: string;
-  	/** The element that holds all of them, e.g. 'propositions'. */
-  	group: string;
-  	/** The element for one, e.g. 'proposition'. */
-  	tag: string;
-  	/** String features written as attributes. */
-  	attributes?: Readonly<Record<string, string>>;
-  	/** String features written as a child element's text. */
-  	text?: Readonly<Record<string, string>>;
-  	/** Object features written as JSON in a child element. */
-  	json?: Readonly<Record<string, string>>;
-  	/** Features listing ids, written as one child element per id. */
-  	refs?: Readonly<Record<string, string>>;
-  }
   export interface AnnotationFeatures {
   	/** Tier this annotation belongs to (drives ordered lists + tier index). */
   	tierId?: ID;
@@ -1163,11 +1145,6 @@ declare module '@mumo/core' {
   	/** `undefined` feature values mean "clear". */
   	features?: Record<string, unknown>;
   	anchors?: Annotation["anchors"];
-  }
-  export interface AnnotationSection {
-  	/** The section's element, e.g. 'logic'. */
-  	name: string;
-  	elements: readonly AnnotationElement[];
   }
   /** A source material shown in the Media pane. Core owns its stable identity
    *  and location metadata, but never stores the underlying binary bytes. */
@@ -2438,7 +2415,7 @@ declare module '@mumo/symbolic-parser' {
 }
 
 declare module '@mumo/plugin-api' {
-  import { AnchorJSON, AnnotationFeatures, AnnotationJSON, AnnotationSection, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core';
+  import { AnchorJSON, AnnotationFeatures, AnnotationJSON, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core';
 
   /** The version of this contract. Bumped whenever a change here can break
    *  a plugin written against the previous one (a member removed or given a
@@ -2513,15 +2490,6 @@ declare module '@mumo/plugin-api' {
   	 *  and zooms), and fills its tile. Without it a `'media'` tile is given
   	 *  the app's own ctrl+scroll zoom and scroll panning. */
   	interactive?: boolean;
-  }
-  export interface FilesApi {
-  	/** Give your annotations elements of their own in the saved document
-  	 *  instead of the generic annotation-with-features form — worth it when
-  	 *  the file should be readable by people or by other programs. The
-  	 *  section is a description (see AnnotationSection); the app writes and
-  	 *  reads it. Without the plugin the file is still written whole, in the
-  	 *  generic form. */
-  	registerAnnotationSection(section: AnnotationSection): Unsub;
   }
   /** A media file linked to the document and loaded in the player. */
   export interface LinkedMedia {
@@ -2600,8 +2568,6 @@ declare module '@mumo/plugin-api' {
   	 *  in suggest mode (change tracking) these become pending suggestions
   	 *  for review instead of edits. */
   	write: WriteApi;
-  	/** How this plugin's annotations are written in the document file. */
-  	files: FilesApi;
   	/** Services plugins offer one another, by name. */
   	services: ServicesApi;
   	/** Playhead / media time. */

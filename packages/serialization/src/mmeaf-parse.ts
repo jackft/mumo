@@ -12,9 +12,8 @@
 
 import { XMLParser } from 'fast-xml-parser'
 import { newId } from '@mumo/core'
-import type { AnnotationSection, PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, VideoBoxKeyframeJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON, LinkDisplay } from '@mumo/core'
+import type { PatternSchemaJSON, PatternJSON, AnnotationJSON, AnchorJSON, ArtifactJSON, ArtifactSelectorJSON, VideoBoxKeyframeJSON, TokenRecord, TierDefJSON, SymbolDef, ParticipantJSON, Suggestion, SuggestedChange, TextletCode, SlotInstance, MetricValue, MetricType, NoteEntry, EntityJSON, RelationJSON, LinkDisplay } from '@mumo/core'
 import { parseEAF } from './eaf-parse.js'
-import { elementsIn, featuresFromElement } from './annotation-sections.js'
 import { upgradeMumoData } from './format-version.js'
 import type { ParseResult } from './eaf-parse.js'
 import type { PMNodeJSON } from './types.js'
@@ -355,15 +354,7 @@ function entityFromMM(el: Rec): EntityJSON[] {
   }]
 }
 
-export interface ParseMMEAFOptions {
-  /** Annotation types that have elements of their own (see AnnotationSection
-   *  in @mumo/core). A section in the file that is not described here is
-   *  not read. */
-  annotationSections?: readonly AnnotationSection[]
-}
-
-export function parseMMEAF(xml: string, opts: ParseMMEAFOptions = {}): MMEAFParseResult {
-  const sections = opts.annotationSections ?? []
+export function parseMMEAF(xml: string): MMEAFParseResult {
   const base = parseEAF(xml)
 
   const parsedMM = mmXmlParser.parse(xml) as Rec
@@ -946,14 +937,6 @@ export function parseMMEAF(xml: string, opts: ParseMMEAFOptions = {}): MMEAFPars
     }
     uttTokAnnotations.push({ id, type, anchors, features })
   }
-  // Annotation sections — the types a plugin has described elements for.
-  for (const { element, el } of elementsIn(sections, mmDataEl, true)) {
-    uttTokAnnotations.push({
-      id: ga(el, 'id') ?? newId(), type: element.type,
-      anchors: anchorsFromMM(el['mm:anchor'], blockIdToFreshId),
-      features: featuresFromElement(element, el, parseFeatureElems((el['mm:feature'] ?? []) as Rec[])),
-    })
-  }
   // Remap stored block IDs in utteranceId/blockNodeId features to fresh PM IDs.
   // parseEAF assigns new IDs to utterances; the stored IDs are stale after round-trip.
   for (const ann of uttTokAnnotations) {
@@ -1083,16 +1066,7 @@ export function parseMMEAF(xml: string, opts: ParseMMEAFOptions = {}): MMEAFPars
 
       } else if (sugType === 'add_annotation') {
         const annEl  = el['mm:ann'] as Rec | undefined
-        const described = elementsIn(sections, el, false)[0]
-        if (described) {
-          const { element, el: annotationEl } = described
-          const features = featuresFromElement(element, annotationEl, parseFeatureElems((annotationEl['mm:feature'] ?? []) as Rec[]))
-          const change: SuggestedChange = {
-            type: 'annotation:add',
-            annotation: { id: ga(annotationEl, 'id') ?? newId(), type: element.type, anchors: anchorsFromMM(annotationEl['mm:anchor']), features },
-          }
-          suggestions.push({ id: storedId, authorId, createdAt, change, ...(note ? { note } : {}) })
-        } else if (annEl) {
+        if (annEl) {
           const annId      = ga(annEl, 'id') ?? newId()
           const annType    = ga(annEl, 'ann_type') ?? ''
           const tierId     = ga(annEl, 'tier_id')
@@ -1404,6 +1378,6 @@ export function parseMMEAF(xml: string, opts: ParseMMEAFOptions = {}): MMEAFPars
 }
 
 /** Parse an MMETF template file — same as parseMMEAF, signals template intent. */
-export function parseMMETF(xml: string, opts: ParseMMEAFOptions = {}): MMEAFParseResult {
-  return parseMMEAF(xml, opts)
+export function parseMMETF(xml: string): MMEAFParseResult {
+  return parseMMEAF(xml)
 }

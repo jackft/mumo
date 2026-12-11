@@ -56,7 +56,6 @@ export { PLUGIN_USES_KEY, describeUnmetPluginUses, pluginUses, recordPluginUse, 
 export type { PluginUse, UnmetPluginUses } from './plugin-uses.js'
 export { REL_ALIGNED_WITH, alignedAnnotations, alignmentsOf, symbolForValue, DEFAULT_LINK_DISPLAY, linkDisplayOf } from './transcript-link.js'
 export { TEXTLET_TYPE, FEATURE_MADE_FOR_LINK, linkTextletFeatures, isTextlet, textletOnMark, textletHasContent, isBareLinkTextlet, isSpareLinkTextlet } from './textlet.js'
-export type { AnnotationElement, AnnotationSection } from './annotation-section.js'
 export type { StoreReader } from './store-reader.js'
 export { TypedEmitter } from './events.js'
 export { TimeIntervalTree } from './interval-tree.js'

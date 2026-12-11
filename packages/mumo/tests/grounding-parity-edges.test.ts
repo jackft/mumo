@@ -13,7 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AnnotationStore, schema } from '@mumo/core'
-import { GROUNDING_POLICY_KEY, logicFileSection } from '@mumo/plugin-logic'
+import { GROUNDING_POLICY_KEY } from '@mumo/plugin-logic'
 import { applyStoreExtra, emitMMEAF, packMumo, parseMMEAF, unpackMumo } from '@mumo/serialization'
 import { buildEvalEnv } from '@mumo/symbolic-parser'
 import { FEATURE_TERM, T } from '@mumo/core'
@@ -82,7 +82,7 @@ function build(): { doc: unknown; store: AnnotationStore } {
 
 function readingsOf(file: Uint8Array): unknown {
   const unpacked = unpackMumo(file)
-  const parsed = parseMMEAF(unpacked.mmeaf, { annotationSections: [logicFileSection] })
+  const parsed = parseMMEAF(unpacked.mmeaf)
   const store = new AnnotationStore()
   store.loadJSON({ annotations: parsed.annotations, relations: parsed.relations, tiers: parsed.tiers, participants: parsed.participants, entities: parsed.entities, pluginData: parsed.pluginData })
   applyStoreExtra(store, unpacked.storeExtra)
@@ -100,7 +100,7 @@ describe('grounding edge cases (shared with pymumo)', () => {
   it('reads the edge-case document the way pymumo must', () => {
     if (process.env['UPDATE_GROUNDING_EDGES'] === '1') {
       const { doc, store } = build()
-      const file = packMumo({ mmeaf: emitMMEAF(doc as Parameters<typeof emitMMEAF>[0], store, { annotationSections: [logicFileSection] }), artifacts: [] })
+      const file = packMumo({ mmeaf: emitMMEAF(doc as Parameters<typeof emitMMEAF>[0], store), artifacts: [] })
       writeFileSync(documentPath, file)
       writeFileSync(readingsPath, `${JSON.stringify(readingsOf(file), null, 2)}\n`)
     }

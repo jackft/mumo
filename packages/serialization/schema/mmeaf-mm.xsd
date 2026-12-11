@@ -79,17 +79,6 @@
           </xs:documentation>
         </xs:annotation>
       </xs:element>
-      <xs:element name="logic" type="mm:LogicType" minOccurs="0">
-        <xs:annotation>
-          <xs:documentation>
-            The Logic plugin's section (plugins/plugin-logic): propositions and the grounding acts
-            about them.  Whatever they are anchored to (a mark anchor is an
-            mm:anchor of type "mark" here).  Older files carry the same
-            records as mm:textlet / mm:annotation with type "interpretation"
-            / "grounding-act" and the same names as mm:feature.
-          </xs:documentation>
-        </xs:annotation>
-      </xs:element>
       <xs:element name="annotations" type="mm:AnnotationsType" minOccurs="0">
         <xs:annotation>
           <xs:documentation>
@@ -672,85 +661,6 @@
 
 
   <!-- ═══════════════════════════════════════════════════════════════════════
-       logic
-       ═══════════════════════════════════════════════════════════════════════ -->
-
-  <xs:complexType name="LogicType">
-    <xs:sequence>
-      <xs:element name="propositions" type="mm:PropositionsType" minOccurs="0"/>
-      <xs:element name="acts"         type="mm:ActsType"         minOccurs="0"/>
-    </xs:sequence>
-  </xs:complexType>
-
-  <xs:complexType name="PropositionsType">
-    <xs:sequence>
-      <xs:element name="proposition" type="mm:PropositionType" maxOccurs="unbounded"/>
-    </xs:sequence>
-  </xs:complexType>
-
-  <xs:complexType name="ActsType">
-    <xs:sequence>
-      <xs:element name="act" type="mm:ActType" maxOccurs="unbounded"/>
-    </xs:sequence>
-  </xs:complexType>
-
-  <xs:complexType name="PropositionType">
-    <xs:annotation>
-      <xs:documentation>
-        One proposition (a notebook cell): a single pure expression.
-        mm:source is the text the annotator wrote and is authoritative for
-        display; mm:term is its parsed form as JSON, stored so readers
-        without the expression parser can use it.  name is the optional
-        document-wide binding name; label an optional display label; status
-        the analyst's epistemic status (observed / inferred).
-        mm:feature carries any field outside this built-in shape.
-      </xs:documentation>
-    </xs:annotation>
-    <xs:sequence>
-      <xs:element name="anchor"  type="mm:AnchorType"  minOccurs="0" maxOccurs="unbounded"/>
-      <xs:element name="source"  type="xs:string"      minOccurs="0"/>
-      <xs:element name="term"    type="xs:string"      minOccurs="0"/>
-      <xs:element name="feature" type="mm:FeatureType" minOccurs="0" maxOccurs="unbounded"/>
-    </xs:sequence>
-    <xs:attribute name="id"     type="xs:string" use="required"/>
-    <xs:attribute name="name"   type="xs:string" use="optional"/>
-    <xs:attribute name="label"  type="xs:string" use="optional"/>
-    <xs:attribute name="status" type="xs:string" use="optional"/>
-  </xs:complexType>
-
-  <xs:complexType name="ActType">
-    <xs:annotation>
-      <xs:documentation>
-        One grounding act (Traum): a participant introducing,
-        acknowledging, signalling trouble with, replacing another with, or
-        rejecting a proposition (type="introduce|acknowledge|trouble|replace|reject";
-        older files carry stance="holds|disputes" instead).  target is the proposition's id; participant a
-        participant id; replaces the id of a proposition this act drops (a
-        replacement repair).  Anchors say where it was
-        SAID; mm:evidence refs name the action annotations it consisted of
-        (what was DONE).  Nothing derived (common ground, measures) is
-        stored.
-      </xs:documentation>
-    </xs:annotation>
-    <xs:sequence>
-      <xs:element name="anchor"   type="mm:AnchorType"  minOccurs="0" maxOccurs="unbounded"/>
-      <xs:element name="evidence" minOccurs="0" maxOccurs="unbounded">
-        <xs:complexType>
-          <xs:attribute name="ref" type="xs:string" use="required"/>
-        </xs:complexType>
-      </xs:element>
-      <xs:element name="feature"  type="mm:FeatureType" minOccurs="0" maxOccurs="unbounded"/>
-    </xs:sequence>
-    <xs:attribute name="id"          type="xs:string" use="required"/>
-    <xs:attribute name="target"      type="xs:string" use="optional"/>
-    <xs:attribute name="participant" type="xs:string" use="optional"/>
-    <xs:attribute name="type"        type="xs:string" use="optional"/>
-    <xs:attribute name="stance"      type="xs:string" use="optional"/>
-    <xs:attribute name="replaces"    type="xs:string" use="optional"/>
-  </xs:complexType>
-
-
-  <!-- ═══════════════════════════════════════════════════════════════════════
        annotations
        ═══════════════════════════════════════════════════════════════════════ -->
 
@@ -763,8 +673,12 @@
   <xs:complexType name="MumoAnnotationType">
     <xs:annotation>
       <xs:documentation>
-        A store-only annotation (pattern slot annotation, or one anchored to an
-        utterance / token / time span / word range).  Anchors are mm:anchor
+        An annotation that is neither on an EAF tier nor a textlet: whatever
+        the app or a plugin keeps, of any type, anchored to an utterance,
+        token, time span, word range or transcript mark (e.g. the Logic
+        plugin's "interpretation" and "grounding-act").  What it means is
+        its type's business; here it is a type, anchors and features.
+        Written grouped by type.  Anchors are mm:anchor
         children; annotations with feature-only references (e.g. utteranceId,
         tokenId, patternId features) have no anchor children.  Legacy files
         establish the anchor via annotation_ref on mm:utt / mm:t instead.

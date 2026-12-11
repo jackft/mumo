@@ -13,7 +13,6 @@
 // over these values.
 
 export * from './vocabulary.js'
-export { logicFileSection } from './file-section.js'
 export { buildLogicModel, describeGroundingPolicy, storedGroundingPolicy, commonGroundBetween } from './model.js'
 export type { LogicAnchoring, LogicModel, LogicModelInput } from './model.js'
 export { ratifierStatusAt, commonGroundStateAt, resolvedQuorum, groundingMeasures, presenterIds, introducingActs, isDerivedStatus, classifyGroundingActs } from './grounding.js'

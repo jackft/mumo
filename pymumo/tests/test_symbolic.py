@@ -94,14 +94,15 @@ def test_an_act_takes_the_place_of_what_it_was_said_at(tmp_path):
     textlet, textlet_utt = '1783311612992-61154q19265p', '1783311184358-2o3z3w2j6j5t'
     record, record_utt = '1783311415414-1q4r452w1m2e', '1783311184358-5x52273d033c'
     who = '1783311190973-731o352a2o4l'
-    logic = ('<mm:logic>'
-             '<mm:propositions><mm:proposition id="p1"><mm:source>thanks(viv)</mm:source></mm:proposition></mm:propositions><mm:acts>'
-             f'<mm:act id="a-words" target="p1" participant="{who}" type="introduce" said="{textlet}"></mm:act>'
-             f'<mm:act id="a-utt" target="p1" participant="{who}" type="acknowledge" said="{record}"></mm:act>'
-             f'<mm:act id="a-gone" target="p1" participant="{who}" type="acknowledge" said="no-such-id"></mm:act>'
-             '</mm:acts></mm:logic></mm:mumo_data>')
+    def act(act_id, kind, said):
+        return (f'<mm:annotation id="{act_id}" type="grounding-act">'
+                f'<mm:feature name="target">p1</mm:feature><mm:feature name="participant">{who}</mm:feature>'
+                f'<mm:feature name="act">{kind}</mm:feature><mm:feature name="said">{said}</mm:feature></mm:annotation>')
+    logic = ('<mm:annotation id="p1" type="interpretation"><mm:feature name="source">thanks(viv)</mm:feature></mm:annotation>'
+             + act('a-words', 'introduce', textlet) + act('a-utt', 'acknowledge', record)
+             + act('a-gone', 'acknowledge', 'no-such-id') + '</mm:annotations>')
     path = tmp_path / 'said.mmeaf'
-    path.write_text(small.read_text(encoding='utf-8').replace('</mm:mumo_data>', logic), encoding='utf-8')
+    path.write_text(small.read_text(encoding='utf-8').replace('</mm:annotations>', logic), encoding='utf-8')
     acts = {a['act_id']: a for a in mumo.MumoDoc(str(path)).grounding_acts()}
     assert acts['a-words']['utt_id'] == textlet_utt and acts['a-words']['mode'] == 'said'
     assert acts['a-utt']['utt_id'] == record_utt and acts['a-utt']['mode'] == 'said'

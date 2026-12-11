@@ -5,7 +5,7 @@ export type { ParseResult, EafTomumoopts, TokenizationOpts, TokenTierEntry } fro
 export { emitMMEAF, emitMMETF } from './mmeaf-emit.js'
 export type { EmitMMEAFOptions, PitchConfigMeta, PitchSettingsMeta } from './mmeaf-emit.js'
 export { parseMMEAF, parseMMETF } from './mmeaf-parse.js'
-export type { MMEAFParseResult, ParseMMEAFOptions } from './mmeaf-parse.js'
+export type { MMEAFParseResult } from './mmeaf-parse.js'
 export { MMEAF_FORMAT_VERSION, MUMO_ARCHIVE_VERSION, NewerFormatError } from './format-version.js'
 export { TimeSlotPool, buildTimeMap } from './time-slots.js'
 export { IdMap } from './id-map.js'

@@ -6,8 +6,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./ui": "./src/ui/index.ts",
-    "./file": "./src/file-section.ts"
+    "./ui": "./src/ui/index.ts"
   },
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
@@ -23,7 +22,6 @@
   },
   "devDependencies": {
     "@mumo/plugin-host": "workspace:*",
-    "@mumo/serialization": "workspace:*",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.8",
     "typescript": "^6.0.3",

@@ -12,7 +12,6 @@ import type { AnnotationJSON, AnnotationPatch, ID, RelationJSON } from '@mumo/co
 import type { EpistemicStatus, GroundingActKind, SymbolicProvenanceRelation } from '../vocabulary.js'
 import { getMarkRawText, relationsWithPending } from '@mumo/core'
 import { FEATURE_EPISTEMIC_STATUS, FEATURE_LABEL, FEATURE_NAME, FEATURE_SOURCE, GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, REL_PERFORMED_BY, REL_SUPPORTED_BY, DEFAULT_GROUNDING_POLICY, groundingActFields , groundingActOwner, groundingActReferences } from '../vocabulary.js'
-import { logicFileSection } from '../file-section.js'
 import type { MumoPlugin, PluginContext, TranscriptPick, Unsub } from '@mumo/plugin-api'
 import { PLUGIN_API_VERSION, stateAtFromLanes } from '@mumo/plugin-api'
 import { buildEvalEnv, isClosure, isTagged } from '@mumo/symbolic-parser'
@@ -106,11 +105,9 @@ function activate(ctx: PluginContext, options: LogicPluginOptions): void {
   const logicDoc: LogicDocument = { store, write: ctx.write }
 
   // What the document should know about Logic's annotations: an act goes
-  // with its proposition, an act keeps what it was said at in use, and
-  // both have elements of their own in the file.
+  // with its proposition, and keeps what it was said at in use.
   ctx.write.registerOwner(groundingActOwner)
   ctx.write.registerReference(groundingActReferences)
-  ctx.files.registerAnnotationSection(logicFileSection)
 
   // ── the model ────────────────────────────────────────────────────────────
 

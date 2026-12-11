@@ -102,7 +102,7 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
       const filename = entry.path.split('/').pop() ?? entry.id
       session.artifactRegistry.set(entry.id, { filename, data })
     }
-    const parsed = parseMMEAF(unpacked.mmeaf, { annotationSections: session.pluginHost.annotationSections() })
+    const parsed = parseMMEAF(unpacked.mmeaf)
     const newDoc = schema.nodeFromJSON(parsed.doc)
     session.store.loadJSON({
       annotations: parsed.annotations, tiers: parsed.tiers, vocabularies: parsed.vocabularies,
@@ -295,7 +295,6 @@ export function createDocumentFile(session: Session, app: DocumentFileDeps) {
     const primaryUrl = primaryTrack ? app.interchange.trackToMediaUrl(primaryTrack) : null
     const primaryRel = primaryTrack?.path ? relFor(primaryTrack.path) : null
     const mmeaf = emitMMEAF(docJSON, session.store, {
-      annotationSections: session.pluginHost.annotationSections(),
       ...(primaryUrl ? { mediaUrl: primaryUrl } : {}),
       ...(primaryTrack?.file.type ? { mimeType: app.interchange.normalizeMimeType(primaryTrack.file.type) } : {}),
       ...(primaryRel ? { relativeMediaUrl: primaryRel } : {}),

@@ -162,16 +162,6 @@ describe('references: annotations that point at another', () => {
   })
 })
 
-describe('file sections: annotations with elements of their own', () => {
-  it('offers the sections its active plugins described, for as long as they are active', () => {
-    const section = { name: 'quotes', elements: [{ type: 'quote', group: 'list', tag: 'quote', attributes: { quotes: 'of' } }] }
-    const { host } = hostWith(c => { c.files.registerAnnotationSection(section) })
-    expect(host.annotationSections()).toEqual([section])
-    host.deactivate('p')
-    expect(host.annotationSections()).toEqual([])
-  })
-})
-
 describe('ownership: annotations that belong to another', () => {
   // A "note" belongs to the claim it is about; a "reply" to its note.
   const aboutOwner = (c: PluginContext) => c.write.registerOwner(annotation => {

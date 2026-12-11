@@ -17,12 +17,12 @@
  * from the `order` attribute, so this grouping is semantically equivalent.
  */
 
-import type { AnchorJSON, AnnotationSection, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
+import type { AnchorJSON, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
 import { newId } from '@mumo/core'
-import { annotationToElement, elementForType } from './annotation-sections.js'
 import { cdataSections } from './cdata.js'
+import type { CdataSections } from './cdata.js'
 import { MMEAF_FORMAT_VERSION } from './format-version.js'
-import { markAnchorOf } from '@mumo/core'
+import { isTextlet, markAnchorOf } from '@mumo/core'
 import type { PMNodeJSON } from './types.js'
 import { eafXmlBuilder, buildEAFDocumentObject } from './eaf-emit.js'
 import type { EmitEAFOptions } from './eaf-emit.js'
@@ -47,9 +47,6 @@ export interface PitchConfigMeta {
 export type EmitMMEAFOptions = EmitEAFOptions & {
   /** Pitch-generation metadata, emitted as <mm:pitch_config>. */
   pitchConfig?: PitchConfigMeta
-  /** Annotation types that have elements of their own (see AnnotationSection
-   *  in @mumo/core). Without one, an annotation is a generic mm:annotation. */
-  annotationSections?: readonly AnnotationSection[]
 }
 
 function pitchSettingsToObj(s: PitchSettingsMeta): Record<string, unknown> {
@@ -75,7 +72,7 @@ const NO_SKIP: ReadonlySet<string> = new Set()
 // Strings are plain text (no @_value_type, matching older files); numbers/booleans carry the attr.
 /** One entity as an <mm:entity> element (also how a suggested entity is
  *  written). `props` reuses the feature encoding. */
-function entityToMM(e: EntityJSON): Record<string, unknown> {
+function entityToMM(e: EntityJSON, featureElems: (features: Record<string, unknown>) => Record<string, unknown>[]): Record<string, unknown> {
   const obj: Record<string, unknown> = { '@_id': e.id, '@_type': e.type, '@_name': e.name }
   if (e.color !== undefined) obj['@_color'] = String(e.color)
   if (e.trackRef) { obj['@_track_set_id'] = e.trackRef.trackSetId; obj['@_track_id'] = e.trackRef.trackId }
@@ -84,19 +81,24 @@ function entityToMM(e: EntityJSON): Record<string, unknown> {
   return obj
 }
 
-function featureElems(features: Record<string, unknown>, skip: ReadonlySet<string> = NO_SKIP): Record<string, unknown>[] {
+/** Text the XML writer would escape (code, JSON, quoted speech) is written
+ *  as CDATA instead, so it reads in the file as it was typed. */
+const ESCAPED_IN_XML = /[<>&"']/
+
+function featureElemsIn(cdata: CdataSections, features: Record<string, unknown>, skip: ReadonlySet<string> = NO_SKIP): Record<string, unknown>[] {
+  const text = (value: string): string => ESCAPED_IN_XML.test(value) ? cdata.hold(value) : value
   const out: Record<string, unknown>[] = []
   for (const [name, v] of Object.entries(features)) {
     if (skip.has(name) || v === undefined || v === null) continue
     const el: Record<string, unknown> = { '@_name': name }
     if (typeof v === 'string') {
-      el['#text'] = v
+      el['#text'] = text(v)
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       el['@_value_type'] = typeof v
       el['#text'] = String(v)
     } else {
       el['@_value_type'] = 'json'
-      el['#text'] = JSON.stringify(v)
+      el['#text'] = text(JSON.stringify(v))
     }
     out.push(el)
   }
@@ -197,11 +199,11 @@ export function emitMMEAF(
 
   const mumoData: Record<string, unknown> = { '@_format_version': String(MMEAF_FORMAT_VERSION) }
   const cdata = cdataSections(newId())
-  const sections = opts.annotationSections ?? []
-  /** The element an annotation has in a section of its own, if any. (An
-   *  annotation on a tier is in the EAF layer whatever its type.) */
-  const sectionElement = (a: { type: string; features: Record<string, unknown> }) =>
-    a.features['tierId'] ? undefined : elementForType(sections, a.type)
+  const featureElems = (features: Record<string, unknown>, skip?: ReadonlySet<string>) => featureElemsIn(cdata, features, skip)
+  /** Textlets have a section of their own (mm:textlets, keyed by their
+   *  mark); every other annotation off the tiers is an mm:annotation,
+   *  whatever it is anchored to. */
+  const inTextlets = (a: { type: string; anchors: AnchorJSON[] }) => isTextlet(a) && a.anchors.some(x => x.type === 'mark')
 
   // mm:id_map
   // EAF ANNOTATION_IDs are sequential ("a1", "a2", …) and mumo IDs are not valid
@@ -573,12 +575,6 @@ export function emitMMEAF(
         '@_end_ms':   String(Math.round(c.endTime   * 1000)),
       })
 
-    } else if (c.type === 'annotation:add' && sectionElement(c.annotation)) {
-      // A pending annotation has the same element as a live one.
-      const element = sectionElement(c.annotation)!
-      const el = annotationToElement(element, c.annotation, anchorsToMM(c.annotation.anchors), featureElems, cdata)
-      suggestionElems.push({ ...base, '@_type': 'add_annotation', [`mm:${element.tag}`]: [el] })
-
     } else if (c.type === 'annotation:add') {
       const a  = c.annotation
       const ta = a.anchors.find(x => x.type === 'time')
@@ -648,7 +644,7 @@ export function emitMMEAF(
       suggestionElems.push({ ...base, '@_type': 'delete_relation', '@_relation_id': c.relationId })
 
     } else if (c.type === 'entity:add') {
-      suggestionElems.push({ ...base, '@_type': 'add_entity', 'mm:entity': [entityToMM(c.entity)] })
+      suggestionElems.push({ ...base, '@_type': 'add_entity', 'mm:entity': [entityToMM(c.entity, featureElems)] })
 
     } else if (c.type === 'entity:update') {
       // Only the fields the patch names are written; `props`, when patched,
@@ -791,8 +787,7 @@ export function emitMMEAF(
   // mm:textlets
 
   type TC = { value: string; vocabEntryId?: string; vocabId?: string }
-  // (annotations with a section of their own are written there — see below)
-  const textlets = store.allAnnotations().filter(a => !sectionElement(a) && a.anchors.some(x => x.type === 'mark'))
+  const textlets = store.allAnnotations().filter(inTextlets)
   if (textlets.length > 0) {
     const textletElems: Record<string, unknown>[] = []
     for (const ann of textlets) {
@@ -834,33 +829,17 @@ export function emitMMEAF(
     if (textletElems.length > 0) mumoData['mm:textlets'] = { 'mm:textlet': textletElems }
   }
 
-  // Annotation sections — the types a plugin has described elements for,
-  // whatever they are anchored to (a mark anchor is an mm:anchor here, like
-  // any other).
-  for (const section of sections) {
-    const groups: Record<string, unknown> = {}
-    for (const element of section.elements) {
-      const elements = store.allAnnotations()
-        .filter(a => sectionElement(a) === element)
-        .map(ann => annotationToElement(element, ann, anchorsToMM(ann.anchors), featureElems, cdata))
-      if (elements.length > 0) groups[`mm:${element.group}`] = { [`mm:${element.tag}`]: elements }
-    }
-    if (Object.keys(groups).length > 0) mumoData[`mm:${section.name}`] = groups
-  }
-
   // mm:annotations
   // Everything not covered elsewhere: tier annotations live in the EAF layer,
-  // mark-anchored annotations in mm:textlets. The rest — pattern slot annotations
-  // (feature-only refs like utteranceId/tokenId/patternId) and utterance/token/
-  // time/word-range-anchored annotations — are preserved here, with anchors
-  // emitted as mm:anchor children so any number of annotations can reference
-  // the same utterance or token.
+  // textlets in mm:textlets. The rest — whatever a plugin or the app keeps
+  // as annotations, of any type and anchored to anything — is here, each
+  // with its anchors as mm:anchor children and its features as mm:feature.
+  // They are written grouped by type (in document order within a type), so
+  // one kind of thing reads as one run in the file.
 
   const storeOnlyAnnotations = store.allAnnotations().filter(a =>
-    !sectionElement(a) &&
-    (!a.features['tierId'] || eafUnrepresentable.has(a.id)) &&
-    !a.anchors.some(x => x.type === 'mark')
-  )
+    (!a.features['tierId'] || eafUnrepresentable.has(a.id)) && !inTextlets(a)
+  ).sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
   if (storeOnlyAnnotations.length > 0) {
     mumoData['mm:annotations'] = {
       'mm:annotation': storeOnlyAnnotations.map(ann => {
@@ -945,7 +924,7 @@ export function emitMMEAF(
     const entities = store.allEntities()
     if (entities.length > 0) {
       mumoData['mm:entities'] = {
-        'mm:entity': entities.map(entityToMM),
+        'mm:entity': entities.map(e => entityToMM(e, featureElems)),
       }
     }
     const relations = store.allRelations()

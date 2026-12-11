@@ -2,14 +2,9 @@ import { promises as fs } from 'node:fs'
 import { join, basename } from 'node:path'
 import { unpackMumo } from '@mumo/serialization'
 import { parseMMEAF } from '@mumo/serialization'
-import { logicFileSection } from '@mumo/plugin-logic/file'
 import type { AnnotationJSON, PatternJSON, PatternSchemaJSON, TokenRecord } from '@mumo/core'
 import type Database from 'better-sqlite3'
 import { getFolders, rebuildFts } from './collection-db.js'
-
-/** The file sections read into the index: those of the plugins the app
- *  ships with (the index runs without the app's plugin host). */
-const FILE_SECTIONS = [logicFileSection]
 
 export interface SyncResult {
   scanned: number
@@ -89,7 +84,7 @@ async function indexDocument(
 ): Promise<boolean> {
   const raw = await fs.readFile(filePath)
   const unpacked = unpackMumo(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength))
-  const parsed = parseMMEAF(unpacked.mmeaf, { annotationSections: FILE_SECTIONS })
+  const parsed = parseMMEAF(unpacked.mmeaf)
 
   const title = basename(filePath, '.mumo')
   const now   = Date.now()

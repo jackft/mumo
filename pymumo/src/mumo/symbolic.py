@@ -16,8 +16,6 @@ Other lenses (dyadic, subgroup) are a groupby over the same rows.
 from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable
 
-from ._parse import register_annotation_section
-
 if TYPE_CHECKING:
     from .doc import MumoDoc
 
@@ -42,26 +40,6 @@ FEATURE_EVIDENCE = 'evidence'        # action annotation ids: what was DONE
 FEATURE_SAID = 'said'                # what it was SAID at: a textlet, or an utterance / token record
 FEATURE_REPLACES = 'replaces'        # replacement repair: proposition dropped
 GROUNDING_POLICY_KEY = 'mumo:groundingPolicy'
-
-# How propositions and acts are written in the file: the mm:logic section
-# (keep in sync with plugins/plugin-logic/src/file-section.ts).
-register_annotation_section({
-    'name': 'logic',
-    'elements': [
-        {
-            'type': INTERPRETATION_TYPE, 'group': 'propositions', 'tag': 'proposition',
-            'attributes': {FEATURE_NAME: 'name', FEATURE_LABEL: 'label', FEATURE_EPISTEMIC_STATUS: 'status'},
-            'text': {FEATURE_SOURCE: 'source'},
-            'json': {FEATURE_TERM: 'term'},
-        },
-        {
-            'type': GROUNDING_ACT_TYPE, 'group': 'acts', 'tag': 'act',
-            'attributes': {FEATURE_TARGET: 'target', FEATURE_PARTICIPANT: 'participant', FEATURE_ACT: 'type',
-                           FEATURE_STANCE: 'stance', FEATURE_REPLACES: 'replaces', FEATURE_SAID: 'said'},
-            'refs': {FEATURE_EVIDENCE: 'evidence'},
-        },
-    ],
-})
 
 STANCES = ('holds', 'disputes', 'trouble')
 ACT_KINDS = ('introduce', 'acknowledge', 'trouble', 'reject')
