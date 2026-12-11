@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ConflictEntry, PreviewSection } from '../apply-template-types.js'
+  import type { ConflictEntry, PreviewSection } from '@mumo/serialization'
 
   const {
     conflicts,
@@ -124,10 +124,10 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.6rem 0.75rem;
-    background: #fef2f2;
-    border: 1px solid #fca5a5;
+    background: var(--color-danger-light);
+    border: 1px solid var(--color-danger-border);
     border-radius: var(--radius-sm);
-    color: #991b1b;
+    color: var(--color-danger-text);
     font-size: var(--font-sm);
     font-weight: 600;
   }
@@ -152,7 +152,7 @@
   }
   .atd-conflict-row:first-child { border-top: none; }
   .atd-conflict-cat {
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--color-text-3);
@@ -165,13 +165,13 @@
     grid-row: 1;
     grid-column: 2;
     font-family: monospace;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
   }
   .atd-conflict-reason {
     grid-row: 2;
     grid-column: 2;
-    color: #b91c1c;
-    font-size: 0.8rem;
+    color: var(--color-danger-text);
+    font-size: var(--font-sm);
   }
 
   /* ── Preview state ────────────────────────────────────────────────────── */
@@ -193,7 +193,7 @@
   .atd-section-head {
     padding: 0.3rem 0.6rem;
     background: var(--color-bg-2);
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -211,16 +211,16 @@
 
   .atd-badge {
     flex-shrink: 0;
-    font-size: 0.65rem;
+    font-size: var(--font-2xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     padding: 1px 5px;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     margin-top: 1px;
   }
-  .atd-badge-add   { background: #d1fae5; color: #065f46; }
-  .atd-badge-merge { background: #dbeafe; color: #1e40af; }
+  .atd-badge-add   { background: var(--color-success-light); color: var(--color-success-text); }
+  .atd-badge-merge { background: var(--color-primary-light); color: var(--color-primary-dark); }
 
   .atd-item-body {
     display: flex;
@@ -228,8 +228,8 @@
     gap: 0.15rem;
     min-width: 0;
   }
-  .atd-item-name   { font-family: monospace; color: var(--color-text-1, #222); word-break: break-all; }
-  .atd-item-detail { font-size: 0.78rem; color: var(--color-text-muted); }
+  .atd-item-name   { font-family: monospace; color: var(--color-text-1); word-break: break-all; }
+  .atd-item-detail { font-size: var(--font-sm); color: var(--color-text-muted); }
 
   .atd-additions {
     display: flex;
@@ -238,18 +238,18 @@
     margin-top: 0.1rem;
   }
   .atd-addition {
-    font-size: 0.75rem;
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    border-radius: var(--radius-xs, 3px);
+    font-size: var(--font-xs);
+    background: var(--color-primary-light);
+    border: 1px solid var(--color-primary-border);
+    border-radius: var(--radius-xs);
     padding: 1px 5px;
-    color: #1e40af;
+    color: var(--color-primary-dark);
     font-family: monospace;
   }
 
   .atd-skipped {
     padding: 0.3rem 0.6rem;
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     color: var(--color-text-muted);
     border-top: 1px solid var(--color-bg-3);
     background: var(--color-bg-1);

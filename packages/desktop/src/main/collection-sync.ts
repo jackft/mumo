@@ -46,7 +46,9 @@ export async function syncFolders(db: Database.Database, folders?: string[]): Pr
         'SELECT id, mtime FROM documents WHERE path = ?'
       ).get(filePath) as { id: number; mtime: number } | undefined
 
-      if (existing && existing.mtime === mtime) continue
+      // Within a millisecond: pymumo records the same instant, and its
+      // arithmetic can differ from Node's in the last decimal places.
+      if (existing && Math.abs(existing.mtime - mtime) < 1) continue
 
       try {
         const indexed = await indexDocument(db, folder, filePath, mtime)
@@ -110,6 +112,7 @@ async function indexDocument(
     db.prepare('DELETE FROM document_metadata  WHERE document_id = ?').run(docId)
     db.prepare('DELETE FROM participants        WHERE document_id = ?').run(docId)
     db.prepare('DELETE FROM utterances          WHERE document_id = ?').run(docId)
+    db.prepare('DELETE FROM tokens              WHERE document_id = ?').run(docId)
     db.prepare('DELETE FROM pattern_schemas     WHERE document_id = ?').run(docId)
     db.prepare('DELETE FROM patterns            WHERE document_id = ?').run(docId)
     db.prepare('DELETE FROM tier_annotations    WHERE document_id = ?').run(docId)
@@ -186,6 +189,21 @@ async function indexDocument(
       if (startS !== null && endS !== null) {
         uttRows.push({ utteranceId: uttId, speaker, startS, endS, text })
       }
+    }
+
+    // Tokens, in order within each utterance — the ones the document
+    // stores. A file without stored tokens gets them re-derived on every
+    // parse under new ids, which is nothing to index.
+    const insertToken = db.prepare(`
+      INSERT INTO tokens (document_id, token_id, utterance_pm_id, pos, kind, text, start_s, end_s)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const tokenPos = new Map<string, number>()
+    for (const token of parsed.tokensStored ? parsed.tokens : []) {
+      const tokenIndexInUtt = tokenPos.get(token.uttId) ?? 0
+      tokenPos.set(token.uttId, tokenIndexInUtt + 1)
+      const times = parsed.tokenTimes[token.id]
+      insertToken.run(docId, token.id, token.uttId, tokenIndexInUtt, token.kind, token.text, times?.start ?? null, times?.end ?? null)
     }
 
     // Pattern schemas
@@ -324,6 +342,17 @@ function makeAnnotationResolver(
         }
       }
       // track-segment anchors carry no transcript position — skipped
+    }
+
+    // A dependent-tier annotation has no anchor: it names the utterance or
+    // the word it annotates in a feature.
+    const blockNodeId = ann.features['blockNodeId']
+    const tokenNodeId = ann.features['tokenNodeId']
+    if (ann.anchors.length === 0 && typeof blockNodeId === 'string') {
+      useUtt(blockNodeId, false)
+    } else if (ann.anchors.length === 0 && typeof tokenNodeId === 'string') {
+      const ts = tokenTimes[tokenNodeId]
+      uttFallbackTime(tokenById.get(tokenNodeId)?.uttId, ts?.start ?? null, ts?.end ?? null)
     }
 
     // symbolic (REF) annotations may carry no anchors of their own —

@@ -1,3 +1,4 @@
+import { ConstraintError } from './store.js'
 import type { AnnotationStore, SuggestedChange, TextletCode } from './store.js'
 
 /**
@@ -10,7 +11,9 @@ export function applySuggestedChange(store: AnnotationStore, change: SuggestedCh
   case 'textlet:add':
   case 'annotation:add': {
       const a = change.annotation
-      store.addAnnotation(a.type, a.anchors, a.features, a.id)
+      // By now there may be no place left for it; then it is not added.
+      try { store.addAnnotation(a.type, a.anchors, a.features, a.id) }
+      catch (error) { if (!(error instanceof ConstraintError)) throw error }
       break
     }
   case 'textlet:delete':
@@ -57,8 +60,31 @@ export function applySuggestedChange(store: AnnotationStore, change: SuggestedCh
   case 'annotation:delete':
       store.removeAnnotation(change.annotationId)
       break
+  case 'relation:add': {
+      const r = change.relation
+      // Idempotent under concurrent accepts: an identical live edge wins.
+      const duplicate = store.allRelations().some(existing =>
+        existing.type === r.type && existing.source === r.source && existing.target === r.target)
+      if (!duplicate) store.addRelation(r.type, r.source, r.target, r.id)
+      break
+    }
+  case 'relation:delete':
+      store.removeRelation(change.relationId)
+      break
   case 'annotation:update':
       store.updateAnnotation(change.annotationId, change.patch)
+      break
+  case 'entity:add': {
+      // Idempotent under concurrent accepts: the entity that is there wins.
+      const { id, type, name, ...rest } = change.entity
+      if (!store.getEntity(id)) store.addEntity(type, name, rest, id)
+      break
+    }
+  case 'entity:update':
+      store.updateEntity(change.entityId, change.patch)
+      break
+  case 'entity:delete':
+      store.removeEntity(change.entityId)
       break
   case 'pm:replace':
   case 'utt:set-participant':

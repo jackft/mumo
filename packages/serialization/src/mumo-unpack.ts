@@ -1,10 +1,14 @@
 import { unzipSync, strFromU8 } from 'fflate'
-import type { MumoManifest, MumoCVEntry } from './mumo-types.js'
+import { checkArchiveVersion } from './format-version.js'
+import type { MumoManifest, MumoArtifactEntry, MumoCVEntry, MumoStoreExtra } from './mumo-types.js'
 
 export interface MumoUnpackResult {
   manifest: MumoManifest
   mmeaf: string
   images: Map<string, Uint8Array>
+  artifactEntries: MumoArtifactEntry[]
+  /** Embedded artifact bytes keyed by stable Core artifact id. */
+  artifacts: Map<string, Uint8Array>
   /** Serialized JSON string for `TrackSetStore.loadJSON()`, or null if absent. */
   trackSetsJSON: string | null
   /** Detection buffers keyed by `"${trackSetId}/${trackId}"`. */
@@ -15,6 +19,8 @@ export interface MumoUnpackResult {
   cvEntries: MumoCVEntry[]
   /** CV artifact bytes keyed by archive path. */
   cvFiles: Map<string, Uint8Array>
+  /** Plugin data sidecar of an older archive (see store-extra.ts), else null. */
+  storeExtra: MumoStoreExtra | null
 }
 
 /**
@@ -46,6 +52,7 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
   const manifestRaw = files['manifest.json']
   if (!manifestRaw) throw new Error('.mumo: missing manifest.json')
   const manifest = JSON.parse(strFromU8(manifestRaw)) as MumoManifest
+  checkArchiveVersion(manifest.version)
 
   const mmeafRaw = files[manifest.mmeaf]
   if (!mmeafRaw) throw new Error(`.mumo: missing ${manifest.mmeaf}`)
@@ -55,6 +62,13 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
   for (const entry of manifest.images) {
     const raw = files[entry.path]
     if (raw) images.set(entry.path, raw)
+  }
+
+  const artifactEntries = manifest.artifacts ?? []
+  const artifacts = new Map<string, Uint8Array>()
+  for (const entry of artifactEntries) {
+    const raw = files[entry.path]
+    if (raw) artifacts.set(entry.id, raw)
   }
 
   let trackSetsJSON: string | null = null
@@ -83,5 +97,11 @@ export function unpackMumo(data: Uint8Array): MumoUnpackResult {
     if (raw) cvFiles.set(entry.path, raw)
   }
 
-  return { manifest, mmeaf, images, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles }
+  let storeExtra: MumoStoreExtra | null = null
+  if (manifest.storeExtra) {
+    const raw = files[manifest.storeExtra]
+    if (raw) storeExtra = JSON.parse(strFromU8(raw)) as MumoStoreExtra
+  }
+
+  return { manifest, mmeaf, images, artifactEntries, artifacts, trackSetsJSON, trackBuffers, pitch, cvEntries, cvFiles, storeExtra }
 }

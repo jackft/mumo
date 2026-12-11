@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { parseMMETF, parseMMEAF, emitMMEAF, emitMMETF } from '../src/index.js'
 import { AnnotationStore } from '@mumo/core'
-import { buildTemplateMerge } from '../../mumo/src/template-merge.js'
+import { buildTemplateMerge } from '../src/template-merge.js'
 
 function makeStore() { return new AnnotationStore() }
 

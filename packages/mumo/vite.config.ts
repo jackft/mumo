@@ -2,6 +2,12 @@ import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import wasm from 'vite-plugin-wasm'
 import { visualizer } from 'rollup-plugin-visualizer'
+import { audioModelsPlugin } from './audio-models.config'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+
+const require = createRequire(import.meta.url)
+const libavoidWasmPath = resolve(dirname(require.resolve('libavoid-js')), 'libavoid.wasm')
 
 function normalizeBasePath(value: string | undefined): string {
   if (!value) return './'
@@ -11,8 +17,15 @@ function normalizeBasePath(value: string | undefined): string {
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? normalizeBasePath(process.env['MUMO_BASE_PATH']) : '/',
+  resolve: {
+    // libavoid ships the binary beside its JS entry but intentionally does
+    // not expose deep imports. Alias the asset before package resolution so
+    // Vite can emit it as a separate WASM file.
+    alias: { 'virtual:libavoid-wasm-url': `${libavoidWasmPath}?url` },
+  },
   plugins: [
     process.env['ANALYZE'] && visualizer({ open: true, gzipSize: true, brotliSize: true }),
+    audioModelsPlugin(),
     svelte({
     onwarn(warning, defaultHandler) {
       // currentDoc is intentionally non-reactive (plain assignment for perf)

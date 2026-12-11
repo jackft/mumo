@@ -1,11 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { askConfirm } from '../shell/ask.svelte.js'
+  import { highlightOf, TEXTLET_HIGHLIGHTS } from '../transcript/textletHighlight.js'
+  import { onMount, tick } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
-  import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry } from '@mumo/core'
-  import { getMarkText, getWordRangeText } from '@mumo/core'
+  import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
+  import { alignedAnnotations, entitiesWithPending, getMarkText, getWordRangeText, REL_MENTIONS, relationsWithPending, writeEntityAdd, writeRelationAdd, writeRelationRemove } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
+  import { entityColorHex } from '@mumo/core'
+  import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
+  import type { TextletTimelineLinks } from '../transcript/transcriptLinks.svelte.js'
 
-  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, suggestMode = false, myAuthorId = 'Anonymous' }: {
+  const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous', timelineLinks, display, textletRequest = null }: {
+    /** A textlet to open the panel on (live, or still only suggested). */
+    textletRequest?: { id: string; n: number } | null
+    /** Whether textlets are highlighted in the transcript, and the switch for it. */
+    display?: { readonly shown: boolean; toggle: () => void }
     store: AnnotationStore
     annotations: Annotation[]
     patterns: Pattern[]
@@ -14,9 +23,72 @@
     tokenStore: TokenStore
     onDelete: (annId: string, markId: string) => void
     onHoverMark: (markId: string | null) => void
+    onScrollToMark: (markId: string) => void
     suggestMode?: boolean
     myAuthorId?: string
+    /** Linking a textlet to an annotation on the timeline. */
+    timelineLinks?: TextletTimelineLinks
   } = $props()
+
+  // Entities linked to textlets — kept fresh via the store's own events, same idiom
+  // as the suggestions subscription below, since relation/entity changes don't
+  // otherwise touch the `annotations` prop this component already reacts to.
+  let _entities = $state<EntityJSON[]>([])
+  let _relVersion = $state(0)
+  // In Track changes the panel shows what a reviewer would see once pending
+  // changes land, so a link just suggested is visible straight away.
+  const mode = $derived({ suggest: suggestMode })
+  const visibleEntities = () => suggestMode ? entitiesWithPending(store) : store.allEntities()
+  onMount(() => {
+    const bump = () => { _entities = visibleEntities(); _relVersion++ }
+    bump()
+    store.on('entities:changed', bump)
+    store.on('relation:add', bump)
+    store.on('relation:remove', bump)
+    store.on('suggestions:changed', bump)
+    return () => {
+      store.off('entities:changed', bump)
+      store.off('relation:add', bump)
+      store.off('relation:remove', bump)
+      store.off('suggestions:changed', bump)
+    }
+  })
+  $effect(() => { void suggestMode; _entities = visibleEntities() })
+  function mentionRelations(annId: string) {
+    const relations = suggestMode ? relationsWithPending(store) : store.relationsFor(annId)
+    return relations.filter(r => r.type === REL_MENTIONS && r.source === annId)
+  }
+  function entitiesForTextlet(annId: string): EntityJSON[] {
+    void _relVersion  // reactivity dependency
+    const byId = new Map(_entities.map(entity => [entity.id, entity]))
+    return mentionRelations(annId).flatMap(r => byId.get(r.target) ?? [])
+  }
+  /** The timed annotations a textlet's text is aligned with, as "tier: value". */
+  function alignedLabels(annId: string): string[] {
+    void _relVersion  // reactivity dependency
+    return alignedAnnotations(store, annId).map(ann => {
+      const tier = ann.features.tierId ? store.getTier(ann.features.tierId)?.name : undefined
+      const value = ann.type || '(no value)'
+      return tier ? `${tier}: ${value}` : value
+    })
+  }
+  function timelineLinksOf(annId: string) {
+    void _relVersion  // reactivity dependency
+    return timelineLinks?.alignmentsFrom(annId) ?? []
+  }
+  function linkEntity(t: Annotation, entityId: string) {
+    if (mentionRelations(t.id).some(r => r.target === entityId)) return
+    writeRelationAdd(store, mode, REL_MENTIONS, t.id, entityId)
+  }
+  function createAndLinkEntity(t: Annotation, type: string, name: string) {
+    store.transact(() => {
+      const ent = writeEntityAdd(store, mode, type, name)
+      linkEntity(t, ent.id)
+    })
+  }
+  function unlinkEntity(t: Annotation, entityId: string) {
+    for (const r of mentionRelations(t.id)) if (r.target === entityId) writeRelationRemove(store, mode, r.id)
+  }
 
   let _suggestions = $state<Suggestion[]>([])
   onMount(() => {
@@ -26,11 +98,38 @@
     return () => store.off('suggestions:changed', update)
   })
 
-  const textlets = $derived(
-    annotations.filter(a => a.anchors.some(x => x.type === 'mark'))
-  )
+  /** Where each mark first appears in the transcript, counting from its
+   *  start: the order the textlets are listed in. */
+  const markOrder = $derived.by(() => {
+    const order = new Map<string, number>()
+    doc.forEach(block => block.descendants?.((node) => {
+      for (const mark of node.marks ?? []) {
+        if (mark.type.name !== 'annotation') continue
+        const id = mark.attrs['id'] as string
+        if (!order.has(id)) order.set(id, order.size)
+      }
+      return true
+    }))
+    return order
+  })
+
+  /** The textlets, in the order their text comes in the transcript (so in
+   *  time order); any whose text cannot be found come last. */
+  const textlets = $derived.by(() => {
+    const place = (a: Annotation) => {
+      const mark = a.anchors.find(x => x.type === 'mark')
+      return (mark ? markOrder.get(mark.markId) : undefined) ?? Number.MAX_SAFE_INTEGER
+    }
+    return annotations
+      .filter(a => a.anchors.some(x => x.type === 'mark'))
+      .map((a, index) => ({ a, at: place(a), index }))
+      .sort((x, y) => x.at - y.at || x.index - y.index)
+      .map(entry => entry.a)
+  })
 
   let expandedId       = $state<string | null>(null)
+  /** The expanded textlet's Style section is unfolded. */
+  let styleOpen        = $state(false)
   let expandedGhostId  = $state<string | null>(null)
   let codeInput        = $state('')
   let ghostCodeInputs  = $state<Map<string, string>>(new Map())
@@ -80,6 +179,25 @@
   }
   const addSugs = $derived(_suggestions.filter(s => s.change.type === 'textlet:add'))
 
+  // Asked to show a textlet (one just made, say): open it, bring it into
+  // view, and put the cursor where a code is typed. It may arrive a moment
+  // after the ask, so wait until it is listed.
+  let handledRequest = 0
+  $effect(() => {
+    const request = textletRequest
+    if (!request || request.n === handledRequest) return
+    const ghost = addSugs.find(s => s.change.type === 'textlet:add' && s.change.annotation.id === request.id)
+    if (!ghost && !textlets.some(t => t.id === request.id)) return
+    handledRequest = request.n
+    if (ghost) expandedGhostId = ghost.id
+    else { expandedId = request.id; codeInput = '' }
+    void tick().then(() => {
+      const row = document.querySelector<HTMLElement>(`.textlet-item[data-textlet-id="${CSS.escape(request.id)}"]`)
+      row?.scrollIntoView({ block: 'nearest' })
+      row?.querySelector<HTMLInputElement>('.code-input')?.focus()
+    })
+  })
+
   function toggle(id: string) {
     expandedId = expandedId === id ? null : id
     codeInput = ''
@@ -89,7 +207,7 @@
     return patterns.filter(f => f.slots.some(s => s.annotationId === annId))
   }
 
-  function deleteTextlet(t: Annotation) {
+  async function deleteTextlet(t: Annotation) {
     if (suggestMode) {
       store.addSuggestion({ type: 'textlet:delete', textletId: t.id }, 'user:local')
       return
@@ -100,7 +218,7 @@
         const schema = store.getPatternSchema(f.schemaId)
         return schema?.name ?? f.id.slice(0, 6)
       }).join(', ')
-      if (!confirm(`This textlet is referenced by: ${names}.\nDelete anyway?`)) return
+      if (!await askConfirm(`This textlet is referenced by: ${names}.\nDelete anyway?`, { confirmLabel: 'Delete', danger: true })) return
     }
     const markAnchor = t.anchors.find(a => a.type === 'mark')
     if (markAnchor && markAnchor.type === 'mark') {
@@ -272,7 +390,7 @@
         {@const gnote  = ghostNote(sug)}
         {@const gexpanded = expandedGhostId === sug.id}
         {@const gcodeInput = ghostCodeInputs.get(sug.id) ?? ''}
-        <div class="textlet-item ghost-item" class:expanded={gexpanded}>
+        <div class="textlet-item ghost-item" class:expanded={gexpanded} data-textlet-id={a.id}>
           <div class="textlet-row">
             <button class="textlet-select ghost-label"
               onclick={() => { expandedGhostId = gexpanded ? null : sug.id }}
@@ -349,6 +467,13 @@
   </div>
 {/if}
 
+{#if display && textlets.length > 0}
+  <label class="display-toggle" title="Show or hide the highlighting of textlets in the transcript (also in the View menu)">
+    <input type="checkbox" checked={display.shown} onchange={() => { display.toggle() }} />
+    Highlight in transcript
+  </label>
+{/if}
+
 {#if textlets.length === 0 && addSugs.length === 0}
   <div class="empty-state">No textlets yet.<br/>Select text and use + annotate.</div>
 {:else if textlets.length > 0}
@@ -359,19 +484,26 @@
       {@const expanded = expandedId === t.id}
       {@const comment = hasAnyNotes(t) ? notesSummaryText(t) : undefined}
       {@const tcodes = codes(t)}
+      {@const tEntities = entitiesForTextlet(t.id)}
       {@const dSugs = deleteSugs(t.id)}
       {@const acSugs = addCodeSugs(t.id)}
       {@const rcSugs = removeCodeSugs(t.id)}
 
-      <div class="textlet-item" class:expanded>
+      <div class="textlet-item" class:expanded data-textlet-id={t.id}>
         <!-- Summary row -->
         <div class="textlet-row">
           <button class="textlet-select"
-            onclick={() => toggle(t.id)}
+            onclick={() => { toggle(t.id); if (markAnchor && markAnchor.type === 'mark') onScrollToMark(markAnchor.markId) }}
             onmouseenter={() => markAnchor && markAnchor.type === 'mark' && onHoverMark(markAnchor.markId)}
             onmouseleave={() => onHoverMark(null)}
           >
             <span class="textlet-text">{text}</span>
+            {#each tEntities as ent (ent.id)}
+              <span class="entity-chip" style="--chip-color: {entityColorHex(ent)}" title="{ent.type}: {ent.name}">{ent.name}</span>
+            {/each}
+            {#each alignedLabels(t.id) as label (label)}
+              <span class="aligned-with" title="Aligned with the timeline annotation {label}">⇄ {label}</span>
+            {/each}
             {#if tcodes.length > 0}
               <span class="code-count" title={tcodes.map(c => c.value).join(', ')}>{tcodes.length} code{tcodes.length > 1 ? 's' : ''}</span>
             {/if}
@@ -515,6 +647,70 @@
               {/each}
             </div>
 
+            <!-- Style: folded away until asked for -->
+            <div class="body-section">
+              <button class="section-label style-toggle" aria-expanded={styleOpen} onclick={() => { styleOpen = !styleOpen }}>
+                <span class="style-chevron" class:open={styleOpen}>▸</span> Style
+              </button>
+              {#if styleOpen}
+              <div class="highlight-row" title="How this textlet is highlighted in the transcript">
+                {#each TEXTLET_HIGHLIGHTS as h (h.id)}
+                  <button class="highlight-swatch" class:chosen={highlightOf(t) === h.id} title={h.label} aria-label={h.label} aria-pressed={highlightOf(t) === h.id}
+                    onclick={() => { if (h.id === TEXTLET_HIGHLIGHTS[0].id) clearFeature(t, 'highlight'); else setFeature(t, 'highlight', h.id) }}>
+                    <span style={h.css}>{h.id === 'none' ? '∅' : 'a'}</span>
+                  </button>
+                {/each}
+              </div>
+              {/if}
+            </div>
+
+            <!-- Entities -->
+            <div class="body-section">
+              <span class="section-label">Entities</span>
+              {#if tEntities.length > 0}
+                <div class="codes-row">
+                  {#each tEntities as ent (ent.id)}
+                    <span class="code-tag entity-tag" style="--chip-color: {entityColorHex(ent)}">
+                      {ent.type}: {ent.name}
+                      <button class="code-remove" onclick={() => unlinkEntity(t, ent.id)} title="Unlink">×</button>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              <EntityInlinePicker
+                entities={_entities}
+                value={null}
+                placeholder="Link entity…"
+                onpick={(id) => linkEntity(t, id)}
+                oncreate={(type, name) => createAndLinkEntity(t, type, name)}
+                onclear={() => {}}
+              />
+            </div>
+
+            <!-- Timeline annotations this text is aligned with -->
+            {#if timelineLinks}
+              {@const links = timelineLinksOf(t.id)}
+              {@const target = timelineLinks.selectedLinkable}
+              <div class="body-section">
+                <span class="section-label">Timeline</span>
+                {#if links.length > 0}
+                  <div class="codes-row">
+                    {#each links as link (link.relationId)}
+                      <span class="code-tag">
+                        {link.label}
+                        <button class="code-remove" onclick={() => timelineLinks.removeAlignment(link.relationId)} title="Unlink">×</button>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
+                {#if !target}
+                  <span class="timeline-link-hint">Select an annotation on the timeline to link it here.</span>
+                {:else if !links.some(link => link.annotationId === target.id)}
+                  <button class="timeline-link-btn" onclick={() => timelineLinks.linkTextletToSelected(t.id)}>Link to {target.label}</button>
+                {/if}
+              </div>
+            {/if}
+
             <!-- Codes -->
             <div class="body-section">
               <span class="section-label">Codes</span>
@@ -605,7 +801,7 @@
   .textlet-row {
     display: flex;
     align-items: baseline;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
   }
   .textlet-row:hover { background: var(--color-bg-2); }
   .textlet-item.expanded > .textlet-row { background: var(--color-active-light); }
@@ -616,9 +812,13 @@
     cursor: pointer; font: inherit; color: inherit; text-align: left; min-width: 0;
   }
 
+  /* Same hardcoded color/font as PatternsPanel's .slot-text and
+   * LogicPanel's quoted-evidence text — a quote should look the same
+   * wherever it's cited from. */
   .textlet-text {
     flex: 1;
-    color: var(--color-text-2);
+    color: var(--color-quote);
+    font-family: 'CMU Serif', 'Computer Modern', Georgia, serif;
     font-style: italic;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -635,21 +835,46 @@
     flex-shrink: 0;
   }
 
-  .note-popup-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay-panel, 1000);
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: default;
+  .timeline-link-hint { font-size: var(--font-xs); color: var(--color-text-muted); }
+  .timeline-link-btn { font-size: var(--font-xs); align-self: flex-start; padding: 1px 6px; }
+  .aligned-with {
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
+    flex-shrink: 0;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .entity-chip {
+    font-size: var(--font-xs);
+    color: var(--color-text-1);
+    background: color-mix(in srgb, var(--chip-color) 22%, var(--color-bg-0));
+    border: 1px solid color-mix(in srgb, var(--chip-color) 55%, var(--color-border));
+    border-radius: var(--radius-xs);
+    padding: 0 5px;
+    flex-shrink: 0;
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
+  .code-tag.entity-tag {
+    background: color-mix(in srgb, var(--chip-color) 22%, var(--color-bg-0));
+    color: var(--color-text-1);
+    border-color: color-mix(in srgb, var(--chip-color) 55%, var(--color-border));
+  }
+  .code-tag.entity-tag .code-remove { color: var(--color-text-1); }
+  .code-tag.entity-tag .code-remove:hover { color: var(--color-danger); }
+
   .note-popup {
+    min-width: 0;
+    overflow: visible;
     position: fixed;
-    z-index: calc(var(--z-overlay-panel, 1000) + 1);
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
+    z-index: calc(var(--z-overlay-panel) + 1);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
     border-radius: 5px;
     padding: 0.5rem 0.65rem;
     box-shadow: 0 3px 10px rgba(0,0,0,0.14);
@@ -670,6 +895,16 @@
     padding: 0.55rem 0.75rem 0.7rem;
   }
 
+  .display-toggle { display: flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.6rem; font-size: var(--font-sm); color: var(--color-text-muted); border-bottom: 1px solid var(--color-divider); }
+  .style-toggle { display: flex; align-items: center; gap: 0.25rem; border: none; background: none; padding: 0; cursor: pointer; align-self: flex-start; }
+  .style-toggle:hover { color: var(--color-text-1); }
+  .style-chevron { display: inline-block; transition: transform 0.1s; }
+  .style-chevron.open { transform: rotate(90deg); }
+  .highlight-row { display: flex; gap: 3px; }
+  .highlight-swatch { padding: 1px; border: 1px solid var(--color-border); border-radius: 0; background: var(--color-bg-0); line-height: 1; }
+  .highlight-swatch span { display: block; width: 1.3rem; padding: 2px 0; text-align: center; font-size: var(--font-sm); }
+  .highlight-swatch:hover { border-color: var(--color-text-muted); }
+  .highlight-swatch.chosen { border-color: var(--color-primary); outline: 1px solid var(--color-primary); }
   .body-section {
     display: flex;
     flex-direction: column;
@@ -677,34 +912,16 @@
   }
 
   .section-label {
-    font-size: 0.68rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--color-text-muted);
   }
 
-  .note-header { display: flex; align-items: center; justify-content: space-between; }
-  .note-add-btn { font-size: 0.65rem; padding: 0.1rem 0.4rem; border: 1px solid var(--color-active); border-radius: var(--radius-xs, 3px); background: transparent; color: var(--color-active-dark); cursor: pointer; font-weight: 600; }
-  .note-add-btn:hover { background: var(--color-active-light); }
-  .note-entry { display: flex; flex-direction: column; gap: 0.15rem; }
-  .note-entry-meta { display: flex; align-items: center; gap: 0.4em; }
-  .note-entry-meta .note-delete-btn { margin-left: auto; }
-  .note-entry-author { font-size: 0.65rem; font-weight: 600; color: var(--color-text-muted); }
-  .note-entry-date { font-size: 0.65rem; color: var(--color-text-muted); }
-  .note-delete-btn { background: none; border: none; cursor: pointer; font-size: 0.8rem; color: #bbb; padding: 0 0.2rem; line-height: 1; border-radius: var(--radius-2xs, 2px); }
-  .note-delete-btn:hover { color: #c44; background: #fde; }
-  .note-entry-text { resize: vertical; width: 100%; box-sizing: border-box; }
-  .note-empty { font-size: 0.68rem; color: var(--color-text-muted); margin: 0; font-style: italic; }
-  .note-other { font-size: 0.68rem; color: var(--color-text-muted); padding: 0.2rem 0.35rem; background: #f5f5f5; border-radius: var(--radius-xs, 3px); white-space: pre-wrap; word-break: break-word; display: flex; flex-direction: column; gap: 0.1rem; }
-  .note-other-meta { display: flex; align-items: baseline; gap: 0.4em; }
-  .note-other-author { font-weight: 600; }
-  .note-other-date { font-size: 0.62rem; color: #bbb; }
-  .note-other-text { display: block; }
-
   .textlet-body textarea {
     resize: vertical;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     min-height: 44px;
   }
 
@@ -726,7 +943,7 @@
     border: 1px solid var(--color-primary-border);
     border-radius: var(--radius-xs);
     padding: 1px 6px 1px 8px;
-    font-size: 0.76rem;
+    font-size: var(--font-xs);
     font-weight: 500;
   }
 
@@ -743,7 +960,7 @@
     border: none;
     padding: 0 1px;
     cursor: pointer;
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     color: var(--color-primary-dark);
     line-height: 1;
     opacity: 0.6;
@@ -754,48 +971,35 @@
     display: flex;
     gap: 0.3rem;
   }
-  .code-input { flex: 1; min-width: 0; font-size: 0.8rem; }
+  .code-input { flex: 1; min-width: 0; font-size: var(--font-sm); }
 
   .vocab-row { margin-top: 0.15rem; }
-  .vocab-row select { width: 100%; font-size: 0.8rem; }
+  .vocab-row select { width: 100%; font-size: var(--font-sm); }
 
   /* ── Suggestion boxes ────────────────────────────────────────── */
 
   .sug-box {
-    border-top: 1px solid #ffc107;
-    border-bottom: 1px solid #ffc107;
-    background: #fffbf0;
+    border-top: 1px solid var(--color-warn-border);
+    border-bottom: 1px solid var(--color-warn-border);
+    background: var(--color-warn-bg);
     padding: 0.18rem 0.75rem;
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
   }
   .sug-box-label {
-    font-size: 0.63rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #b45309;
+    color: var(--color-warn-text);
     padding-top: 0.1rem;
   }
-  .sug-row { display: flex; flex-direction: column; gap: 0.08rem; padding-top: 0.12rem; border-top: 1px solid #fde68a; }
+  .sug-row { display: flex; flex-direction: column; gap: 0.08rem; padding-top: 0.12rem; border-top: 1px solid var(--color-warn-light); }
   .sug-row:first-of-type { border-top: none; }
-  .sug-row-author { display: flex; justify-content: space-between; font-size: 0.65rem; font-weight: 600; color: var(--color-text-3); }
-  .sug-timestamp { font-weight: 400; color: var(--color-text-muted); }
-  .sug-row-main { display: flex; align-items: center; gap: 0.3rem; font-size: 0.78rem; }
-  .sug-note-btn { background: none; border: none; padding: 0; font-size: 0.65rem; font-style: italic; color: var(--color-text-muted); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sug-note-btn:global(.truncated) { cursor: pointer; }
-  .sug-note-btn:global(.truncated):hover { color: var(--color-text-2); text-decoration: underline; }
-  .sug-btn { padding: 0 0.28rem; border-radius: var(--radius-xs); border: 1px solid; background: none; cursor: pointer; font-size: 0.78rem; line-height: 1.5; }
-  .sug-check { color: var(--color-active-dark); border-color: var(--color-active); }
-  .sug-check:hover { background: var(--color-active-light); }
-  .sug-x { color: var(--color-danger); border-color: var(--color-danger); }
-  .sug-x:hover { background: var(--color-danger-light); }
-  .sug-arrow { color: #b45309; font-size: 0.72rem; flex-shrink: 0; }
   .sug-trash { display: flex; align-items: center; }
-  .sug-val { font-size: 0.77rem; color: var(--color-text-1); flex: 1; min-width: 0; }
 
-  .note-popup-author { font-size: 0.72rem; font-weight: 600; color: var(--color-text-3); margin-bottom: 0.2rem; }
+  .note-popup-author { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-3); margin-bottom: 0.2rem; }
 
   .ghost-item { opacity: 0.85; }
   .ghost-label {

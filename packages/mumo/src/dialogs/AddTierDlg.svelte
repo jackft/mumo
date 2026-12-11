@@ -2,7 +2,9 @@
   import { untrack } from 'svelte'
   import type { LinguisticType, TierConstraint, ParticipantJSON } from '@mumo/core'
 
-  const { participant = '', parentLaneId = '', lingTypes, participants = [], validateName, onconfirm, onclose }: {
+  const { participant = '', parentLaneId = '', symbolicOnly = false, lingTypes, participants = [], validateName, onconfirm, onclose }: {
+    /** The parent has no times of its own, so only symbolic kinds of tier fit under it. */
+    symbolicOnly?: boolean
     participant?: string
     parentLaneId?: string
     lingTypes: LinguisticType[]
@@ -49,9 +51,9 @@
     <input bind:value={name} placeholder="e.g. gesture" autofocus />
   </label>
   {#if nameError}
-    <p class="name-error">{nameError}</p>
+    <p class="field-note error">{nameError}</p>
   {:else if !isBlockTier && finalName && finalName !== name.trim()}
-    <p class="name-preview">Will be created as <b>{finalName}</b></p>
+    <p class="field-note">Will be created as <b>{finalName}</b></p>
   {/if}
 
   {#if !isChild}
@@ -79,10 +81,15 @@
           <option value="" disabled>— choose a constraint —</option>
           <option value="symbolic_association">Symbolic association — 1:1 label per item</option>
           <option value="symbolic_subdivision">Symbolic subdivision — ordered labels that subdivide the item</option>
-          <option value="included_in">Included in — annotations within item span, gaps allowed</option>
-          <option value="time_subdivision">Time subdivision — annotations subdivide the item span</option>
+          {#if !symbolicOnly}
+            <option value="included_in">Included in — annotations within item span, gaps allowed</option>
+            <option value="time_subdivision">Time subdivision — annotations subdivide the item span</option>
+          {/if}
         </select>
       </label>
+      {#if symbolicOnly}
+        <p class="field-note">The parent has no times of its own, so only symbolic tiers fit under it. Give it times first to add a time-based tier.</p>
+      {/if}
     {/if}
   {/if}
 
@@ -103,7 +110,7 @@
       Linguistic type (optional)
       <select bind:value={linguisticTypeId}>
         <option value="">— none —</option>
-        {#each lingTypes as lt (lt.id)}
+        {#each lingTypes.filter(lt => !symbolicOnly || lt.constraint === 'symbolic_association' || lt.constraint === 'symbolic_subdivision') as lt (lt.id)}
           <option value={lt.id}>{lt.name}{lt.constraint ? ` · ${lt.constraint}` : ''}</option>
         {/each}
       </select>
@@ -118,14 +125,4 @@
 
 <style>
   .dlg { min-width: 380px; }
-  .name-error {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-danger, #FF0000);
-  }
-  .name-preview {
-    margin: 2px 0 0;
-    font-size: 0.78rem;
-    color: var(--color-text-2, #444);
-  }
 </style>

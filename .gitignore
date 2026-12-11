@@ -12,6 +12,10 @@ node_modules/
 target/
 src-tauri/target/
 
+# Scratch dir for building the camera-calibration experiment's custom
+# opencv.js (opencv/emsdk clones — see experiments/camera-calibration/opencv/build.sh)
+/tmp/
+
 # Server runtime data
 packages/server/data/
 
@@ -22,6 +26,7 @@ Thumbs.db
 *.swo
 .idea/
 .vscode/settings.json
+.claude/settings.local.json
 
 # Vite cache / temp files
 .vite/
@@ -36,6 +41,8 @@ Thumbs.db
 *.wav
 *.cha
 *.mumo
+# A public ACLEW gold-standard file the serialization tests read.
+!packages/serialization/tests/fixtures/*.eaf
 /*.mmeaf
 *.json.gz
 *.csv
@@ -52,3 +59,37 @@ __pycache__/
 .venv/
 *.egg-info/
 .ipynb_checkpoints/
+
+!pymumo/tests/data/*.mumo
+
+# Local-only: design notes, prototypes, the Wordgard migration scratch, and
+# the Providence corpus demo (corpus data + its demo pages)
+/docs/
+/experiments/
+/wg/
+/wordgard-main.zip
+/providence/
+packages/mumo/demo-providence.html
+packages/mumo/demo-repair-folia.html
+packages/mumo/src/demo/providence.ts
+packages/mumo/tests/providence-demo.test.ts
+
+# Research data (BFUSA / ProxiPrime tracking, camera calibration) stays local
+packages/tracking-fixer/data/
+packages/camera-calibration/testdata/
+packages/camera-calibration/test/fixtures/
+packages/tracking-fixer/tmp/
+packages/tracking-fixer/backend/data/
+packages/tracking-fixer/backend/.venv/
+
+# Working plans stay local
+PLAN.md
+
+# Demo pages and their data (Providence, game13) stay local
+packages/mumo/public/symbol/
+packages/mumo/src/demo/
+packages/mumo/symbol-core.html
+packages/mumo/demo-symbol.html
+packages/mumo/tests/game13-logic-demo.test.ts
+pymumo/tests/data/game13_grounding.json
+pymumo/tests/test_symbolic_game13.py

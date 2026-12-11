@@ -8,14 +8,22 @@
     },
     "packages/*": {},
     "packages/mumo": {
-      "entry": [],
-      "ignore": []
+      "entry": []
+    },
+    "packages/profiling": {
+      // Run by hand or through the `profile` script's `sh -c` wrapper, which
+      // knip cannot read; the harness pages load harness*.ts by <script src>.
+      "entry": ["src/run.ts", "src/load-profile.ts", "src/harness*.ts", "electron-shell/main.cjs"],
+      // One-off verification scripts.
+      "ignore": ["*_tmp.mjs", "measure-full.mjs"]
     },
     "packages/desktop": {
-      "project": ["src/**", "*.ts"]
+      // Run by the package's own `test` (under Electron) and `e2e` scripts.
+      "entry": ["tests-electron/**/*.test.ts", "e2e/**/*.test.ts"],
+      "project": ["src/**", "*.{ts,svelte}"]
     }
   },
   "tags": ["+public"],
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["wasm-pack", "xmllint"]
+  "ignoreBinaries": ["wasm-pack", "xmllint", "ffmpeg"]
 }

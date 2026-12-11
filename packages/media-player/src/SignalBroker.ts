@@ -1,4 +1,5 @@
 import type { SpectrogramTile, WaveformBins } from '@mumo/timeline'
+import { AUDIO_MODELS } from './audioModels.js'
 import type { SpectrogramSettings, WorkerResponse, VadSegment, VadSettings, PitchTrack, PitchSettings } from './types.js'
 
 export interface SignalCallbacks {
@@ -43,6 +44,7 @@ export class SignalBroker {
   /** ONNX asset URLs (Silero + SwiftF0 models, ort wasm dir), resolved against document.baseURI —
    *  the app root next to which the public assets are served in dev, web, and packaged Electron. */
   private _assets(): Record<string, unknown> {
+    if (!AUDIO_MODELS) return {}  // model-free build: the VAD/SwiftF0 runs see no assets and skip
     const wasmBase = new URL('./', document.baseURI).href
     return {
       __vad: { modelUrl: new URL('silero_vad_legacy.onnx', document.baseURI).href, wasmBase },

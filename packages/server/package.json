@@ -10,18 +10,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^2.0.6",
+    "@hono/node-server": "^2.1.8",
     "@mumo/core": "workspace:*",
-    "hono": "^4.12.27",
-    "ws": "^8.21.0",
+    "hono": "^4.13.18",
+    "ws": "^8.23.0",
     "y-leveldb": "^0.2.0",
     "y-websocket": "^1.5.4",
-    "yjs": "^13.6.31"
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "@types/ws": "^8.18.1",
-    "tsx": "^4.22.4",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.3"
   }
 }

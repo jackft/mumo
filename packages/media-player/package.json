@@ -8,19 +8,23 @@
   },
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./PlayerController": "./src/PlayerController.ts",
+    "./MultiMediaPlayer": "./src/MultiMediaPlayer.ts",
+    "./DecodeDebugPlugin": "./src/plugins/video/DecodeDebugPlugin.ts",
+    "./platform": "./src/platform.ts"
   },
   "dependencies": {
     "@mumo/core": "workspace:*",
     "@mumo/timeline": "workspace:*",
-    "onnxruntime-web": "^1.27.0",
-    "mediabunny": "^1.61.3",
-    "pixi.js": "^8.19.0",
-    "audio-analysis-wasm": "workspace:*"
+    "audio-analysis-wasm": "workspace:*",
+    "mediabunny": "^1.66.0",
+    "onnxruntime-web": "^1.31.1",
+    "pixi.js": "^8.23.0"
   },
   "devDependencies": {
-    "svelte": "^5.57.2",
-    "svelte-check": "^4.7.1",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
     "typescript": "^6.0.3"
   }
 }

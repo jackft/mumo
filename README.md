@@ -19,8 +19,8 @@ pnpm install
 pnpm run dev
 ```
 
-The repo requires Node `>=22.13.0`; `.nvmrc` and `.node-version` both pin
-`22.13.0` for common version managers.
+The repo requires Node `>=26.13.1 <27`; `.nvmrc` and `.node-version` both pin
+`26.13.1` for common version managers.
 
 If Corepack fails with `Cannot find matching keyid`, update Corepack first and
 activate the pinned pnpm version:
@@ -53,6 +53,15 @@ set `MUMO_BASE_PATH`:
 
 ```sh
 MUMO_BASE_PATH=/app/ pnpm run build:web
+```
+
+To deploy without the ONNX audio models (Silero VAD, SwiftF0 pitch, and the
+onnxruntime wasm — about 70 MB), set `MUMO_AUDIO_MODELS=0`. VAD is then hidden
+and pitch tracking uses YIN, which needs no model. This also applies to
+`build:lib`; the desktop app always ships the models.
+
+```sh
+MUMO_AUDIO_MODELS=0 pnpm run build:web
 ```
 
 The embeddable library build writes to `packages/mumo/dist-lib/`:

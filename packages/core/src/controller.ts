@@ -12,6 +12,8 @@ export interface ControllerMeta {
   newIds: ReadonlySet<ID>
   shrunkBlocks: ReadonlySet<ID>
   removedIds: ReadonlySet<ID>
+  /** Utterances the change removed from the document. */
+  removedBlocks?: ReadonlySet<ID>
 }
 
 const EMPTY_META: ControllerMeta = { newIds: new Set<ID>(), shrunkBlocks: new Set<ID>(), removedIds: new Set<ID>() }
@@ -68,7 +70,7 @@ function touchedUtterances(doc: Node, ranges: Array<{ from: number; to: number }
  * (undo, redo, remote) always do a full rebuild. Without it, undo in a different block
  * leaves stale tokens and _syncSymbolicAnnotations recreates removed annotations.
  */
-export function createControllerPlugin(tokenStore: TokenStore, yjsSyncKey?: PluginKey): Plugin<ControllerMeta> {
+export function createControllerPlugin(tokenStore: TokenStore, yjsSyncKey?: PluginKey, skipRebuild?: () => boolean): Plugin<ControllerMeta> {
   return new Plugin<ControllerMeta>({
     key: controllerKey,
 
@@ -79,6 +81,10 @@ export function createControllerPlugin(tokenStore: TokenStore, yjsSyncKey?: Plug
 
     appendTransaction(transactions, oldState, newState) {
       if (!transactions.some(tr => tr.docChanged)) return null
+      // During a document reset (replaceYXmlFragment) the host runs one final
+      // buildFromDoc itself — the delete+apply intermediate rebuilds are wasted
+      // full-doc scans whose token IDs are thrown away.
+      if (skipRebuild?.()) return null
 
       // Yjs-sourced transactions (undo, redo, remote sync) always rebuild in
       // full so buildFromDoc can exact-match restored tokens back to their
@@ -216,7 +222,7 @@ export function createUttSyncPlugin(store: AnnotationStore, yjsSyncKey?: PluginK
           const existing = store.getAnnotation(id)
           if (!existing) {
             const tier = _ensureUttTier(store, node.attrs.participant as string, node.attrs.tierId as string | null)
-            store.addAnnotation('', anchors, { tierId: tier.id }, id)
+            store.addAnnotation('', anchors, { tierId: tier.id }, id, undefined, true)
           } else {
             const oldNode = oldUtts.get(id)
             if (oldNode &&

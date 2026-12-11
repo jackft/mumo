@@ -31,9 +31,9 @@
   },
   "dependencies": {
     "node-interval-tree": "^2.1.2",
-    "prosemirror-model": "^1.25.9",
+    "prosemirror-model": "1.25.9",
     "prosemirror-state": "^1.4.4",
-    "yjs": "^13.6.31"
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

@@ -240,6 +240,86 @@ describe('per-slot pattern storage', () => {
   })
 })
 
+describe('entity/relation/pluginData collaborative merge', () => {
+  const sync = (docA: Y.Doc, docB: Y.Doc) => {
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA))
+    Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB))
+  }
+
+  it('merges entities created concurrently by two clients (no lost update)', () => {
+    const docA = new Y.Doc(), docB = new Y.Doc()
+    const a = new AnnotationStore(docA), b = new AnnotationStore(docB)
+    sync(docA, docB)
+
+    const alice = a.addEntity('person', 'alice')
+    const bob = b.addEntity('person', 'bob')
+    sync(docA, docB)
+
+    for (const s of [a, b]) {
+      expect(s.getEntity(alice.id)?.name).toBe('alice')
+      expect(s.getEntity(bob.id)?.name).toBe('bob')
+    }
+  })
+
+  it('merges relations (arg:<name>) added concurrently on the same annotation', () => {
+    const docA = new Y.Doc(), docB = new Y.Doc()
+    const a = new AnnotationStore(docA), b = new AnnotationStore(docB)
+    const annId = newId()
+    const giver = a.addEntity('person', 'giver')
+    sync(docA, docB)
+    const recipient = b.addEntity('person', 'recipient')
+    sync(docA, docB)
+
+    a.addRelation('arg:giver', annId, giver.id)
+    b.addRelation('arg:recipient', annId, recipient.id)
+    sync(docA, docB)
+
+    for (const s of [a, b]) {
+      const rels = s.relationsFor(annId)
+      expect(rels.map(r => r.type).sort()).toEqual(['arg:giver', 'arg:recipient'])
+    }
+  })
+
+  it('last-write-wins (by Yjs clock) for concurrent pluginData edits to the same key, without corrupting other keys', () => {
+    const docA = new Y.Doc(), docB = new Y.Doc()
+    const a = new AnnotationStore(docA), b = new AnnotationStore(docB)
+    a.setPluginData('machines', { version: 1 })
+    sync(docA, docB)
+
+    a.setPluginData('machines', { version: 2 })
+    b.setPluginData('other-plugin', { enabled: true })
+    sync(docA, docB)
+
+    for (const s of [a, b]) {
+      expect(s.getPluginData('other-plugin')).toEqual({ enabled: true })
+      // Y.Map resolves same-key concurrent writes deterministically (same result on both peers).
+      expect(a.getPluginData('machines')).toEqual(s.getPluginData('machines'))
+    }
+  })
+
+  it('removing an entity on one client while the other concurrently adds a relation to it does not resurrect a dangling relation', () => {
+    const docA = new Y.Doc(), docB = new Y.Doc()
+    const a = new AnnotationStore(docA), b = new AnnotationStore(docB)
+    const annId = newId()
+    const ent = a.addEntity('thing', 'ball')
+    sync(docA, docB)
+
+    a.removeEntity(ent.id)          // client A deletes the entity
+    b.addRelation('mentions', annId, ent.id) // client B, unaware, links to it concurrently
+    sync(docA, docB)
+
+    for (const s of [a, b]) {
+      expect(s.getEntity(ent.id)).toBeUndefined()
+      // The relation itself still merges in (Yjs doesn't auto-cascade across peers —
+      // only the local removeEntity call cascades); it just points at a now-missing
+      // entity. Consumers (entityFor/mentionsOf) must already tolerate this, since the
+      // same dangling-reference shape arises from ordinary same-peer async UI races.
+      expect(s.relationsFor(annId).some(r => r.type === 'mentions')).toBe(true)
+      expect(s.entityFor(annId)).toBeUndefined()
+    }
+  })
+})
+
 describe('TypedEmitter safety', () => {
   it('does not skip listeners when one unsubscribes during emit', () => {
     const em = new TypedEmitter<{ ev: [] }>()

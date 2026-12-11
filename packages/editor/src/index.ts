@@ -4,6 +4,14 @@ export { setAllGlosses, setGlossesVisible, isGlossesVisible, getGlossEntryFor } 
 export type { GlossEntry } from './gloss.js'
 export { setUttTiersVisible, isUttTiersVisible } from './utt-tier.js'
 export { redrawAllProsody } from './prosody.js'
+export { redrawAllRepresentations, setRepresentationsVisible, isRepresentationsVisible } from './representation.js'
+export type {
+  ResolveMention, ResolvedMention, RenderEntityWidget, RenderTermPreview,
+} from './nodeviews/RepresentationLayer.js'
+export type { ResolveTranscriptLinks, ResolvedTranscriptLink, TranscriptLinkEventDetail } from './nodeviews/TranscriptLinkLayer.js'
+export type { MarkMenuEntry, GetMarkMenuItems, SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
+export { createCalculusEditorView, selectAll } from './nodeviews/calculus-editor.js'
+export type { CalculusEditorOptions } from './nodeviews/calculus-editor.js'
 export { default as TranscriptOverlay } from './TranscriptOverlay.svelte'
 export type { OverlayPlugin, OverlayContext } from './overlay.js'
 export { overlapAlignmentKey } from './plugins/overlap.js'

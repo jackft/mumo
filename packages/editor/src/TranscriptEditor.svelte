@@ -17,6 +17,7 @@
   import {
     schema,
     createControllerPlugin,
+    controllerKey,
     createUttSyncPlugin,
     TokenStore,
     TimeKeeper,
@@ -38,12 +39,15 @@
   import { buildSelectionSpacerPlugin, setSelectionMarkSpacers as _setSelectionMarkSpacers } from './plugins/selection-spacer.js'
   import { setUttTiersVisible } from './utt-tier.js'
   import { UtteranceNodeView } from './nodeviews/UtteranceNodeView.js'
+  import type { GetMarkMenuItems, SelectionMenuEntry } from './nodeviews/UtteranceNodeView.js'
   import { ImageNodeView } from './nodeviews/ImageNodeView.js'
   import { VisualizationNodeView } from './nodeviews/VisualizationNodeView.js'
   import { buildAnchorPlugin, buildAnchorAlignmentPlugin } from './plugins/anchor.js'
   import { buildImageInputRulePlugin } from './plugins/image-command.js'
   import { buildSpectInputRulePlugin } from './commands/viz-commands.js'
   import type { GetIntonation } from './nodeviews/ProsodyLayer.js'
+  import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './nodeviews/RepresentationLayer.js'
+  import type { ResolveTranscriptLinks } from './nodeviews/TranscriptLinkLayer.js'
   import { buildSymbolInputRulePlugin } from './plugins/symbol-input.js'
   import type { SymbolDef } from '@mumo/core'
   import type { VizContextMenuCallback } from './nodeviews/VisualizationNodeView.js'
@@ -69,6 +73,15 @@
     getIntonation?: GetIntonation
     getAudioChannels?: () => Array<{ index: number; label: string }>
     getParticipantChannel?: (participant: string) => number | null
+    resolveMention?: ResolveMention
+    renderEntityWidget?: RenderEntityWidget
+    /** Entries added to the menu for a selected span (see SelectionMenuEntry). */
+    selectionMenuItems?: SelectionMenuEntry[]
+    /** The menu for a right-click on marked text, with nothing selected (see MarkMenuEntry). */
+    markMenuItems?: GetMarkMenuItems
+    renderTermPreview?: RenderTermPreview
+    /** The timeline annotations linked to a mark's text, drawn above it (see TranscriptLinkLayer). */
+    resolveTranscriptLinks?: ResolveTranscriptLinks
     editable?: boolean
     tokenClickMode?: boolean
     ontokenclick?: (token: TokenRecord) => void
@@ -113,6 +126,12 @@
     getIntonation,
     getAudioChannels,
     getParticipantChannel,
+    resolveMention,
+    renderEntityWidget,
+    selectionMenuItems = [],
+    markMenuItems,
+    renderTermPreview,
+    resolveTranscriptLinks,
     editable = true,
     tokenClickMode = false,
     ontokenclick,
@@ -401,7 +420,7 @@
           }),
         })] : []),
         yUndoPlugin({ undoManager }),
-        createControllerPlugin(tokenStore, ySyncPluginKey),
+        createControllerPlugin(tokenStore, ySyncPluginKey, () => _resetting),
         createUttSyncPlugin(store, ySyncPluginKey),
         ...buildKeymapPlugin(tokenStore, getTokenTime, onEscapeKey),
         buildTokenHoverPlugin(tokenStore, () => tokenClickMode, tok => ontokenclick?.(tok), (tok, x, y) => ontokenhover?.(tok, x, y)),
@@ -483,7 +502,7 @@
       },
       nodeViews: {
         utterance: (node, editorView, getPos) =>
-          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel),
+          new UtteranceNodeView(node, editorView, getPos, onSeek, tokenStore, getTokenTime, getIntonation, getAudioChannels, getParticipantChannel, resolveMention, renderEntityWidget, () => selectionMenuItems, renderTermPreview, resolveTranscriptLinks, (markIds, at) => markMenuItems?.(markIds, at) ?? []),
         visualization: (node, editorView, getPos) =>
           new VisualizationNodeView(node, editorView, getPos, onSeek, onVizContextMenu),
         image: (node, editorView, getPos) =>
@@ -641,10 +660,13 @@
   // Clear the accumulator whenever suggest mode is turned off so state doesn't leak.
   $effect(() => { if (!suggestMode) _suggestAccum = null })
 
-  // Re-run column measurement when visibility props change (showTimes, showStart, showEnd, showTierColumn).
+  // Re-run column measurement when visibility props change (showTimes, showStart, showEnd, showTierColumn)
+  // or the transcript font changes — column widths are measured in the actual font, so a font
+  // change without a re-measure leaves stale widths until the next doc edit recomputes them.
   // Also syncs tier column display state with setUttTiersVisible.
   $effect(() => {
     setUttTiersVisible(showTierColumn)
+    void transcriptFont
     if (view) _updateColumnWidths(view.state.doc)
   })
 
@@ -665,6 +687,31 @@
     const { from, to } = view.state.selection
     if (from === to) return null
     return { from, to }
+  }
+
+  /** IDs of existing annotation marks overlapping [from, to) — lets a caller reuse
+   *  an already-annotated span instead of always stamping a fresh mark over it. */
+  export function markIdsInRange(from: number, to: number): string[] {
+    if (!view) return []
+    const markType = view.state.schema.marks['annotation']!
+    const ids = new Set<string>()
+    view.state.doc.nodesBetween(from, to, (node) => {
+      if (!node.isText) return true
+      for (const mk of node.marks) {
+        if (mk.type === markType && mk.attrs['id']) ids.add(mk.attrs['id'] as string)
+      }
+      return true
+    })
+    return [...ids]
+  }
+
+  /** Doc position under a screen point, clamped into range — e.g. to then check
+   *  `markIdsInRange(pos, pos)` for an annotation mark under a right-click. */
+  export function posAtCoords(clientX: number, clientY: number): number | null {
+    if (!view) return null
+    const res = view.posAtCoords({ left: clientX, top: clientY })
+    if (!res) return null
+    return Math.max(0, Math.min(res.pos, view.state.doc.content.size))
   }
 
   export function getBlockIds(): ReadonlySet<string> {
@@ -826,7 +873,10 @@
     const from = uttPos + 1 + fromTok.startOffset
     const to   = uttPos + 1 + toTok.endOffset
     const markId = newId()
-    addAnnotationMarkToRange(markId, from, to)
+    // Accepting a suggestion is an annotation write, not a text edit — it
+    // must land even when the transcript is read-only (annotate/code mode),
+    // same as the live grounding gestures.
+    addAnnotationMarkToRange(markId, from, to, true)
     return markId
   }
 
@@ -844,7 +894,12 @@
     doc.descendants((node, pos) => {
       if (!node.isText) return true
       const m = node.marks.find((mk: Mark) => mk.type === markType && mk.attrs.id === markId)
-      if (m) tr.removeMark(pos, pos + node.nodeSize, markType)
+      // Remove the specific MARK INSTANCE, not the mark TYPE — annotation
+      // marks deliberately overlap (schema: excludes ''), so removing by
+      // type here would silently strip every co-located grounding/mention/
+      // textlet mark off the same text, leaving their annotations' anchors
+      // dangling for every collaborator.
+      if (m) tr.removeMark(pos, pos + node.nodeSize, m)
       return true
     })
     view.dispatch(tr.setMeta('allowWhenReadonly', true))
@@ -1112,11 +1167,14 @@
     } finally {
       _resetting = false
     }
-    // replaceYXmlFragment triggers two intermediate buildFromDoc calls (delete + apply)
-    // that generate new token IDs because the pool is cleared by the delete transaction.
-    // Restore the correct pool here so the final buildFromDoc produces the original IDs.
+    // The controller plugin skips its full-doc token rebuilds while _resetting
+    // (the delete+apply intermediate scans are wasted work whose token IDs would
+    // be thrown away) — so restore the correct pool and run the one real rebuild
+    // here. Clear the plugin's (now stale) meta so post-reset doc-change handlers
+    // don't apply insertion heuristics based on pre-reset token ids.
     if (tokens) tokenStore.loadTokens(tokens)
     tokenStore.buildFromDoc(view.state.doc)
+    view.dispatch(view.state.tr.setMeta(controllerKey, { newIds: new Set(), shrunkBlocks: new Set(), removedIds: new Set() }).setMeta('allowWhenReadonly', true))
     onDocChange?.(view.state.doc, view.state)
     _updateColumnWidths(view.state.doc)
   }
@@ -1152,11 +1210,11 @@
     --g-r-inner: calc(100% - var(--ln-gutter));
     --g-r-outer: 100%;
     background:
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-l-outer) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-l-inner) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-sep)     / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-r-inner) / 1px 100% no-repeat,
-      linear-gradient(var(--color-border, #ccc), var(--color-border, #ccc)) var(--g-r-outer) / 1px 100% no-repeat;
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-l-outer) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-l-inner) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-sep)     / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-r-inner) / 1px 100% no-repeat,
+      linear-gradient(var(--color-border), var(--color-border)) var(--g-r-outer) / 1px 100% no-repeat;
   }
   /* One time column visible: gutter + gap + time + half-gap */
   .hide-start { --sep-x: calc(var(--ln-gutter) + var(--time-w, 6.5rem) + 0.75rem); }
@@ -1195,7 +1253,7 @@
   :global(.comment-row) {
     font-style: italic;
     font-family: var(--transcript-font, 'CMU Serif', 'Computer Modern', Georgia, serif);
-    color: #4a7c59;
+    color: var(--color-success-text);
     padding: 0.05rem 0.5rem 0.05rem var(--utt-meta-w, 21rem);
     line-height: 1.5;
     counter-increment: utt-line;
@@ -1215,12 +1273,12 @@
   }
 
   :global(.continuation-tooltip) {
-    z-index: var(--z-tooltip, 9500);
+    z-index: var(--z-tooltip);
     background: var(--color-tooltip-bg);
     color: var(--color-tooltip-text);
     font-size: 0.75rem;
     padding: 2px 7px;
-    border-radius: var(--radius-sm, 4px);
+    border-radius: var(--radius-sm);
     white-space: nowrap;
     pointer-events: none;
   }
@@ -1236,14 +1294,14 @@
      UtteranceNodeView. */
   :global(.utt-row[data-has-continuation] .utt-content::after) {
     content: '\2060⤦';
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     margin-left: 0.2em;
     user-select: none;
     pointer-events: none;
   }
 
   :global(.utt-continuation-mark) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-weight: 400;
     cursor: default;
   }
@@ -1254,7 +1312,7 @@
     margin: 0 var(--ln-margin, 0.25rem);
     text-align: right;
     font-size: 0.75em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     user-select: none;
     font-variant-numeric: tabular-nums;
   }
@@ -1281,12 +1339,12 @@
 
   :global(.token-hover) {
     background: color-mix(in srgb, var(--color-accent) 20%, transparent);
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     cursor: pointer;
   }
 
   :global(.token-slot-highlight) {
-    text-decoration: underline wavy 2px #555;
+    text-decoration: underline wavy 2px var(--color-text-3);
     text-underline-offset: 3px;
     text-decoration-skip-ink: none;
   }
@@ -1296,7 +1354,7 @@
     flex-shrink: 0;
     width: var(--time-w, 6.5rem);
     font-size: 0.72em;
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     cursor: pointer;
@@ -1304,14 +1362,14 @@
   }
 
   :global(.utt-time:hover) {
-    color: var(--color-primary, #5BBCD6);
+    color: var(--color-primary);
   }
 
   :global(.utt-participant) {
     flex-shrink: 0;
     width: var(--participant-w, 4rem);
     font-weight: 400;
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
     cursor: text;
     user-select: none;
     text-align: right;
@@ -1326,30 +1384,30 @@
     display: inline-block;
     width: 1em;
     text-align: center;
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-weight: 400;
     user-select: none;
   }
 
   :global(.utt-participant[contenteditable="true"]) {
-    background: #fffbe6;
-    outline: 1px solid #f0c040;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-warn-bg);
+    outline: 1px solid var(--color-warn-border);
+    border-radius: var(--radius-2xs);
     cursor: text;
     user-select: text;
   }
 
   :global(.utt-participant--conflict) {
-    background: var(--color-danger-light, #FFE8E8) !important;
-    outline: 2px solid var(--color-danger, #FF0000) !important;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-danger-light) !important;
+    outline: 2px solid var(--color-danger) !important;
+    border-radius: var(--radius-2xs);
     transition: background 0.7s, outline 0.7s;
   }
 
   :global(.utt-ctx-menu) {
-    background: var(--color-bg-0, #fff);
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: 5px;
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-menu);
     box-shadow: 0 4px 16px rgba(0,0,0,0.15);
     min-width: 140px;
     padding: 3px 0;
@@ -1363,18 +1421,18 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
   }
 
   :global(.utt-ctx-sep) {
     height: 1px;
-    background: var(--color-border, #ccc);
+    background: var(--color-border);
     margin: 3px 0;
   }
 
   :global(.utt-ctx-empty) {
     padding: 4px 12px;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
     font-size: 0.78rem;
   }
@@ -1387,23 +1445,54 @@
     background: none;
     border: none;
     cursor: pointer;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     font-size: 0.82rem;
     font-family: inherit;
   }
 
   :global(.utt-ctx-item:hover) {
-    background: var(--color-bg-2, #f5f5f5);
-    color: var(--color-primary, #5BBCD6);
+    background: var(--color-bg-2);
+    color: var(--color-primary);
+  }
+
+  :global(.utt-ctx-item:disabled) {
+    color: var(--color-text-muted);
+    cursor: default;
+    background: none;
+  }
+
+  /* An entry with something at its right: a shortcut, or what a click does. */
+  :global(.utt-ctx-row) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+  }
+
+  :global(.utt-ctx-detail) {
+    font-size: 0.72rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
+  /* The words a textlet covers, as its menu's caption. */
+  :global(.utt-ctx-quote) {
+    text-transform: none;
+    letter-spacing: 0;
+    font-style: italic;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   :global(.utt-ctx-new) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
   }
 
   :global(.utt-ctx-new:hover) {
-    color: var(--color-primary, #5BBCD6);
+    color: var(--color-primary);
   }
 
   :global(.utt-ctx-check) {
@@ -1415,15 +1504,15 @@
   :global(.utt-ctx-box) {
     width: 12px;
     height: 12px;
-    border: 1.5px solid #aaa;
-    border-radius: var(--radius-xs, 3px);
+    border: 1.5px solid var(--color-text-placeholder);
+    border-radius: var(--radius-xs);
     box-sizing: border-box;
     flex-shrink: 0;
     position: relative;
   }
   :global(.utt-ctx-box.on) {
-    background: var(--color-primary, #5BBCD6);
-    border-color: var(--color-primary, #5BBCD6);
+    background: var(--color-primary);
+    border-color: var(--color-primary);
   }
   :global(.utt-ctx-box.on::after) {
     content: '';
@@ -1441,14 +1530,14 @@
   :global(.utt-ctx-radio) {
     width: 12px;
     height: 12px;
-    border: 1.5px solid #aaa;
+    border: 1.5px solid var(--color-text-placeholder);
     border-radius: 50%;
     box-sizing: border-box;
     flex-shrink: 0;
     position: relative;
   }
   :global(.utt-ctx-radio.on) {
-    border-color: var(--color-primary, #5BBCD6);
+    border-color: var(--color-primary);
   }
   :global(.utt-ctx-radio.on::after) {
     content: '';
@@ -1458,7 +1547,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--color-primary, #5BBCD6);
+    background: var(--color-primary);
     transform: translate(-50%, -50%);
   }
 
@@ -1470,7 +1559,7 @@
   }
 
   :global(.utt-ctx-arrow) {
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-size: 1rem;
     line-height: 1;
     margin-left: auto;
@@ -1481,29 +1570,29 @@
     width: var(--tier-col-w, 0rem);
     text-align: right;
     font-size: 0.7em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: text;
     user-select: none;
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
   }
 
   :global(.utt-tier:not(:empty):hover) {
-    box-shadow: 0 0 0 1px var(--color-border, #ccc);
-    color: var(--color-text-2, #444);
+    box-shadow: 0 0 0 1px var(--color-border);
+    color: var(--color-text-2);
   }
 
   :global(.utt-tier[contenteditable="true"]) {
-    background: #fffbe6;
-    outline: 1px solid #f0c040;
+    background: var(--color-warn-bg);
+    outline: 1px solid var(--color-warn-border);
     cursor: text;
     user-select: text;
     overflow: visible;
     max-width: none;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
   }
 
   :global(.utt-content) {
@@ -1541,6 +1630,133 @@
     stroke-linecap: round;
   }
 
+  /* Linked timeline annotations: pictures or values above or below the
+     stretch of text they are linked to, in rows
+     (see TranscriptLinkLayer.ts; --tlink-row-h is its ROW_H). As for mentions
+     and intonation, extra leading makes room around every line and padding
+     beyond the first and last; here the amount follows the number of rows.
+     Leading is split above and below a line, so it follows whichever side
+     needs more, and is more than one row's height. */
+  :global(.utt--tlink-has-content) {
+    --tlink-row-h: 20px;
+    --tlink-brace-h: 5px;
+    --tlink-h: calc(var(--tlink-rows, 0) * var(--tlink-row-h));
+    --tlink-below-h: calc(var(--tlink-rows-below, 0) * var(--tlink-row-h));
+    padding-top: var(--tlink-h);
+    padding-bottom: var(--tlink-below-h);
+  }
+  :global(.utt--tlink-has-content .utt-content) {
+    line-height: calc(1.5em + max(var(--tlink-h), var(--tlink-below-h)) * 1.5);
+  }
+  :global(.utt--tlink-has-content.utt--mentions-has-content) {
+    padding-top: calc(20px + var(--tlink-h));
+  }
+  :global(.utt--tlink-has-content.utt--mentions-has-content .utt-content) {
+    line-height: calc(1.5em + max(1.1em + var(--tlink-h) * 1.5, var(--tlink-below-h) * 1.5));
+  }
+  :global(.utt-tlink-overlay) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+  :global(.utt-tlink) {
+    --tlink-line: var(--color-border-strong);
+    position: absolute;
+    height: var(--tlink-row-h);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    pointer-events: auto;
+    cursor: pointer;
+    font-family: system-ui, sans-serif;
+    font-size: 10.5px;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+  }
+  /* Above: the row hangs from its bottom edge, the text side. Below: it
+     starts at its top edge, and everything in it is mirrored. */
+  :global(.utt-tlink--above) { transform: translateY(-100%); }
+  :global(.utt-tlink--below) { flex-direction: column-reverse; }
+  :global(.utt-tlink:hover) { --tlink-line: var(--color-primary); }
+  /* Its time is implausible for this text. */
+  :global(.utt-tlink-warn) { --tlink-line: var(--color-status-warn); }
+  :global(.utt-tlink-content) { display: flex; align-items: center; flex: 1; min-height: 0; }
+  :global(.utt-tlink-warn .utt-tlink-content::after) { content: '⚠'; color: var(--color-status-warn); font-size: 9px; margin-left: 2px; }
+  :global(.utt-tlink img) {
+    height: 100%;
+    max-height: calc(var(--tlink-row-h) - 3px);
+    width: auto;
+    flex-shrink: 0;
+    pointer-events: none;
+    user-select: none;
+  }
+  :global(.utt-tlink-brace) { flex-shrink: 0; overflow: visible; }
+  :global(.utt-tlink-brace path) { fill: none; stroke: var(--tlink-line); stroke-width: 1; }
+  :global(.utt-tlink--below .utt-tlink-brace) { transform: scaleY(-1); }
+
+  /* Entity mentions float directly above the word they're about (a gloss
+     on that one word), kept visually and structurally separate from the
+     interpretation row below — not interleaved into one line, so it's
+     always obvious at a glance which is which. Extra leading + top padding
+     makes room, same idiom as intonation; keyed on -has-content (set by
+     RepresentationLayer after drawing), not the raw toggle, so an utterance
+     with only bare mentions reserves no space for a badge that never
+     appears. */
+  :global(.utt--mentions-has-content .utt-content) {
+    line-height: 2.6;
+  }
+  :global(.utt--mentions-has-content) {
+    padding-top: 20px;
+  }
+  :global(.utt-mention-overlay) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+  /* Entity mention badges only now — interpretations/notebook cells have no
+     display in the transcript at all (removed; too noisy alongside
+     mentions), only the anchor mark itself, resolved entirely in the
+     Notebook panel. Every badge RepresentationLayer draws carries both
+     classes together (there is no other producer), so this is one rule
+     set, not two layered to win a specificity fight that no longer exists. */
+  :global(.utt-mention-badge) {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    font-family: ui-monospace, monospace;
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 0;
+    background: none;
+    border: 1px dashed var(--color-border-strong);
+    color: var(--color-text-1);
+    max-width: 160px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A mention chip with a grounded (trackRef) referent, vs. conceptual-only. */
+  :global(.utt-mention-badge.grounded) {
+    font-weight: 600;
+  }
+  /* A plugin claimed this entity chip (e.g. drew its own icon)
+     — drop the generic chip chrome so its own widget styling shows cleanly;
+     the label moves to the title tooltip instead of visible text. */
+  :global(.utt-mention-badge.utt-representation-chip--widget) {
+    background: none;
+    border: none;
+    padding: 0;
+    max-width: none;
+    overflow: visible;
+    white-space: normal;
+  }
+
   /* --utt-meta-w is defined on .transcript-editor using --ln-w */
 
   :global(.utt-gloss) {
@@ -1550,7 +1766,7 @@
     padding-left: var(--utt-meta-w, 21rem);
     padding-bottom: 0.15em;
     font-family: var(--transcript-font, 'CMU Serif', 'Computer Modern', Georgia, serif);
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     font-style: italic;
     line-height: 1.4;
     min-height: 1.2em;
@@ -1560,17 +1776,17 @@
 
   :global(.utt-gloss:empty::before) {
     content: '(empty gloss)';
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     opacity: 0.45;
     font-style: italic;
   }
 
 
   :global(.utt-gloss[contenteditable="true"]) {
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     font-style: normal;
-    background: var(--color-bg-1, #fafafa);
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-bg-1);
+    border-radius: var(--radius-2xs);
   }
 
 
@@ -1579,11 +1795,11 @@
   }
 
   :global(.tok-punct) {
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
   }
 
   :global(.tok-gap) {
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     font-style: italic;
   }
 
@@ -1612,9 +1828,9 @@
   }
 
   :global(.viz-type-tag[contenteditable="true"]) {
-    background: #f1f8e9;
-    outline: 1px solid #81c784;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-success-light);
+    outline: 1px solid var(--color-success-border);
+    border-radius: var(--radius-2xs);
     cursor: text;
     user-select: text;
   }
@@ -1625,10 +1841,10 @@
     justify-content: center;
     width: 150px;
     height: 52px;
-    border: 1px dashed #ccc;
-    border-radius: var(--radius-xs, 3px);
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius-xs);
     font-size: 0.7em;
-    color: var(--color-text-faint, #bbb);
+    color: var(--color-text-faint);
     font-style: italic;
     pointer-events: none;
     user-select: none;
@@ -1637,7 +1853,16 @@
 
   :global(.ann-span) {
     background: rgba(255, 220, 50, 0.35);
-    border-radius: var(--radius-2xs, 2px);
+  }
+
+  /* Brief highlight when a mark is scrolled into view (e.g. clicked from the
+     Textlets panel) — layers on top of whatever background the span already has. */
+  :global(.ann-span.mark-flash) {
+    animation: ann-span-flash 1.2s ease;
+  }
+  @keyframes ann-span-flash {
+    0% { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+    100% { outline: 2px solid transparent; outline-offset: 1px; }
   }
 
   /* gap cursor before/after atom nodes (images) */
@@ -1652,7 +1877,7 @@
     position: absolute;
     top: -2px;
     width: 20px;
-    border-top: 1px solid #555;
+    border-top: 1px solid var(--color-text-3);
     animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
   }
   @keyframes ProseMirror-cursor-blink {
@@ -1685,7 +1910,7 @@
     white-space: nowrap;
     padding: 1px 4px;
     color: white;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     border-bottom-left-radius: 0;
     z-index: 10;
   }
@@ -1729,17 +1954,17 @@
     justify-content: center;
     width: 150px;
     height: 100px;
-    border: 2px dashed #888;
-    border-radius: var(--radius-sm, 4px);
-    color: #888;
+    border: 2px dashed var(--color-text-light);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-light);
     font-size: 0.75rem;
     cursor: pointer;
     background: rgba(128,128,128,0.06);
   }
 
   :global(.img-node__placeholder:hover) {
-    border-color: #aaa;
-    color: #aaa;
+    border-color: var(--color-text-placeholder);
+    color: var(--color-text-placeholder);
     background: rgba(128,128,128,0.12);
   }
 
@@ -1747,9 +1972,9 @@
     position: absolute;
     width: 8px;
     height: 8px;
-    background: #fff;
-    border: 1px solid #666;
-    border-radius: var(--radius-2xs, 2px);
+    background: var(--color-bg-0);
+    border: 1px solid var(--color-text-3);
+    border-radius: var(--radius-2xs);
     opacity: 0;
   }
 
@@ -1763,20 +1988,20 @@
   :global(.suggestion-insert) {
     font-family: inherit;
     font-size: inherit;
-    color: #15803d;
+    color: var(--color-success-text);
     white-space: pre-wrap;
     text-decoration-line: underline;
-    text-decoration-color: #16a34a;
+    text-decoration-color: var(--color-success);
     text-decoration-style: solid;
     text-decoration-thickness: 1.5px;
   }
   :global(.suggestion-delete) {
     font-family: inherit;
     font-size: inherit;
-    color: #b91c1c;
+    color: var(--color-danger-text);
     white-space: pre-wrap;
     text-decoration-line: line-through;
-    text-decoration-color: #dc2626;
+    text-decoration-color: var(--color-danger-text);
     text-decoration-style: solid;
     text-decoration-thickness: 1.5px;
   }

@@ -85,7 +85,7 @@
   }
 
   .track-row.header {
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -94,7 +94,7 @@
     border-bottom: 1px solid var(--color-border);
   }
 
-  .track-label { font-size: 0.85rem; font-family: monospace; color: var(--color-text-1); }
+  .track-label { font-size: var(--font-md); font-family: monospace; color: var(--color-text-1); }
 
   /* Compact inputs for grid layout */
   .dlg input { padding: 0.35rem 0.5rem; width: 100%; box-sizing: border-box; }

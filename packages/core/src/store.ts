@@ -3,13 +3,17 @@ import { TypedEmitter } from './events.js'
 import { TimeIntervalTree } from './interval-tree.js'
 import type {
   ID, AnnotationJSON, AnchorJSON, AnnotationFeatures,
-  TierDefJSON, VocabularyJSON, LinguisticTypeJSON,
+  TierDefJSON, VocabularyJSON, LinguisticTypeJSON, LinkDisplay,
   MetricType, PatternSchemaJSON, PatternJSON,
-  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry,
+  PatternGroupType, ParticipantJSON, SymbolDef, NoteEntry, EntityJSON, ArtifactJSON,
 } from './types.js'
+import { REL_MENTIONS } from './mentions.js'
+import { carryKeyframes } from './video-region.js'
 export type { AnnotationFeatures }
 export type { SymbolDef }
 export type { ParticipantJSON }
+export type { EntityJSON }
+export type { ArtifactJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
 import type { TokenizeOpts } from './tokenize.js'
@@ -35,8 +39,34 @@ export interface Relation {
 export type TierConstraint = 'time_subdivision' | 'included_in' | 'symbolic_association' | 'symbolic_subdivision'
 
 export interface ConstraintViolation {
-  kind: 'out_of_parent' | 'sibling_overlap' | 'symbolic_no_time'
+  kind: 'out_of_parent' | 'sibling_overlap' | 'symbolic_no_time' | 'one_per_parent'
   message: string
+}
+
+/** Thrown when an annotation cannot be added because a rule of its tier
+ *  leaves no place for it (see AnnotationStore.placeAnnotation). */
+export class ConstraintError extends Error {
+  readonly violation: ConstraintViolation
+  constructor(violation: ConstraintViolation) {
+    super(violation.message)
+    this.name = 'ConstraintError'
+    this.violation = violation
+  }
+}
+
+/** Times this close are the same time: an edge shared by two annotations
+ *  does not make them overlap. */
+const SAME_TIME = 1e-6
+
+/** Whether two spans on a tier overlap. An instant (start = end) overlaps a
+ *  span it falls inside, and another instant at the same time. */
+function spansOverlap(start: number, end: number, otherStart: number, otherEnd: number): boolean {
+  const instant = end - start < SAME_TIME
+  const otherInstant = otherEnd - otherStart < SAME_TIME
+  if (instant && otherInstant) return Math.abs(start - otherStart) < SAME_TIME
+  if (instant) return start > otherStart + SAME_TIME && start < otherEnd - SAME_TIME
+  if (otherInstant) return otherStart > start + SAME_TIME && otherStart < end - SAME_TIME
+  return start < otherEnd - SAME_TIME && end > otherStart + SAME_TIME
 }
 
 export interface TierDef {
@@ -53,6 +83,8 @@ export interface TierDef {
   inlineGloss?: boolean
   /** If set, tier lane renders as a track visualization backed by this track. */
   trackRef?: { trackSetId: ID; trackId: ID }
+  /** If set, the tier is tied to one video (a video-region mediaKey): its boxes are drawn there only. */
+  videoKey?: string
 }
 
 export const DEFAULT_LT_ID = 'default-lt'
@@ -74,6 +106,11 @@ export interface VocabEntry {
   value: string
   description?: string
   langRef?: string
+  /** Optional short glyph (1–2 chars) shown in the gutter for pattern members. */
+  abbrev?: string
+  /** Optional picture for the value (`data:image/…`), drawn where the value
+   *  is shown over transcript text. */
+  symbol?: string
 }
 
 export interface ControlledVocabulary {
@@ -81,6 +118,8 @@ export interface ControlledVocabulary {
   name: string
   entries: VocabEntry[]
   extRefUrl?: string
+  /** How its values are drawn where they are shown over transcript text. */
+  display?: LinkDisplay
 }
 
 export interface TextletCode {
@@ -202,9 +241,41 @@ export type SuggestedChange =
   | { type: 'annotation:add';      annotation: Annotation }
   | { type: 'annotation:delete';   annotationId: ID }
   | { type: 'annotation:update';   annotationId: ID; patch: Partial<Omit<Annotation, 'id'>> }
+  /** First-class symbolic edges (provenance, arg:*, uses:*) as reviewable
+   *  changes — a relation suggestion may point at an annotation that itself
+   *  only exists as a pending annotation:add; accepting it cascades. */
+  | { type: 'relation:add';        relation: Relation }
+  | { type: 'relation:delete';     relationId: ID }
+  /** Entities — things in the world, whose props hold their true values —
+   *  as reviewable changes. An update's patch replaces whole fields (a
+   *  `props` patch is the entity's complete new props), like updateEntity. */
+  | { type: 'entity:add';          entity: EntityJSON }
+  | { type: 'entity:update';       entityId: ID; patch: Partial<Omit<EntityJSON, 'id'>> }
+  | { type: 'entity:delete';       entityId: ID }
   | { type: 'pm:replace';          uttId: ID; fromOffset: number; toOffset: number; replacement: string }
   | { type: 'utt:set-participant'; uttId: ID; participant: string }
   | { type: 'utt:set-time';        uttId: ID; startTime: number; endTime: number }
+
+/** Says which annotation another BELONGS TO — cannot exist without — or
+ *  null. One statement, three consequences, all enforced here:
+ *   - removing the owner removes what belongs to it, in the same undo step;
+ *   - accepting a suggested annotation whose owner is still only suggested
+ *     accepts the owner first;
+ *   - rejecting a suggested owner rejects what was suggested to belong to it.
+ *  The annotation may be live or only suggested, so a rule reads what it is
+ *  given, not the store. There are no built-in rules: plugins add their own
+ *  (`ctx.write.registerOwner`). */
+export type OwnerRule = (annotation: AnnotationJSON) => ID | null | undefined
+
+/** Says which annotations another REFERS TO without belonging to them — the
+ *  ids it holds in its features (relations and pattern slots are known
+ *  already). Two consequences:
+ *   - what is referred to counts as in use (see `referrersOf`);
+ *   - accepting a suggested annotation that refers to a still-suggested one
+ *     accepts that one first, so it never points at nothing.
+ *  Like an owner rule, it reads the annotation it is given, not the store.
+ *  Plugins add theirs with `ctx.write.registerReference`. */
+export type ReferenceRule = (annotation: AnnotationJSON) => readonly ID[] | null | undefined
 
 export interface Suggestion {
   id: ID
@@ -252,6 +323,15 @@ type StoreEvents = {
   'bookmark:remove': [id: ID]
   'bookmarks:changed': []
   'participant:changed': []
+  'entity:add': [entity: EntityJSON]
+  'entity:update': [entity: EntityJSON]
+  'entity:remove': [id: ID]
+  'entities:changed': []
+  'artifact:add': [artifact: ArtifactJSON]
+  'artifact:update': [artifact: ArtifactJSON]
+  'artifact:remove': [id: ID]
+  'artifacts:changed': []
+  'plugin-data:changed': [pluginId: string]
   'doc:change': [doc: PMNode]
   'token-times:changed': [ids: Set<ID>]
   'reset': []
@@ -279,6 +359,31 @@ function removePatternFromTree(node: PatternGroupNode, patternId: ID): PatternGr
   return result
 }
 
+function isPlainPluginObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+}
+
+function pluginDataToJSON(value: unknown): unknown {
+  return value instanceof Y.AbstractType ? value.toJSON() : value
+}
+
+/** Mirrors an opaque JSON object into a nested collaborative map. Arrays and
+ * primitives remain atomic JSON values; object fields merge independently. */
+function syncPluginMap(target: Y.Map<unknown>, source: Record<string, unknown>): void {
+  for (const key of target.keys()) if (!(key in source)) target.delete(key)
+  for (const [key, value] of Object.entries(source)) {
+    if (!isPlainPluginObject(value)) {
+      target.set(key, value)
+      continue
+    }
+    const existing = target.get(key)
+    const child = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
+    if (existing !== child) target.set(key, child)
+    syncPluginMap(child, value)
+  }
+}
+
 // Store
 
 export class AnnotationStore extends TypedEmitter<StoreEvents> {
@@ -297,11 +402,18 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private yPatternNotes:      Y.Map<NoteEntry[]>
   private yPatternGroups:     Y.Map<PatternGroup>
   private ySuggestions:     Y.Map<Suggestion>
+  private ownerRules: OwnerRule[] = []
+  private referenceRules: ReferenceRule[] = []
   private yBookmarks:           Y.Map<Bookmark>
   private yTokenTimes:      Y.Map<{ start: number | null; end: number | null}>
   // Ordered annotation lists: key = "${tierId}:${parentAnnId ?? ''}", value = Y.Array<annId>
   private yAnnotationLists: Y.Map<Y.Array<ID>>
   private yParticipants:    Y.Map<ParticipantJSON>
+  private yEntities:        Y.Map<EntityJSON>
+  private yArtifacts:       Y.Map<ArtifactJSON>
+  // Opaque plugin config. Plain objects are represented as nested Y.Maps so
+  // independent plugin records/fields merge without core knowing the schema.
+  private yPluginData:      Y.Map<unknown>
   private yConfig:          Y.Map<unknown>
 
   private timeIndex              = new TimeIntervalTree<ID>()
@@ -313,6 +425,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private _annsByMark            = new Map<ID, Set<ID>>()            // markId -> ann IDs
   private _slotsByPattern        = new Map<ID, Map<ID, StoredSlot>>()   // patternId -> slotInstanceId -> slot
   private _notesByPattern        = new Map<ID, Map<string, NoteEntry[]>>() // patternId -> authorId -> notes
+  private _entitiesByType        = new Map<string, Set<ID>>()          // entity type -> entity IDs
 
   /** Optional: inject track presence bounds for annotation time validation. */
   trackPresenceProvider: ((trackSetId: ID, trackId: ID) => { startSeconds: number; endSeconds: number } | null) | null = null
@@ -320,6 +433,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   constructor(ydoc: Y.Doc = new Y.Doc()) {
     super()
     this.ydoc             = ydoc
+    // Observers run between these two; a write made inside one starts a
+    // transaction of its own, reported after this one has finished.
+    ydoc.on('beforeObserverCalls', (tr: Y.Transaction) => { this._applyingRemote = !tr.local })
+    ydoc.on('afterTransaction', () => { this._applyingRemote = false })
     this.yAnnotations     = ydoc.getMap('annotations')
     this.yRelations       = ydoc.getMap('relations')
     this.yTiers           = ydoc.getMap('tiers')
@@ -335,6 +452,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this.yTokenTimes      = ydoc.getMap('tokenTimes')
     this.yAnnotationLists = ydoc.getMap('annotationLists')
     this.yParticipants    = ydoc.getMap('participants')
+    this.yEntities        = ydoc.getMap('entities')
+    this.yArtifacts       = ydoc.getMap('artifacts')
+    this.yPluginData      = ydoc.getMap('pluginData')
     this.yConfig          = ydoc.getMap('config')
 
     this._setupObservers()
@@ -349,6 +469,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yLinguisticTypes, this.yPatternSchemas, this.yPatterns,
       this.yPatternSlots, this.yPatternNotes, this.yPatternGroups,
       this.ySuggestions, this.yBookmarks, this.yTokenTimes, this.yAnnotationLists, this.yParticipants,
+      this.yEntities, this.yArtifacts, this.yPluginData,
     ]
   }
 
@@ -383,6 +504,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     this._annsByMark.clear()
     this._slotsByPattern.clear()
     this._notesByPattern.clear()
+    this._entitiesByType.clear()
+    for (const ent of this.yEntities.values()) this._addToEntityIndex(ent)
     for (const tier of this.yTiers.values()) this._addToTierChildrenIndex(tier)
     for (const ann of this.yAnnotations.values()) {
       for (const a of ann.anchors) {
@@ -395,6 +518,19 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     for (const rel of this.yRelations.values()) this._addToRelationIndex(rel)
     for (const [key, slot] of this.yPatternSlots) this._addToSlotIndex(key, slot)
     for (const [key, notes] of this.yPatternNotes) this._addToNotesIndex(key, notes)
+  }
+
+  private _addToEntityIndex(ent: EntityJSON): void {
+    let set = this._entitiesByType.get(ent.type)
+    if (!set) { set = new Set(); this._entitiesByType.set(ent.type, set) }
+    set.add(ent.id)
+  }
+
+  private _removeFromEntityIndex(ent: EntityJSON): void {
+    const set = this._entitiesByType.get(ent.type)
+    if (!set) return
+    set.delete(ent.id)
+    if (set.size === 0) this._entitiesByType.delete(ent.type)
   }
 
   private _addToRelationIndex(rel: Relation): void {
@@ -683,6 +819,39 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.emit('participant:changed')
     })
 
+    this.yEntities.observe((event, tr) => {
+      if (tr.origin === LOAD_ORIGIN) return
+      for (const [id, change] of event.keys) {
+        if (change.action === 'delete') {
+          if (change.oldValue) this._removeFromEntityIndex(change.oldValue as EntityJSON)
+          this.emit('entity:remove', id)
+        } else {
+          const ent = this.yEntities.get(id)!
+          if (change.action === 'update' && change.oldValue) this._removeFromEntityIndex(change.oldValue as EntityJSON)
+          this._addToEntityIndex(ent)
+          this.emit(change.action === 'add' ? 'entity:add' : 'entity:update', ent)
+        }
+      }
+      this.emit('entities:changed')
+    })
+
+    this._observeSimple(this.yArtifacts, {
+      add: 'artifact:add', update: 'artifact:update', remove: 'artifact:remove', changed: 'artifacts:changed',
+    })
+
+    this.yPluginData.observeDeep((events, tr) => {
+      if (tr.origin === LOAD_ORIGIN) return
+      const pluginIds = new Set<string>()
+      for (const event of events) {
+        if (event.path.length > 0) {
+          pluginIds.add(String(event.path[0]))
+        } else if (event instanceof Y.YMapEvent) {
+          for (const key of event.keysChanged) pluginIds.add(String(key))
+        }
+      }
+      for (const pluginId of pluginIds) this.emit('plugin-data:changed', pluginId)
+    })
+
     this.yTokenTimes.observe((event, tr) => {
       if (tr.origin === LOAD_ORIGIN) return
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -706,10 +875,24 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     features: AnnotationFeatures = {},
     id: ID = newId(),
     insertAfter?: ID | null,
+    skipValidation = false,
   ): Annotation {
+    // The rules of its tier hold whoever adds it: it is fitted into the
+    // place there is (see placeAnnotation), and refused when there is none.
+    // `skipValidation` is for callers that keep the rules themselves across
+    // several writes, where one write alone may not.
+    if (!skipValidation) {
+      const placed = this.placeAnnotation(anchors, features)
+      if (!Array.isArray(placed)) throw new ConstraintError(placed)
+      anchors = placed
+    }
     const ann: Annotation = { id, type, anchors, features }
     const tierId    = features.tierId
     const parentId  = features.parentAnnId
+    this._addToTierIndex(id, tierId)
+    // The observer does this too, but only when the outermost transaction
+    // ends; callers that go on working inside one need childrenOf to be right.
+    this._addToChildIndex(id, parentId, features.tokenNodeId)
     this.ydoc.transact(() => {
       this.yAnnotations.set(id, ann)
       if (tierId) {
@@ -746,6 +929,21 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       .filter(Boolean) as Annotation[]
   }
 
+  /** Put the annotations of a tier under one parent in the given order. Any
+   *  the list holds that `ids` leaves out follow, in the order they had. */
+  setAnnotationOrder(tierId: ID, parentAnnId: ID | undefined, ids: ID[]): void {
+    const list = this._getList(tierId, parentAnnId)
+    if (!list) return
+    const current = list.toArray()
+    const wanted = new Set(ids)
+    const next = [...ids.filter(id => current.includes(id)), ...current.filter(id => !wanted.has(id))]
+    if (next.every((id, i) => id === current[i])) return
+    this.ydoc.transact(() => {
+      list.delete(0, list.length)
+      list.insert(0, next)
+    }, USER_ORIGIN)
+  }
+
   // Returns a violation if [newStart, newEnd] overlaps any sibling's time anchor.
   private _findSiblingOverlap(
     sibIds: Iterable<ID> | undefined,
@@ -761,58 +959,51 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       if (!sib || (filter && !filter(sib))) continue
       const sta = sib.anchors.find(a => a.type === 'time')
       if (!sta) continue
-      if (newStart < sta.end && newEnd > sta.start) {
-        return { kind: 'sibling_overlap', message: 'Annotation overlaps sibling' }
+      if (spansOverlap(newStart, newEnd, sta.start, sta.end)) {
+        return { kind: 'sibling_overlap', message: 'Annotations on a tier cannot overlap' }
       }
     }
     return null
   }
 
-  /** Validate proposed time bounds for an annotation against its tier constraint. O(siblings). */
+  /** Validate proposed time bounds for an annotation against the rules of its
+   *  tier: annotations on a tier never overlap, and one that has a parent
+   *  stays inside it. O(annotations on the tier). */
   validateAnnotationTimes(annId: ID, newStart: number, newEnd: number): ConstraintViolation | null {
     const ann = this.yAnnotations.get(annId)
     if (!ann) return null
+    return this._validateSpan(annId, ann.features, newStart, newEnd, true)
+  }
 
-    const tierId = ann.features.tierId
+  /** The rules for a span on a tier, for an annotation that is there
+   *  (`annId`) or about to be (null). */
+  private _validateSpan(annId: ID | null, features: AnnotationFeatures, newStart: number, newEnd: number, symbolicHasNoTime: boolean): ConstraintViolation | null {
+    const tierId = features.tierId
+    const tier = tierId ? this.yTiers.get(tierId) : undefined
+    // The annotations that mirror utterances follow the transcript, where
+    // one speaker's turns may run into each other.
+    if (!tierId || !tier || tier.isUttTier) return null
     const constraint = this.resolveTierConstraint(tierId)
-    if (!constraint) return null
 
     if (constraint === 'symbolic_association' || constraint === 'symbolic_subdivision') {
-      return { kind: 'symbolic_no_time', message: 'Symbolic tiers have no independent time bounds' }
+      return symbolicHasNoTime ? { kind: 'symbolic_no_time', message: 'Symbolic tiers have no independent time bounds' } : null
     }
 
-    const { parentAnnId: parentId, tokenNodeId } = ann.features
-
+    const { parentAnnId: parentId, tokenNodeId } = features
     if (parentId) {
-      // Standard ELAN parent-child: validate against the parent annotation's time bounds.
-      const parent = this.yAnnotations.get(parentId)
-      if (!parent) return null
-      const pta = parent.anchors.find(a => a.type === 'time')
-      if (!pta) return null
-
-      if (newStart < pta.start || newEnd > pta.end) {
+      const pta = this.yAnnotations.get(parentId)?.anchors.find(a => a.type === 'time')
+      if (pta && (newStart < pta.start - SAME_TIME || newEnd > pta.end + SAME_TIME)) {
         return { kind: 'out_of_parent', message: `Must be within parent [${pta.start}, ${pta.end}]` }
       }
-
-      if (constraint === 'time_subdivision') {
-        return this._findSiblingOverlap(this._childrenIndex.get(parentId), annId, newStart, newEnd)
-      }
     } else if (tokenNodeId) {
-      // Token-subtier annotation: validate against the parent token's time bounds.
       const tokenTime = this.yTokenTimes.get(tokenNodeId)
-      if (tokenTime && tokenTime.start != null && tokenTime.end != null) {
-        if (newStart < tokenTime.start || newEnd > tokenTime.end) {
-          return { kind: 'out_of_parent', message: `Must be within token [${tokenTime.start}, ${tokenTime.end}]` }
-        }
-
-        if (constraint === 'time_subdivision') {
-          return this._findSiblingOverlap(this._tokenChildrenIndex.get(tokenNodeId), annId, newStart, newEnd)
-        }
+      if (tokenTime && tokenTime.start != null && tokenTime.end != null
+        && (newStart < tokenTime.start - SAME_TIME || newEnd > tokenTime.end + SAME_TIME)) {
+        return { kind: 'out_of_parent', message: `Must be within token [${tokenTime.start}, ${tokenTime.end}]` }
       }
-    } else if (tierId) {
-      // No parent annotation: check if this tier's parent is a track-ref tier.
-      const tier = this.yTiers.get(tierId)
-      const parentTier = tier?.parentTierId ? this.yTiers.get(tier.parentTierId) : undefined
+    } else {
+      // No parent annotation: the tier may sit under a track, present for a while.
+      const parentTier = tier.parentTierId ? this.yTiers.get(tier.parentTierId) : undefined
       if (parentTier?.trackRef && this.trackPresenceProvider) {
         const range = this.trackPresenceProvider(parentTier.trackRef.trackSetId, parentTier.trackRef.trackId)
         if (range && (newStart < range.startSeconds || newEnd > range.endSeconds)) {
@@ -822,17 +1013,67 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
           }
         }
       }
+    }
+    return this._findSiblingOverlap(this._annsByTier.get(tierId), annId ?? '', newStart, newEnd)
+  }
 
-      if (constraint === 'time_subdivision') {
-        // Sibling overlap among all annotations on the same tier that also have no parent.
-        return this._findSiblingOverlap(
-          this._annsByTier.get(tierId), annId, newStart, newEnd,
-          sib => !sib.features.parentAnnId,
-        )
+  /**
+   * Where a new annotation with these anchors and features can go, by the
+   * rules every tier keeps: inside its parent, clear of the others on its
+   * tier, one association per parent. A span is fitted — clipped to its
+   * parent, then to the room around its middle; an instant either has its
+   * place or not. Returns the anchors to add it with, or what stands in the
+   * way. Anything not on a tier is unaffected.
+   */
+  placeAnnotation(anchors: AnchorJSON[], features: AnnotationFeatures = {}): AnchorJSON[] | ConstraintViolation {
+    const tierId = features.tierId
+    const tier = tierId ? this.yTiers.get(tierId) : undefined
+    if (!tierId || !tier || tier.isUttTier) return anchors
+    const constraint = this.resolveTierConstraint(tierId)
+    if (constraint === 'symbolic_association') {
+      const refs = ['parentAnnId', 'tokenNodeId', 'blockNodeId'] as const
+      if (refs.some(ref => features[ref])) {
+        for (const id of this._annsByTier.get(tierId) ?? []) {
+          const other = this.yAnnotations.get(id)
+          if (other && refs.every(ref => other.features[ref] === features[ref])) {
+            return { kind: 'one_per_parent', message: 'There is already an association for this parent' }
+          }
+        }
+      }
+      return anchors
+    }
+    const ta = anchors.find(a => a.type === 'time')
+    if (!ta || constraint === 'symbolic_subdivision') return anchors
+    let { start, end } = ta
+    const instant = end - start < SAME_TIME
+
+    // Inside its parent.
+    const pta = features.parentAnnId ? this.yAnnotations.get(features.parentAnnId)?.anchors.find(a => a.type === 'time') : undefined
+    const token = !features.parentAnnId && features.tokenNodeId ? this.yTokenTimes.get(features.tokenNodeId) : undefined
+    const bounds = pta ? { start: pta.start, end: pta.end }
+      : token && token.start != null && token.end != null ? { start: token.start, end: token.end } : null
+    if (bounds) {
+      start = Math.max(start, bounds.start)
+      end   = Math.min(end, bounds.end)
+      if (end < start || (!instant && end - start < SAME_TIME)) {
+        return { kind: 'out_of_parent', message: `Must be within its parent [${bounds.start}, ${bounds.end}]` }
       }
     }
-
-    return null
+    // Clear of the others on its tier: the room around its middle.
+    const mid = (start + end) / 2
+    for (const id of this._annsByTier.get(tierId) ?? []) {
+      const other = this.yAnnotations.get(id)?.anchors.find(a => a.type === 'time')
+      if (!other || !spansOverlap(start, end, other.start, other.end)) continue
+      const taken: ConstraintViolation = { kind: 'sibling_overlap', message: 'Annotations on a tier cannot overlap' }
+      if (instant || (other.start < mid && other.end > mid)) return taken
+      if (other.end <= mid) start = Math.max(start, other.end)
+      else end = Math.min(end, other.start)
+      if (end - start < SAME_TIME) return taken
+    }
+    const violation = this._validateSpan(null, features, start, end, false)
+    if (violation) return violation
+    if (start === ta.start && end === ta.end) return anchors
+    return anchors.map(a => a.type === 'time' ? { ...a, start, end } : a)
   }
 
   private _clipToParentBounds(annId: ID, start: number, end: number): { start: number; end: number } | null {
@@ -898,7 +1139,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       }
     }
     let updated = ann
-    if (effectivePatch.anchors !== undefined) updated = { ...updated, anchors: effectivePatch.anchors }
+    // A moved annotation takes its video-box keyframes with it (video-region.ts).
+    if (effectivePatch.anchors !== undefined) updated = { ...updated, anchors: carryKeyframes(ann.anchors, effectivePatch.anchors) }
     if (effectivePatch.type !== undefined) updated = { ...updated, type: effectivePatch.type }
     if (effectivePatch.features !== undefined) {
       const merged = { ...ann.features, ...effectivePatch.features }
@@ -907,10 +1149,20 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       updated = { ...updated, features }
     }
     if (updated === ann) return null
+    // A patch that changes nothing must not write: a no-op write still
+    // lands on the undo stack (an Undo that visibly does nothing) and
+    // clears redo. Feature order is preserved by the merge above, so a
+    // structural compare is exact.
+    if (JSON.stringify(updated) === JSON.stringify(ann)) return null
     const oldTier   = ann.features.tierId
     const oldParent = ann.features.parentAnnId
     const newTier   = updated.features.tierId
     const newParent = updated.features.parentAnnId
+    if (oldParent !== newParent || ann.features.tokenNodeId !== updated.features.tokenNodeId) {
+      // Ahead of the observer, so childrenOf is right for the rest of this transaction.
+      this._removeFromChildIndex(id, oldParent, ann.features.tokenNodeId)
+      this._addToChildIndex(id, newParent, updated.features.tokenNodeId)
+    }
     this.ydoc.transact(() => {
       this.yAnnotations.set(id, updated)
       // Keep ordered-list membership in sync when the annotation moves to a
@@ -934,16 +1186,91 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   removeAnnotation(id: ID): void {
     if (!this.yAnnotations.get(id)) return
-    // Collect deletion order: leaves first, then ancestors (post-order DFS)
-    const order: ID[] = []
-    const visit = (annId: ID) => {
-      for (const child of this.childrenOf(annId)) visit(child.id)
-      order.push(annId)
-    }
-    visit(id)
+    // Same transaction, so one undo step restores everything that went.
+    const order = this.removedWith(id).reverse()
     this.ydoc.transact(() => {
-      for (const descId of order) this._removeSingle(descId)
+      for (const each of order) this._removeSingle(each)
     }, USER_ORIGIN)
+  }
+
+  // --- Ownership: annotations that cannot exist without another ---
+
+  /** Say which annotation another belongs to (see OwnerRule). Returns a
+   *  function that withdraws the rule. */
+  addOwnerRule(rule: OwnerRule): () => void {
+    this.ownerRules.push(rule)
+    return () => {
+      const index = this.ownerRules.indexOf(rule)
+      if (index !== -1) this.ownerRules.splice(index, 1)
+    }
+  }
+
+  /** The annotation `annotation` belongs to, or null — whether it is live
+   *  or still only suggested. */
+  ownerOf(annotation: AnnotationJSON): ID | null {
+    for (const rule of this.ownerRules) {
+      const owner = rule(annotation)
+      if (owner && owner !== annotation.id) return owner
+    }
+    return null
+  }
+
+  /** Everything that goes when `id` is removed, `id` first: its children
+   *  on dependent tiers and whatever belongs to any of them, all the way
+   *  down. Just `[id]` when it is not a live annotation. */
+  removedWith(id: ID): ID[] {
+    const out = [id]
+    const seen = new Set(out)
+    const take = (other: ID) => { if (!seen.has(other)) { seen.add(other); out.push(other) } }
+    const all = Array.from(this.yAnnotations.values())
+    for (let i = 0; i < out.length; i++) {
+      const current = out[i]!
+      for (const child of this.childrenOf(current)) take(child.id)
+      if (this.ownerRules.length === 0) continue
+      for (const annotation of all) {
+        if (!seen.has(annotation.id) && this.ownerOf(annotation) === current) take(annotation.id)
+      }
+    }
+    return out
+  }
+
+  // --- References: annotations that point at another in their features ---
+
+  /** Say which annotations another refers to (see ReferenceRule). Returns a
+   *  function that withdraws the rule. */
+  addReferenceRule(rule: ReferenceRule): () => void {
+    this.referenceRules.push(rule)
+    return () => {
+      const index = this.referenceRules.indexOf(rule)
+      if (index !== -1) this.referenceRules.splice(index, 1)
+    }
+  }
+
+  /** The annotations `annotation` refers to in its features — whether it is
+   *  live or still only suggested. */
+  referencesOf(annotation: AnnotationJSON): ID[] {
+    const out = new Set<ID>()
+    for (const rule of this.referenceRules) {
+      for (const id of rule(annotation) ?? []) if (id !== annotation.id) out.add(id)
+    }
+    return [...out]
+  }
+
+  /** A live annotation as a patch would leave it (what a suggested update
+   *  would make of it). */
+  private patchedAnnotation(id: ID, patch: Partial<Omit<Annotation, 'id'>>): AnnotationJSON | undefined {
+    const existing = this.getAnnotation(id)
+    return existing ? { ...existing, ...patch, features: { ...existing.features, ...patch.features } } : undefined
+  }
+
+  /** Live annotations that refer to `id` in their features. */
+  referrersOf(id: ID): Annotation[] {
+    if (this.referenceRules.length === 0) return []
+    const out: Annotation[] = []
+    for (const ann of this.yAnnotations.values()) {
+      if (ann.id !== id && this.referencesOf(ann).includes(id)) out.push(ann)
+    }
+    return out
   }
 
   private _removeSingle(id: ID): void {
@@ -1019,16 +1346,25 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return parentId ? this.yAnnotations.get(parentId) : undefined
   }
 
+  private _applyingRemote = false
+
+  /** Whether the change now being reported came from another client. What
+   *  follows from a change — a child annotation under a new parent, times
+   *  settled after an edit — is written by the client that made the change
+   *  and arrives with it; a client that repeats it for a change it only
+   *  received writes it twice. */
+  get applyingRemote(): boolean { return this._applyingRemote }
+
   /** Batch multiple store mutations into a single Yjs transaction (observers fire once). */
   transact(fn: () => void): void {
     this.ydoc.transact(fn, USER_ORIGIN)
   }
 
   // --- Token Times ---
-  // A null on either side is a sentinel: the token's boundary is open and inherits
-  // the utterance edge. { start: X, end: null } = left-anchored outer token;
-  // { start: null, end: X } = right-anchored outer token. docToTimeline resolves
-  // the open side from the adjacent timed token or the utterance boundary.
+  // A null on either side is a boundary nobody has placed (an unaligned ELAN
+  // time slot, as an import may bring). In a time-subdivided lane the timeline
+  // spaces such boundaries evenly between the placed ones (tileTokens); edits
+  // made here always store both sides.
 
   setTokenTime(id: ID, start: number | null, end: number | null, origin: symbol = USER_ORIGIN): void {
     if (start != null && end != null && start > end) return
@@ -1060,7 +1396,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     }
   }
 
-  addTier(name: string, opts: { parentTierId?: ID; linguisticTypeId?: ID; constraint?: TierConstraint; participant?: string; annotator?: string; defaultLocale?: string; trackRef?: { trackSetId: ID; trackId: ID }; inlineGloss?: boolean; isUttTier?: boolean } = {}, id: ID = newId()): TierDef {
+  addTier(name: string, opts: { parentTierId?: ID; linguisticTypeId?: ID; constraint?: TierConstraint; participant?: string; annotator?: string; defaultLocale?: string; trackRef?: { trackSetId: ID; trackId: ID }; inlineGloss?: boolean; isUttTier?: boolean; videoKey?: string } = {}, id: ID = newId()): TierDef {
     const { constraint, linguisticTypeId: ltIdOpt, ...rest } = opts
     let linguisticTypeId = ltIdOpt
     if (constraint && !linguisticTypeId) {
@@ -1080,6 +1416,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     parentTierId?: ID | undefined
     participant?: string | undefined
     trackRef?: { trackSetId: ID; trackId: ID } | undefined
+    videoKey?: string | undefined
   }): void {
     const tier = this.yTiers.get(id)
     if (!tier) return
@@ -1087,6 +1424,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     if ('parentTierId' in patch && patch.parentTierId === undefined) delete next.parentTierId
     if ('participant'  in patch && patch.participant  === undefined) delete next.participant
     if ('trackRef'     in patch && patch.trackRef     === undefined) delete next.trackRef
+    if ('videoKey'     in patch && patch.videoKey     === undefined) delete next.videoKey
     this.ydoc.transact(() => { this.yTiers.set(id, next as TierDef) }, USER_ORIGIN)
   }
 
@@ -1175,7 +1513,11 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   removeParticipant(id: ID): void {
     if (!this.yParticipants.has(id)) return
-    this.ydoc.transact(() => { this.yParticipants.delete(id) }, USER_ORIGIN)
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      this.yParticipants.delete(id)
+    }, USER_ORIGIN)
   }
 
   /** Set (or clear, with null) a participant's default audio channel. */
@@ -1194,6 +1536,166 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   allParticipants(): ParticipantJSON[] {
     return Array.from(this.yParticipants.values())
+  }
+
+  // --- Entities ---
+
+  addEntity(type: string, name: string, opts: Partial<Omit<EntityJSON, 'id' | 'type' | 'name'>> = {}, id: ID = newId()): EntityJSON {
+    const ent: EntityJSON = { id, type, name, props: {}, ...opts }
+    this.ydoc.transact(() => { this.yEntities.set(id, ent) }, USER_ORIGIN)
+    return ent
+  }
+
+  updateEntity(id: ID, patch: Partial<Omit<EntityJSON, 'id'>>): void {
+    const ent = this.yEntities.get(id)
+    if (!ent) return
+    this.ydoc.transact(() => { this.yEntities.set(id, { ...ent, ...patch }) }, USER_ORIGIN)
+  }
+
+  /** Remove an entity and any relations that reference it (e.g. its mentions). */
+  removeEntity(id: ID): void {
+    if (!this.yEntities.has(id)) return
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      this.yEntities.delete(id)
+    }, USER_ORIGIN)
+  }
+
+  getEntity(id: ID): EntityJSON | undefined {
+    return this.yEntities.get(id)
+  }
+
+  allEntities(): EntityJSON[] {
+    return Array.from(this.yEntities.values())
+  }
+
+  entitiesByType(type: string): EntityJSON[] {
+    const ids = this._entitiesByType.get(type)
+    if (!ids) return []
+    const out: EntityJSON[] = []
+    for (const id of ids) { const e = this.yEntities.get(id); if (e) out.push(e) }
+    return out
+  }
+
+  // A 'mentions' relation is DIRECTED: source = the mentioning annotation,
+  // target = the mentioned entity — the only direction every writer in the
+  // app uses (same convention as arg:<name> relations). These readers match
+  // that direction strictly, so a malformed/backwards relation surfaces as
+  // "no entity" instead of silently returning an entity id where an
+  // annotation id belongs (or vice versa).
+
+  /** Entity referenced by a mention annotation (via a 'mentions' relation), if any. */
+  entityFor(annId: ID): EntityJSON | undefined {
+    for (const rel of this.relationsFor(annId)) {
+      if (rel.type !== REL_MENTIONS || rel.source !== annId) continue
+      const ent = this.yEntities.get(rel.target)
+      if (ent) return ent
+    }
+    return undefined
+  }
+
+  /** Annotation IDs that mention the given entity (via 'mentions' relations). */
+  mentionsOf(entityId: ID): ID[] {
+    return this.relationsFor(entityId)
+      .filter(r => r.type === REL_MENTIONS && r.target === entityId)
+      .map(r => r.source)
+  }
+
+  /** Every entity referenced by a mention annotation — entityFor's plural form,
+   *  for annotations that mention more than one entity. */
+  entitiesFor(annId: ID): EntityJSON[] {
+    const out: EntityJSON[] = []
+    for (const rel of this.relationsFor(annId)) {
+      if (rel.type !== REL_MENTIONS || rel.source !== annId) continue
+      const ent = this.yEntities.get(rel.target)
+      if (ent) out.push(ent)
+    }
+    return out
+  }
+
+  /** Remove the 'mentions' relation (if any) linking an annotation to one specific entity. */
+  unlinkEntity(annId: ID, entityId: ID): void {
+    const rel = this.relationsFor(annId).find(r =>
+      r.type === REL_MENTIONS && r.source === annId && r.target === entityId)
+    if (rel) this.removeRelation(rel.id)
+  }
+
+  // --- Artifacts ---
+
+  addArtifact(
+    name: string,
+    mimeType: string,
+    source: ArtifactJSON['source'] = { type: 'embedded' },
+    id: ID = newId(),
+  ): ArtifactJSON {
+    const artifact: ArtifactJSON = { id, name, mimeType, source }
+    this.ydoc.transact(() => { this.yArtifacts.set(id, artifact) }, USER_ORIGIN)
+    return artifact
+  }
+
+  updateArtifact(id: ID, patch: Partial<Omit<ArtifactJSON, 'id'>>): void {
+    const artifact = this.yArtifacts.get(id)
+    if (!artifact) return
+    this.ydoc.transact(() => { this.yArtifacts.set(id, { ...artifact, ...patch }) }, USER_ORIGIN)
+  }
+
+  /** Remove an artifact, relations to it, and anchors that would otherwise dangle. */
+  removeArtifact(id: ID): void {
+    if (!this.yArtifacts.has(id)) return
+    const relIds = Array.from(this._relationsByEndpoint.get(id) ?? [])
+    const anchored = this.allAnnotations().filter(ann =>
+      ann.anchors.some(a => a.type === 'artifact' && a.artifactId === id))
+    this.ydoc.transact(() => {
+      for (const rid of relIds) this.yRelations.delete(rid)
+      for (const ann of anchored) {
+        const anchors = ann.anchors.filter(a => a.type !== 'artifact' || a.artifactId !== id)
+        if (anchors.length === 0 && ann.type === 'artifact-grounding' && Object.keys(ann.features).length === 0) {
+          this._removeSingle(ann.id)
+        } else {
+          this.yAnnotations.set(ann.id, { ...ann, anchors })
+        }
+      }
+      this.yArtifacts.delete(id)
+    }, USER_ORIGIN)
+  }
+
+  getArtifact(id: ID): ArtifactJSON | undefined {
+    return this.yArtifacts.get(id)
+  }
+
+  allArtifacts(): ArtifactJSON[] {
+    return Array.from(this.yArtifacts.values())
+  }
+
+  // --- Plugin data (opaque, namespaced config blobs) ---
+
+  getPluginData(pluginId: string): unknown {
+    return pluginDataToJSON(this.yPluginData.get(pluginId))
+  }
+
+  setPluginData(pluginId: string, value: unknown): void {
+    this.ydoc.transact(() => { this._setPluginDataValue(pluginId, value) }, USER_ORIGIN)
+  }
+
+  allPluginData(): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of this.yPluginData) out[k] = pluginDataToJSON(v)
+    return out
+  }
+
+  /** Must be called inside a transaction. */
+  private _setPluginDataValue(pluginId: string, value: unknown): void {
+    if (!isPlainPluginObject(value)) {
+      this.yPluginData.set(pluginId, value)
+      return
+    }
+    const existing = this.yPluginData.get(pluginId)
+    const target = existing instanceof Y.Map ? existing as Y.Map<unknown> : new Y.Map<unknown>()
+    // Into the document first: Yjs warns when a map is read before that,
+    // and syncing reads it.
+    if (existing !== target) this.yPluginData.set(pluginId, target)
+    syncPluginMap(target, value)
   }
 
   // --- Relations ---
@@ -1229,6 +1731,16 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return result
   }
 
+  /** Directed relation inventory for deletion previews and schema-specific projections. */
+  relationsFrom(id: ID): Relation[] {
+    return this.relationsFor(id).filter(relation => relation.source === id)
+  }
+
+  /** Directed incoming links; unlike embedded JSON pointers, these are fully inspectable. */
+  relationsTo(id: ID): Relation[] {
+    return this.relationsFor(id).filter(relation => relation.target === id)
+  }
+
   // --- Vocabularies ---
 
   addVocabulary(name: string, entries: VocabEntry[] = [], id: ID = newId()): ControlledVocabulary {
@@ -1237,7 +1749,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return vocab
   }
 
-  updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, 'name' | 'entries'>>): void {
+  updateVocabulary(id: ID, patch: Partial<Pick<ControlledVocabulary, 'name' | 'entries' | 'display'>>): void {
     const vocab = this.yVocabularies.get(id)
     if (!vocab) return
     this.ydoc.transact(() => { this.yVocabularies.set(id, { ...vocab, ...patch }) }, USER_ORIGIN)
@@ -1657,10 +2169,14 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   toJSON(): {
     annotations: AnnotationJSON[]
+    relations: Relation[]
     tiers: TierDefJSON[]; vocabularies: VocabularyJSON[]; linguisticTypes: LinguisticTypeJSON[]
     patternSchemas: PatternSchemaJSON[]; patterns: PatternJSON[]
     bookmarks: Bookmark[]
     participants: ParticipantJSON[]
+    entities: EntityJSON[]
+    artifacts: ArtifactJSON[]
+    pluginData: Record<string, unknown>
     tokenTimes: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
   } {
@@ -1691,6 +2207,7 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
     return {
       annotations: ordered,
+      relations: this.allRelations(),
       tiers: this.allTiers(),
       vocabularies: this.allVocabularies(),
       linguisticTypes: this.allLinguisticTypes(),
@@ -1698,6 +2215,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       patterns: this.allPatterns(),
       bookmarks: this.allBookmarks(),
       participants: this.allParticipants(),
+      entities: this.allEntities(),
+      artifacts: this.allArtifacts(),
+      pluginData: this.allPluginData(),
       tokenTimes,
       ...(tokenizerConfig ? { tokenizerConfig } : {}),
       ...(symbolDefs ? { symbolDefs } : {}),
@@ -1707,10 +2227,14 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
 
   loadJSON(data: {
     annotations: AnnotationJSON[]
+    relations?: Relation[]
     tiers?: TierDefJSON[]; vocabularies?: VocabularyJSON[]; linguisticTypes?: LinguisticTypeJSON[]
     patternSchemas?: PatternSchemaJSON[]; patterns?: PatternJSON[]
     bookmarks?: Bookmark[]
     participants?: ParticipantJSON[]
+    entities?: EntityJSON[]
+    artifacts?: ArtifactJSON[]
+    pluginData?: Record<string, unknown>
     tokenTimes?: Record<ID, { start: number | null; end: number | null }>
     tokenizerConfig?: TokenizeOpts
     symbolDefs?: SymbolDef[]
@@ -1730,6 +2254,9 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
       this.yPatternGroups.clear()
       this.yBookmarks.clear()
       this.yParticipants.clear()
+      this.yEntities.clear()
+      this.yArtifacts.clear()
+      this.yPluginData.clear()
       this.yTokenTimes.clear()
       this.yConfig.delete('tokenizerConfig')
       this.yConfig.delete('symbolDefs')
@@ -1759,6 +2286,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
         const label = typeof p.label === 'string' ? p.label : ((p.label as { label?: string } | null)?.label ?? '')
         this.yParticipants.set(p.id, label === p.label ? p : { ...p, label })
       }
+      for (const rel of data.relations ?? []) this.yRelations.set(rel.id, rel)
+      for (const ent of data.entities ?? []) this.yEntities.set(ent.id, ent)
+      for (const artifact of data.artifacts ?? []) this.yArtifacts.set(artifact.id, artifact)
+      for (const [pid, blob] of Object.entries(data.pluginData ?? {})) this._setPluginDataValue(pid, blob)
       for (const [id, t] of Object.entries(data.tokenTimes ?? {})) this.yTokenTimes.set(id, t)
       // Load annotations in their given order and build ordered lists from that order.
       // toJSON emits annotations in list order so round-trips are stable.
@@ -1801,6 +2332,57 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     if (!s) return
 
     // Cascade: ensure dependencies are accepted first.
+    // A relation endpoint, or the target of an update/delete, may itself be
+    // a PENDING annotation:add/textlet:add or entity:add — accept that first
+    // so the apply never dangles. (Participants always exist live.)
+    const pendingAddFor = (annotationId: ID) => this.allSuggestions().find(x =>
+      (x.change.type === 'annotation:add' || x.change.type === 'textlet:add') &&
+      x.change.annotation.id === annotationId)
+    const pendingEntityAddFor = (entityId: ID) => this.allSuggestions().find(x =>
+      x.change.type === 'entity:add' && x.change.entity.id === entityId)
+    if (s.change.type === 'relation:add') {
+      for (const endpoint of [s.change.relation.source, s.change.relation.target]) {
+        if (!this.getAnnotation(endpoint) && !this.yEntities.has(endpoint)) {
+          const dep = pendingAddFor(endpoint) ?? pendingEntityAddFor(endpoint)
+          if (dep) this.acceptSuggestion(dep.id)
+        }
+      }
+    }
+    if (s.change.type === 'entity:update' || s.change.type === 'entity:delete') {
+      if (!this.yEntities.has(s.change.entityId)) {
+        const dep = pendingEntityAddFor(s.change.entityId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
+    if (s.change.type === 'annotation:update' || s.change.type === 'annotation:delete') {
+      const targetId = s.change.annotationId
+      if (!this.getAnnotation(targetId)) {
+        const dep = pendingAddFor(targetId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
+    // A suggested annotation that belongs to a still-suggested one (a
+    // grounding act about a pending proposition): accept its owner first —
+    // it is meaningless alone.
+    if (s.change.type === 'annotation:add' || s.change.type === 'textlet:add') {
+      const owner = this.ownerOf(s.change.annotation)
+      if (owner !== null && !this.getAnnotation(owner)) {
+        const dep = pendingAddFor(owner)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
+    // A suggested annotation that refers to one that is itself still
+    // suggested (an act said at a pending textlet): accept that one first,
+    // so it never points at nothing.
+    const referring: AnnotationJSON | undefined = s.change.type === 'annotation:add' ? s.change.annotation
+      : s.change.type === 'annotation:update' ? this.patchedAnnotation(s.change.annotationId, s.change.patch) : undefined
+    if (referring) {
+      for (const referredId of this.referencesOf(referring)) {
+        if (this.getAnnotation(referredId)) continue
+        const dep = pendingAddFor(referredId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
+    }
     if (s.change.type === 'pattern:fill-slot' || s.change.type === 'pattern:fill-metric') {
       const { patternId } = s.change
       if (!this.yPatterns.get(patternId)) {
@@ -1824,8 +2406,10 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     }
 
     this.emit('suggestion:pre-accept', s)
-    // Re-read after pre-accept: the handler may have updated the suggestion (e.g. anchor conversion).
-    const latest = this.ySuggestions.get(id) ?? s
+    // Re-read after pre-accept: the handler may have updated the suggestion
+    // (e.g. anchor conversion) — or withdrawn it, when it can no longer apply.
+    const latest = this.ySuggestions.get(id)
+    if (!latest) return
     this.ydoc.transact(() => {
       applySuggestedChange(this, latest.change)
       this.ySuggestions.delete(id)
@@ -1836,6 +2420,34 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   rejectSuggestion(id: ID): void {
     const s = this.getSuggestion(id)
     if (!s) return
+    // Cascade: rejecting a pending annotation also rejects everything that
+    // depended on it existing — relations touching it, updates/deletes of it.
+    if (s.change.type === 'annotation:add' || s.change.type === 'textlet:add') {
+      const annotationId = s.change.annotation.id
+      for (const dep of this.allSuggestions()) {
+        if (dep.id === id) continue
+        const c = dep.change
+        if ((c.type === 'relation:add' && (c.relation.source === annotationId || c.relation.target === annotationId))
+          || ((c.type === 'annotation:update' || c.type === 'annotation:delete') && c.annotationId === annotationId)
+          // suggested annotations that belong to the rejected (never-lived) one
+          || ((c.type === 'annotation:add' || c.type === 'textlet:add') && this.ownerOf(c.annotation) === annotationId)) {
+          this.rejectSuggestion(dep.id)
+        }
+      }
+    }
+    // Cascade: rejecting a pending entity rejects the links to it and the
+    // edits of it.
+    if (s.change.type === 'entity:add') {
+      const entityId = s.change.entity.id
+      for (const dep of this.allSuggestions()) {
+        if (dep.id === id) continue
+        const c = dep.change
+        if ((c.type === 'relation:add' && (c.relation.source === entityId || c.relation.target === entityId))
+          || ((c.type === 'entity:update' || c.type === 'entity:delete') && c.entityId === entityId)) {
+          this.rejectSuggestion(dep.id)
+        }
+      }
+    }
     // Cascade: rejecting a pattern:add also rejects all dependent fill-slot/fill-metric suggestions.
     if (s.change.type === 'pattern:add') {
       const { patternId } = s.change

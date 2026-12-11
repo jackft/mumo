@@ -24,9 +24,14 @@ This document describes what each Y type holds, the in-memory indexes, transacti
 | `tokenTimes`        | `Y.Map<{start,end}>`        | `{start: number\|null, end: number\|null}` | token node ID |
 | `annotationLists`   | `Y.Map<Y.Array<ID>>`        | ordered sibling list    | `"${tierId}:${parentAnnId \| ''}"` |
 | `participants`      | `Y.Map<ParticipantJSON>`    | `ParticipantJSON`       | participant ID |
+| `entities`          | `Y.Map<EntityJSON>`         | `EntityJSON`            | entity ID |
+| `artifacts`         | `Y.Map<ArtifactJSON>`       | `ArtifactJSON`          | artifact ID |
+| `pluginData`        | `Y.Map<unknown>`            | plugin-owned JSON       | plugin ID |
 | `config`            | `Y.Map<unknown>`            | config values           | config key (`tokenizerConfig`, `symbolDefs`, `transcriptFont`) |
 
-All values are plain JSON objects — no nested Y types except `annotationLists` (values are `Y.Array<ID>`) and `config` (open value type).
+Values are plain JSON objects. `annotationLists` contains `Y.Array<ID>` values;
+`pluginData` may use nested `Y.Map` objects so independently edited opaque
+fields merge; `config` is an open value map.
 
 `patternSlots` and `patternNotes` use compound keys so concurrent edits to different slots or authors merge cleanly without full-pattern rewrites.
 
@@ -70,7 +75,13 @@ Annotation {
 ```typescript
 { type: 'time';  start: number; end: number }  // seconds, float
 { type: 'mark';  markId: ID }                  // PM mark node ID
+{ type: 'artifact'; artifactId: ID; pageIndex?: number; selector?: ArtifactSelectorJSON }
 ```
+
+Artifact selectors identify either a normalized rectangle/polygon or selected
+PDF text. Coordinates are always relative to the source page/image in the
+range 0–1, never display pixels. Artifact metadata is collaborative Core
+state; embedded image/PDF bytes live in the surrounding `.mumo` archive.
 
 ---
 

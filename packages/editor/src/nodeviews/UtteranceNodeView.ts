@@ -11,7 +11,56 @@ import { registerUttTierView, unregisterUttTierView, isUttTiersVisible } from '.
 import { registerProsodyView, unregisterProsodyView } from '../prosody.js'
 import { ProsodyLayer } from './ProsodyLayer.js'
 import type { GetIntonation, GetTokenTime } from './ProsodyLayer.js'
+import { registerRepresentationView, unregisterRepresentationView } from '../representation.js'
+import { RepresentationLayer } from './RepresentationLayer.js'
+import type { ResolveMention, RenderEntityWidget, RenderTermPreview } from './RepresentationLayer.js'
+import { TranscriptLinkLayer } from './TranscriptLinkLayer.js'
+import type { ResolveTranscriptLinks } from './TranscriptLinkLayer.js'
 import type { TokenStore } from '@mumo/core'
+
+/** An entry in the menu for a selected span of text. */
+export interface SelectionMenuEntry {
+  id: string
+  title: string
+  /** Shown at the right of the entry: its keyboard shortcut. */
+  detail?: string
+  /** Run with the selected range (document positions). Nothing is written. */
+  run(selection: { from: number; to: number; utteranceId: string | null }): void
+}
+
+/** An entry in the menu for text that is already marked (a textlet),
+ *  offered on a right-click on it when no text is selected. A `header` is a
+ *  caption, a `separator` a rule; anything else is something to click. */
+export interface MarkMenuEntry {
+  kind?: 'header' | 'separator'
+  title: string
+  /** Shown at the right of the entry: what clicking it does, or a shortcut. */
+  detail?: string
+  /** Shown greyed, with `hint` on hover saying what it needs. */
+  disabled?: boolean
+  hint?: string
+  run?(): void
+}
+/** The entries for a right-click at this point, on text under these marks
+ *  (innermost first). */
+export type GetMarkMenuItems = (markIds: string[], at: { clientX: number; clientY: number }) => MarkMenuEntry[]
+
+/** A menu entry's row: its title, and what is shown at its right. */
+function menuRow(title: string, detail?: string): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.className = 'utt-ctx-item'
+  const label = document.createElement('span')
+  label.textContent = title
+  button.appendChild(label)
+  if (detail) {
+    button.classList.add('utt-ctx-row')
+    const right = document.createElement('span')
+    right.className = 'utt-ctx-detail'
+    right.textContent = detail
+    button.appendChild(right)
+  }
+  return button
+}
 
 // Module-level singleton so at most one context menu is open at a time.
 let _activeContextMenu: HTMLElement | null = null
@@ -40,7 +89,15 @@ export class UtteranceNodeView implements NodeView {
   private getIntonation: GetIntonation | undefined
   private getAudioChannels: (() => Array<{ index: number; label: string }>) | undefined
   private getParticipantChannel: ((participant: string) => number | null) | undefined
+  private resolveMention: ResolveMention | undefined
+  private renderEntityWidget: RenderEntityWidget | undefined
+  private getSelectionMenuItems: (() => SelectionMenuEntry[]) | undefined
+  private renderTermPreview: RenderTermPreview | undefined
   private _prosody: ProsodyLayer | null = null
+  private _representation: RepresentationLayer | null = null
+  private _transcriptLinks: TranscriptLinkLayer | null = null
+  private resolveTranscriptLinks: ResolveTranscriptLinks | undefined
+  private getMarkMenuItems: GetMarkMenuItems | undefined
 
   _decimals: number
   _editingWhichTime: 'start' | 'end' | null = null
@@ -62,6 +119,12 @@ export class UtteranceNodeView implements NodeView {
     getIntonation?: GetIntonation,
     getAudioChannels?: () => Array<{ index: number; label: string }>,
     getParticipantChannel?: (participant: string) => number | null,
+    resolveMention?: ResolveMention,
+    renderEntityWidget?: RenderEntityWidget,
+    getSelectionMenuItems?: () => SelectionMenuEntry[],
+    renderTermPreview?: RenderTermPreview,
+    resolveTranscriptLinks?: ResolveTranscriptLinks,
+    getMarkMenuItems?: GetMarkMenuItems,
   ) {
     this.node = node
     this.view = view
@@ -72,6 +135,12 @@ export class UtteranceNodeView implements NodeView {
     this.getIntonation = getIntonation
     this.getAudioChannels = getAudioChannels
     this.getParticipantChannel = getParticipantChannel
+    this.getSelectionMenuItems = getSelectionMenuItems
+    this.resolveMention = resolveMention
+    this.renderEntityWidget = renderEntityWidget
+    this.renderTermPreview = renderTermPreview
+    this.resolveTranscriptLinks = resolveTranscriptLinks
+    this.getMarkMenuItems = getMarkMenuItems
     this._decimals = getCurrentDecimals()
     registerTimeView(this)
 
@@ -158,10 +227,19 @@ export class UtteranceNodeView implements NodeView {
       this.startEdit()
     })
 
+    // Right-click's own mousedown default action collapses whatever text
+    // selection is active (confirmed empirically — it is NOT preserved the
+    // way a left-click outside a selection would be), which would otherwise
+    // destroy the span a selection-menu entry needs before 'contextmenu'
+    // (fired after mousedown+mouseup) even runs. Suppress that default.
+    this.dom.addEventListener('mousedown', (e) => {
+      if (e.button === 2) e.preventDefault()
+    })
+
     this.dom.addEventListener('contextmenu', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      this._showMoveMenu(e.clientX, e.clientY)
+      this._showMoveMenu(e.clientX, e.clientY, e.target)
     })
 
     this.tierEl.addEventListener('mousedown', (e) => {
@@ -189,6 +267,15 @@ export class UtteranceNodeView implements NodeView {
 
     this._syncProsody()
     registerProsodyView(this)
+
+    this._representation = new RepresentationLayer(
+      this.dom, this.contentDOM,
+      this.resolveMention, this.renderEntityWidget,
+      this.renderTermPreview,
+    )
+    if (this.resolveTranscriptLinks) this._transcriptLinks = new TranscriptLinkLayer(this.dom, this.contentDOM, this.resolveTranscriptLinks)
+    registerRepresentationView(this)
+    this._scheduleRepresentationDraw()
   }
 
   // Intonation contour (prosody layer)
@@ -220,6 +307,36 @@ export class UtteranceNodeView implements NodeView {
     this._prosodyRaf = requestAnimationFrame(() => {
       this._prosodyRaf = 0
       this._prosody?.draw()
+    })
+  }
+
+  // Representational line (every entity mention with a grounded/conceptual
+  // referent, and every interpretation term, attested in this utterance —
+  // symbolic-state.md §5.3/§5.4/§5.5: both are calculus content anchored to
+  // a span, one mechanism, not two). Visibility is a personal display
+  // preference controlled by the transcript's single entity-mentions toggle;
+  // it is deliberately not collaborative annotation data.
+
+  /** Host hook (see representation.ts): redraw when mention/interpretation
+   *  data changed out-of-band — a relation added/removed, an entity's props
+   *  edited, an annotation added/removed — this node's own attrs didn't
+   *  necessarily change, so `update()` alone wouldn't catch it. */
+  redrawRepresentations(): void {
+    if (this._representation) this._scheduleRepresentationDraw()
+  }
+
+  /** Host hook (see representation.ts): the global show/hide toggle. */
+  setRepresentationVisible(visible: boolean): void {
+    this._representation?.setRepresentationVisible(visible)
+  }
+
+  private _representationRaf = 0
+  private _scheduleRepresentationDraw(): void {
+    if (this._representationRaf) cancelAnimationFrame(this._representationRaf)
+    this._representationRaf = requestAnimationFrame(() => {
+      this._representationRaf = 0
+      this._representation?.draw()
+      this._transcriptLinks?.draw()  // after the mentions: it sits above them
     })
   }
 
@@ -373,7 +490,19 @@ export class UtteranceNodeView implements NodeView {
 
   // Move-to-tier context menu
 
-  private _showMoveMenu(x: number, y: number): void {
+  /** Whether a mark in this utterance covers exactly the text from `from`
+   *  to `to` (document positions). */
+  private _markCovers(markId: string, from: number, to: number): boolean {
+    const pos = this.getPos()
+    if (pos === undefined) return false
+    const covered: number[] = []
+    this.node.forEach((child, offset) => {
+      if (child.marks.some(mark => mark.type.name === 'annotation' && mark.attrs['id'] === markId)) covered.push(pos + 1 + offset, pos + 1 + offset + child.nodeSize)
+    })
+    return covered.length > 0 && covered[0] === from && covered[covered.length - 1] === to
+  }
+
+  private _showMoveMenu(x: number, y: number, target: EventTarget | null = null): void {
     _closeActiveContextMenu()
 
     const currentParticipant = this.node.attrs.participant as string | null
@@ -392,7 +521,66 @@ export class UtteranceNodeView implements NodeView {
 
     const menu = document.createElement('div')
     menu.className = 'utt-ctx-menu'
-    menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:var(--z-context-menu, 9000)`
+    menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:var(--z-context-menu)`
+
+    // What the host offers for the text: on text that is already marked, what
+    // is on that textlet and what can be done with it; with other text
+    // selected, what can be made of the selection. A selection that is just
+    // a textlet's own words (as it is right after making one) is that
+    // textlet, not text to make another of.
+    const markIds: string[] = []
+    for (let el = target instanceof Element ? target : null; el && el !== this.contentDOM && this.contentDOM.contains(el); el = el.parentElement) {
+      const markId = el instanceof HTMLElement && el.classList.contains('ann-span') ? el.dataset['annId'] : undefined
+      if (markId && !markIds.includes(markId)) markIds.push(markId)
+    }
+    const selection = this.view.state.selection
+    const selectedMarkId = selection.empty ? undefined : markIds.find(markId => this._markCovers(markId, selection.from, selection.to))
+    const onTextlet = markIds.length > 0 && (selection.empty || selectedMarkId !== undefined)
+    const selectionItems = selection.empty || onTextlet ? [] : (this.getSelectionMenuItems?.() ?? [])
+    for (const item of selectionItems) {
+      const button = menuRow(item.title, item.detail)
+      button.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        _closeActiveContextMenu()
+        const { from, to } = this.view.state.selection
+        if (from !== to) item.run({ from, to, utteranceId: (this.node.attrs['id'] as string | undefined) ?? null })
+      })
+      menu.appendChild(button)
+    }
+
+    const markItems = onTextlet
+      ? (this.getMarkMenuItems?.(selectedMarkId ? [selectedMarkId] : markIds, { clientX: x, clientY: y }) ?? [])
+      : []
+    for (const item of markItems) {
+      if (item.kind === 'separator') {
+        const separator = document.createElement('div')
+        separator.className = 'utt-ctx-sep'
+        menu.appendChild(separator)
+        continue
+      }
+      if (item.kind === 'header') {
+        const caption = document.createElement('div')
+        caption.className = 'utt-ctx-header utt-ctx-quote'
+        caption.textContent = item.title
+        menu.appendChild(caption)
+        continue
+      }
+      const button = menuRow(item.title, item.detail)
+      if (item.hint) button.title = item.hint
+      if (item.disabled || !item.run) button.disabled = true
+      button.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        if (item.disabled || !item.run) return
+        _closeActiveContextMenu()
+        item.run()
+      })
+      menu.appendChild(button)
+    }
+    if (selectionItems.length > 0 || markItems.length > 0) {
+      const separator = document.createElement('div')
+      separator.className = 'utt-ctx-sep'
+      menu.appendChild(separator)
+    }
 
     const header = document.createElement('div')
     header.className = 'utt-ctx-header'
@@ -458,7 +646,7 @@ export class UtteranceNodeView implements NodeView {
 
       const submenu = document.createElement('div')
       submenu.className = 'utt-ctx-menu utt-ctx-submenu'
-      submenu.style.cssText = 'position:fixed;z-index:calc(var(--z-context-menu, 9000) + 1);display:none'
+      submenu.style.cssText = 'position:fixed;z-index:calc(var(--z-context-menu) + 1);display:none'
 
       // Options: "Participant default" (clears the override) + one per channel.
       const participant = (this.node.attrs.participant as string | null) ?? ''
@@ -569,12 +757,15 @@ export class UtteranceNodeView implements NodeView {
       event.target === this.tierEl ||
       event.target === this.startTimeEl ||
       event.target === this.endTimeEl ||
-      event.target === this.glossEl
+      event.target === this.glossEl ||
+      (this._transcriptLinks?.contains(event.target) ?? false)
     )
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     if (this._prosody?.contains(mutation.target)) return true
+    if (this._representation?.contains(mutation.target)) return true
+    if (this._transcriptLinks?.contains(mutation.target) || this._transcriptLinks?.isOwnMutation(mutation)) return true
     // Defense-in-depth against external code toggling classes/attributes directly
     // on our wrapper DOM. ProseMirror's DOMObserver watches attributes and, unless
     // told otherwise, treats an attribute change on a nodeview wrapper as an edit,
@@ -608,6 +799,12 @@ export class UtteranceNodeView implements NodeView {
     if (this._prosodyRaf) cancelAnimationFrame(this._prosodyRaf)
     this._prosody?.destroy()
     this._prosody = null
+    unregisterRepresentationView(this)
+    if (this._representationRaf) cancelAnimationFrame(this._representationRaf)
+    this._representation?.destroy()
+    this._representation = null
+    this._transcriptLinks?.destroy()
+    this._transcriptLinks = null
     if (_activeContextMenu) _closeActiveContextMenu()
   }
 
@@ -641,6 +838,7 @@ export class UtteranceNodeView implements NodeView {
       this.dom.removeAttribute('data-continuation')
     }
     this._syncProsody()
+    this._scheduleRepresentationDraw()
     return true
   }
 

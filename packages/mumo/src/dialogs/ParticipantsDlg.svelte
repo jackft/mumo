@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { notify } from '../shell/ask.svelte.js'
   import { onMount, untrack } from 'svelte'
   import { TabulatorFull as Tabulator } from 'tabulator-tables'
   import type { CellComponent, ColumnComponent, ColumnDefinition } from 'tabulator-tables'
@@ -129,7 +130,7 @@
             const label = data['label'] as string
             const id    = data['_id']   as string
             if (inUseLabels.has(label)) {
-              alert('Cannot delete — this participant is referenced in the transcript or tiers.')
+              void notify('Cannot delete — this participant is referenced in the transcript or tiers.')
               return
             }
             cell.getRow().delete()
@@ -337,9 +338,6 @@
     flex-shrink: 0;
   }
 
-  .table-wrap { flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
-  .table-border { margin: 0.75rem 1rem; border: 1px solid #bbb; }
-
   /* ── Attr bar ───────────────────────────────────────────────────────── */
   .attr-bar {
     display: flex;
@@ -347,17 +345,17 @@
     flex-wrap: wrap;
     gap: 0.4rem;
     padding: 0.5rem 1rem;
-    border-bottom: 1px solid var(--color-border, #ccc);
-    background: var(--color-bg-1, #fafafa);
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-bg-1);
     flex-shrink: 0;
   }
 
   .attr-bar-label {
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--color-text-muted, #999);
+    color: var(--color-text-muted);
     margin-right: 0.25rem;
     white-space: nowrap;
   }
@@ -367,45 +365,36 @@
     align-items: center;
     gap: 3px;
     padding: 0.15rem 0.4rem 0.15rem 0.55rem;
-    background: var(--color-bg-3, #f0f0f0);
-    border: 1px solid var(--color-border, #ccc);
+    background: var(--color-bg-3);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-xs);
-    font-size: 0.8rem;
-    color: var(--color-text-2, #444);
+    font-size: var(--font-sm);
+    color: var(--color-text-2);
   }
 
   .attr-key-input {
     padding: 0.2rem 0.4rem;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-sm, 4px);
-    font-size: 0.82rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-sm);
     font-family: inherit;
     width: 9rem;
   }
 
   /* ── Add participant section ─────────────────────────────────────────── */
-  .add-trigger-row { padding: 0.75rem 1rem; }
-
-  .add-form-panel {
-    padding: 1rem 1.25rem 1.25rem;
-    border-top: 1px solid var(--color-border);
-    display: flex; flex-direction: column; gap: 0.9rem;
-  }
-  .add-form-title { font-size: 0.88rem; font-weight: 600; color: var(--color-text-1); margin: 0 0 0.1rem; }
 
   .field-label {
     display: flex; flex-direction: column; gap: 0.3rem;
-    font-size: 0.78rem; color: var(--color-text-3); font-weight: 600;
+    font-size: var(--font-sm); color: var(--color-text-3); font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.04em;
   }
   .field-input { width: 10rem; }
-  .field-select { max-width: 22rem; }
 
   .copy-row { display: flex; gap: 1.1rem; align-items: center; flex-wrap: wrap; }
 
   .radio-label {
     display: inline-flex; align-items: center; gap: 0.3rem;
-    font-size: 0.83rem; font-weight: 400; text-transform: none; letter-spacing: normal;
+    font-size: var(--font-sm); font-weight: 400; text-transform: none; letter-spacing: normal;
     color: var(--color-text-2); cursor: pointer;
   }
 </style>

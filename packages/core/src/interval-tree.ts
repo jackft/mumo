@@ -9,8 +9,10 @@ const IntervalTree = ((_IntervalTree as { default?: unknown }).default ?? _Inter
 export class TimeIntervalTree<T> {
   private tree = new IntervalTree<T>()
 
+  /** Instants (end === start) are indexed too: a zero-duration event is
+   *  found by any range that contains its time. */
   insert(start: number, end: number, value: T): void {
-    if (end > start) this.tree.insert(start, end, value)
+    if (end >= start) this.tree.insert(start, end, value)
   }
 
   search(start: number, end: number): T[] {

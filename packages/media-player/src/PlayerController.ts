@@ -35,8 +35,8 @@ export class PlayerController {
     return Math.floor(this.getPlaybackTime() * this.renderer.framerate)
   }
 
-  async load(file: File): Promise<void> {
-    await this.renderer.load(file)
+  async load(fileOrUrl: File | string): Promise<void> {
+    await this.renderer.load(fileOrUrl)
     await this.renderer.startDisplay(0)
     this.onTimeUpdate?.(0, 0)
   }
@@ -142,7 +142,11 @@ export class PlayerController {
       const pt = this.getPlaybackTime()
       if (pt >= this.duration && this.duration > 0) { this.pause(); return }
       const dirty = this.renderer.tick(pt)
-      if (dirty) this.onTimeUpdate?.(pt, Math.floor(pt * this.framerate))
+      // Report the frame tick() actually just painted, not pt's wall-clock
+      // estimate — under decode pressure the queue can lag real time, so a
+      // pt-derived frame number would describe a frame that isn't on screen
+      // yet (see VideoRenderer.currentFrameNum's doc comment).
+      if (dirty) this.onTimeUpdate?.(this.renderer.currentTimestamp, this.renderer.currentFrameNum)
       this._raf()
     })
   }

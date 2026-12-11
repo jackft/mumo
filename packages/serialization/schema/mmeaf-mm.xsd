@@ -133,9 +133,38 @@
           </xs:documentation>
         </xs:annotation>
       </xs:element>
+      <xs:element name="plugin_data" type="mm:PluginDataType" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>
+            Each plugin's own document data (its settings, the definitions
+            it keeps), one JSON value per plugin id.  Opaque to MuMo: only
+            the plugin knows its shape.
+          </xs:documentation>
+        </xs:annotation>
+      </xs:element>
     </xs:all>
-    <!-- format_version is fixed at 1 for this schema revision -->
+    <!-- The version of this data; see packages/serialization/src/format-version.ts for the rule and the history. -->
     <xs:attribute name="format_version" type="xs:positiveInteger" use="required"/>
+  </xs:complexType>
+
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       plugin_data
+       ═══════════════════════════════════════════════════════════════════════ -->
+
+  <xs:complexType name="PluginDataType">
+    <xs:sequence>
+      <xs:element name="plugin" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:simpleContent>
+            <!-- The element text is the plugin's data as JSON. -->
+            <xs:extension base="xs:string">
+              <xs:attribute name="id" type="xs:string" use="required"/>
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
   </xs:complexType>
 
 
@@ -644,8 +673,12 @@
   <xs:complexType name="MumoAnnotationType">
     <xs:annotation>
       <xs:documentation>
-        A store-only annotation (pattern slot annotation, or one anchored to an
-        utterance / token / time span / word range).  Anchors are mm:anchor
+        An annotation that is neither on an EAF tier nor a textlet: whatever
+        the app or a plugin keeps, of any type, anchored to an utterance,
+        token, time span, word range or transcript mark (e.g. the Logic
+        plugin's "interpretation" and "grounding-act").  What it means is
+        its type's business; here it is a type, anchors and features.
+        Written grouped by type.  Anchors are mm:anchor
         children; annotations with feature-only references (e.g. utteranceId,
         tokenId, patternId features) have no anchor children.  Legacy files
         establish the anchor via annotation_ref on mm:utt / mm:t instead.
@@ -665,7 +698,8 @@
       <xs:documentation>
         One annotation anchor.  type selects which attributes apply:
         utterance → utt_id; token → token_id; time → start_ms + end_ms;
-        word_range → from_word_id + to_word_id.
+        word_range → from_word_id + to_word_id; mark → mark_id (an mm:mark);
+        artifact → artifact_id (+ page_index, selector_json).
       </xs:documentation>
     </xs:annotation>
     <xs:attribute name="type" use="required">
@@ -675,9 +709,15 @@
           <xs:enumeration value="token"/>
           <xs:enumeration value="time"/>
           <xs:enumeration value="word_range"/>
+          <xs:enumeration value="mark"/>
+          <xs:enumeration value="artifact"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
+    <xs:attribute name="mark_id"       type="xs:string"/>
+    <xs:attribute name="artifact_id"   type="xs:string"/>
+    <xs:attribute name="page_index"    type="xs:nonNegativeInteger"/>
+    <xs:attribute name="selector_json" type="xs:string"/>
     <xs:attribute name="utt_id"       type="xs:string"/>
     <xs:attribute name="token_id"     type="xs:string"/>
     <xs:attribute name="start_ms"     type="xs:nonNegativeInteger"/>

@@ -62,17 +62,6 @@ export interface TickMark {
   minPxPerSec?: number  // hide when viewport zoom is below this threshold
 }
 
-// Motion curves
-// Per-track dx/dy/velocity data rendered as inline curves inside lane bars.
-
-export interface MotionCurve {
-  laneId:   string
-  times:    Float32Array  // seconds, sorted ascending
-  dx:       Float32Array  // per-frame normalised delta-x (signed)
-  dy:       Float32Array  // per-frame normalised delta-y (signed)
-  velocity: Float32Array  // per-frame magnitude (always >= 0)
-}
-
 // Signal channels
 // Rows displayed above the utterance lanes for time-aligned signal data.
 
@@ -125,8 +114,9 @@ export interface SignalChannel {
   imageTimeEnd?: number              // seconds; defaults to document end
   /** Time offset in seconds — shifts the entire channel (waveform + spectrogram) forward in the timeline */
   timeOffset?: number
-  // 'waveform': optional pitch contour drawn over the lane (per channel). times are in the
-  // channel's own timebase (timeOffset applies); NaN value = unvoiced gap (pen lifts).
+  // 'spectrogram' / 'waveform': optional pitch contour drawn over the lane (per channel). times are
+  // in the channel's own timebase (timeOffset applies); NaN value = unvoiced gap (pen lifts). On a
+  // spectrogram it's plotted in the lane's Hz window (yMin/yMax ignored); on a waveform, over [yMin, yMax].
   pitch?: { samples: Array<[number, number]>; yMin: number; yMax: number }
   // 'waveform': draw only the pitch overlay, not the waveform bars (lane hidden but pitch on)
   pitchOnly?: boolean

@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@mumo/core": "workspace:*",
-    "fast-xml-parser": "^5.9.3",
+    "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.3"
   },
   "devDependencies": {

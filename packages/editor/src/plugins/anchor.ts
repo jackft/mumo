@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { Plugin, PluginKey } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { EditorView } from 'prosemirror-view'
@@ -31,7 +31,6 @@ export function buildAnchorPlugin() {
         if (!match) return false
 
         const anchorType = schema.nodes['anchor']
-        if (!anchorType) return false
 
         const delimiter = match[1]!
         const givenId   = match[2] || ''
@@ -74,7 +73,6 @@ function _spacersBefore(spacerMap: Map<number, number>, pos: number, blockStart:
 
 function _recalcAnchorAlignment(view: EditorView): void {
   const anchorType = schema.nodes['anchor']
-  if (!anchorType) return
 
   // Group by id, separated by kind (starts align with starts, ends with ends).
   const startGroups = new Map<string, AnchorMeasure[]>()

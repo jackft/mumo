@@ -1,8 +1,19 @@
+/** The sidecar older archives kept plugin data in. It now lives in the
+ *  MMEAF (mm:plugin_data); this is read, never written. */
+export interface MumoStoreExtra {
+  pluginData?: Record<string, unknown>
+}
+
 export interface MumoManifest {
-  version: 1
+  /** The archive layout version (MUMO_ARCHIVE_VERSION when written). */
+  version: number
   mmeaf: string
   images: MumoImageEntry[]
+  /** User-facing image/PDF source materials stored in the archive. */
+  artifacts?: MumoArtifactEntry[]
   spectrograms: MumoSpectrogramEntry[]
+  /** Path to an older archive's store-extra.json (plugin data). Never written now. */
+  storeExtra?: string
   /**
    * Computer-vision artifacts (homographies, detection dumps, segmentation
    * masks, …) stored under cv/ in the archive. Omitted when there are none.
@@ -24,6 +35,13 @@ export interface MumoImageEntry {
   path: string
   mediaTimeMs?: number
   label?: string
+}
+
+export interface MumoArtifactEntry {
+  /** Stable ArtifactJSON id from Core. */
+  id: string
+  /** Location of the binary content inside the archive. */
+  path: string
 }
 
 export interface MumoSpectrogramEntry {

@@ -479,10 +479,10 @@ export class OverlapOverlayPlugin implements OverlayPlugin {
       const el = document.createElement('div')
       el.style.cssText = [
         'position:fixed',
-        'z-index:var(--z-tooltip, 9500)',
-        'background:var(--color-bg-0,#fff)',
-        'border:1px solid var(--color-border, #ccc)',
-        'border-radius:var(--radius-md,6px)',
+        'z-index:var(--z-tooltip)',
+        'background:var(--color-bg-0)',
+        'border:1px solid var(--color-border)',
+        'border-radius:var(--radius-md)',
         'box-shadow:var(--shadow-menu-sm,0 2px 8px rgba(0,0,0,.15))',
         'padding:3px 8px',
         'font-size:0.82rem',

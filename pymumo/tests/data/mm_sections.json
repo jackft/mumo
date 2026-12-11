@@ -1,0 +1,23 @@
+[
+ "ann_features",
+ "annotations",
+ "artifacts",
+ "bookmarks",
+ "entities",
+ "font_config",
+ "id_map",
+ "images",
+ "marks",
+ "participants",
+ "pattern_schemas",
+ "patterns",
+ "pitch_config",
+ "plugin_data",
+ "relations",
+ "suggestions",
+ "symbol_defs",
+ "textlets",
+ "tier_extensions",
+ "transcript_structure",
+ "vocab_meta"
+]

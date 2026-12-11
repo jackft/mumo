@@ -4,10 +4,16 @@
     <meta charset="UTF-8" />
     <!-- No remote/inline script may run. wasm-unsafe-eval: spectrogram WASM;
          blob:/file: media + blob: workers: media player; ws:/wss:/http(s):
-         user-configured collab servers; unsafe-inline styles: Svelte style attrs -->
+         user-configured collab servers; unsafe-inline styles: Svelte style attrs.
+         plugin: — user plugins (ES modules) via the privileged plugin://
+         scheme ONLY: the main-process handler 403s any file the user hasn't
+         explicitly registered (Plugins… dialog) or trusted (a project
+         directory's mumo.plugins.json), so the scheme in script-src is not
+         itself a code-execution capability. Deliberately NOT blob:/data:
+         script and NOT bypassCSP on the scheme. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: file:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; worker-src 'self' blob:"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' plugin:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: file:; font-src 'self' data:; connect-src 'self' ws: wss: http: https: plugin:; worker-src 'self' blob:"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>mumo</title>

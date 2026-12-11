@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { AnnotationStore, Suggestion, SuggestedChange, PatternSchema, Pattern, TokenStore } from '@mumo/core'
+  import type { AnnotationStore, Suggestion, SuggestedChange, PatternSchema, Pattern, TokenStore, Annotation } from '@mumo/core'
   import { getMarkText, getWordRangeText } from '@mumo/core'
+  import { TEXTLET_TYPE, usesRelationSlot } from '@mumo/core'
   import type { PMNode } from '@mumo/core'
 
   const {
@@ -9,6 +10,7 @@
     patternSchemas = [],
     patterns = [],
     tokenStore,
+    annotationLabel,
     onSelectPattern,
   }: {
     store: AnnotationStore
@@ -16,6 +18,8 @@
     patternSchemas?: PatternSchema[]
     patterns?: Pattern[]
     tokenStore?: TokenStore
+    /** A plugin's name for an annotation of a type it owns, or null. */
+    annotationLabel?: (annotation: Annotation) => string | null
     onSelectPattern?: (id: string) => void
   } = $props()
 
@@ -128,6 +132,51 @@
     return detail ? { primary, kind, detail } : { primary, kind }
   }
 
+  /** Annotation that exists only inside a pending add suggestion. */
+  function pendingAnnotationById(id: string): Annotation | undefined {
+    for (const s of suggestions) {
+      if ((s.change.type === 'annotation:add' || s.change.type === 'textlet:add') && s.change.annotation.id === id) return s.change.annotation
+    }
+    return undefined
+  }
+
+  /** Human label for annotations that are not plain tier annotations
+   *  (others return undefined and fall through to the tier-based labeling). */
+  function annotationKindLabel(ann: Annotation): string | undefined {
+    // A plugin names the annotation types it owns (propositions, acts, …).
+    const named = annotationLabel?.(ann)
+    if (named) return named
+    if (ann.type === TEXTLET_TYPE) return 'textlet'
+    if (ann.type === 'token' || ann.type === 'utterance') return `${ann.type} evidence`
+    if (ann.type === 'artifact-grounding') return 'artifact evidence'
+    return undefined
+  }
+
+  function relationTypeLabel(type: string): string {
+    const slot = usesRelationSlot(type)
+    return slot !== null ? `uses ${slot}` : type.replace(/^arg:/, '')
+  }
+
+  /** Entity that exists only inside a pending add suggestion. */
+  function pendingEntityById(id: string) {
+    for (const s of suggestions) {
+      if (s.change.type === 'entity:add' && s.change.entity.id === id) return s.change.entity
+    }
+    return undefined
+  }
+
+  /** Resolve a relation endpoint — participant, entity, annotation (live or
+   *  pending) — to something readable. */
+  function endpointLabel(id: string): string {
+    const participant = store.getParticipant(id)
+    if (participant) return participant.label
+    const entity = store.getEntity(id) ?? pendingEntityById(id)
+    if (entity) return entity.name
+    const ann = store.getAnnotation(id) ?? pendingAnnotationById(id)
+    if (ann) return annotationKindLabel(ann) ?? `${ann.type} · ${truncate(id, 8)}`
+    return truncate(id, 10)
+  }
+
   function richLabel(c: SuggestedChange): RichLabel {
     switch (c.type) {
       case 'pm:replace': {
@@ -180,26 +229,66 @@
         return { primary: `${mLabel} → ${String(c.value) || '(clear)'}`, detail: `${pLabel}: ${sLabel}`, kind: 'update' }
       }
       case 'annotation:add': {
+        const kindLabel = annotationKindLabel(c.annotation)
+        if (kindLabel) return { primary: `+ ${kindLabel}`, kind: 'add' }
         const tierId = c.annotation.features['tierId'] as string | undefined
         const tier = tierId ? store.getTier(tierId) : undefined
         const ta = c.annotation.anchors.find(a => a.type === 'time')
         const timeStr = ta && ta.type === 'time' ? ` ${ta.start.toFixed(2)}–${ta.end.toFixed(2)}s` : ''
-        return { primary: `+ ${tier?.name ?? 'annotation'}${timeStr}`, kind: 'add' }
+        // No tier: name it by what it is (an event's predicate, a mention).
+        return { primary: `+ ${tier?.name ?? (c.annotation.type || 'annotation')}${timeStr}`, kind: 'add' }
       }
       case 'annotation:delete': {
-        const ann = store.getAnnotation(c.annotationId)
+        const ann = store.getAnnotation(c.annotationId) ?? pendingAnnotationById(c.annotationId)
+        const kindLabel = ann ? annotationKindLabel(ann) : undefined
+        if (kindLabel) return { primary: `delete ${kindLabel}`, kind: 'remove' }
         const tierId = ann?.features['tierId'] as string | undefined
         const tier = tierId ? store.getTier(tierId) : undefined
         return { primary: `delete ${tier?.name ?? 'annotation'}`, kind: 'remove' }
       }
       case 'annotation:update': {
-        const ann = store.getAnnotation(c.annotationId)
+        const ann = store.getAnnotation(c.annotationId) ?? pendingAnnotationById(c.annotationId)
+        const kindLabel = ann ? annotationKindLabel(ann) : undefined
+        const featureNames = c.patch.features ? Object.keys(c.patch.features) : []
+        const detail = featureNames.length > 0 ? featureNames.join(', ')
+          : c.patch.anchors ? 're-anchor' : undefined
+        if (kindLabel) return rl(`update ${kindLabel}`, 'update', detail)
         const tierId = ann?.features['tierId'] as string | undefined
         const tier = tierId ? store.getTier(tierId) : undefined
         const ta = c.patch.anchors?.find(a => a.type === 'time')
         const timeStr = ta && ta.type === 'time' ? ` → ${ta.start.toFixed(2)}–${ta.end.toFixed(2)}s` : ''
-        return { primary: `update ${tier?.name ?? 'annotation'}${timeStr}`, kind: 'update' }
+        return rl(`update ${tier?.name ?? 'annotation'}${timeStr}`, 'update', detail)
       }
+      case 'relation:add':
+        return rl(`+ ${relationTypeLabel(c.relation.type)}`, 'add',
+          `${endpointLabel(c.relation.source)} → ${endpointLabel(c.relation.target)}`)
+      case 'relation:delete': {
+        const rel = store.allRelations().find(r => r.id === c.relationId)
+        if (!rel) return { primary: 'remove link', kind: 'remove' }
+        return rl(`remove ${relationTypeLabel(rel.type)}`, 'remove',
+          `${endpointLabel(rel.source)} → ${endpointLabel(rel.target)}`)
+      }
+      case 'entity:add':
+        return rl(`+ entity ${c.entity.name}`, 'add', c.entity.type)
+      case 'entity:update': {
+        const live = store.getEntity(c.entityId)
+        const name = live?.name ?? pendingEntityById(c.entityId)?.name ?? truncate(c.entityId, 10)
+        // A props patch is the complete new props: name what actually differs.
+        const before = live?.props ?? {}
+        const changedProps = c.patch.props === undefined ? []
+          : [...new Set([...Object.keys(before), ...Object.keys(c.patch.props)])]
+            .filter(key => JSON.stringify(before[key]) !== JSON.stringify(c.patch.props?.[key]))
+        const fields = [
+          // (the dialog sends whole rows: unchanged fields are not changes)
+          ...(c.patch.name !== undefined && c.patch.name !== live?.name ? [`name → ${c.patch.name}`] : []),
+          ...(c.patch.type !== undefined && c.patch.type !== live?.type ? [`type → ${c.patch.type}`] : []),
+          ...changedProps.map(key => key in (c.patch.props ?? {}) ? `${key} = ${JSON.stringify(c.patch.props?.[key])}` : `remove ${key}`),
+          ...(c.patch.color !== undefined && c.patch.color !== live?.color ? ['colour'] : []),
+        ]
+        return rl(`update entity ${name}`, 'update', fields.join(', ') || undefined)
+      }
+      case 'entity:delete':
+        return { primary: `delete entity ${store.getEntity(c.entityId)?.name ?? truncate(c.entityId, 10)}`, kind: 'remove' }
       default:
         return { primary: (c as { type: string }).type, kind: 'neutral' }
     }
@@ -227,7 +316,7 @@
 
 <div class="prov-panel">
   {#if suggestions.length === 0}
-    <p class="empty">No pending suggestions.</p>
+    <p class="empty-state">No pending suggestions.</p>
   {:else}
     <div class="bulk-row">
       <button class="bulk-btn reject" onclick={rejectAll}>✗ reject all</button>
@@ -284,40 +373,28 @@
     padding: 0.4rem 0;
   }
 
-  .empty {
-    color: #999;
-    font-size: 0.78rem;
-    text-align: center;
-    padding: 1.5rem 0.5rem;
-    margin: 0;
-  }
-
   .bulk-row {
     display: flex;
     gap: 0.4rem;
     padding: 0.3rem 0.5rem 0.4rem;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
     flex-shrink: 0;
   }
   .bulk-btn {
     flex: 1;
     padding: 0.2rem 0.4rem;
-    font-size: 0.72rem;
-    border-radius: var(--radius-xs, 3px);
+    font-size: var(--font-xs);
+    border-radius: var(--radius-xs);
     border: 1px solid;
     background: none;
     cursor: pointer;
     font-family: inherit;
   }
-  .bulk-btn.reject { color: #b91c1c; border-color: #b91c1c; }
-  .bulk-btn.reject:hover { background: #fee2e2; }
-  .bulk-btn.accept { color: #15803d; border-color: #16a34a; }
-  .bulk-btn.accept:hover { background: #dcfce7; }
 
   /* ── Author group ────────────────────────────────────────────────────────── */
 
   .author-group {
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
   }
 
   .author-header {
@@ -325,17 +402,17 @@
     align-items: center;
     gap: 0.4rem;
     padding: 0.3rem 0.5rem 0.25rem;
-    background: var(--color-bg-2, #f5f5f5);
-    border-bottom: 1px solid var(--color-border, #ccc);
+    background: var(--color-bg-2);
+    border-bottom: 1px solid var(--color-border);
     position: sticky;
     top: 0;
     z-index: 1;
   }
 
   .author-name {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     font-weight: 700;
-    color: var(--color-text-2, #444);
+    color: var(--color-text-2);
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -343,18 +420,18 @@
   }
 
   .ai-badge {
-    color: var(--color-primary-dark, #1E7E9A);
+    color: var(--color-primary-dark);
   }
   .ai-badge::before {
     content: '✦ ';
-    font-size: 0.65rem;
+    font-size: var(--font-2xs);
     opacity: 0.7;
   }
 
   .author-count {
-    font-size: 0.65rem;
-    color: var(--color-text-muted, #999);
-    background: var(--color-bg-3, #f0f0f0);
+    font-size: var(--font-2xs);
+    color: var(--color-text-muted);
+    background: var(--color-bg-3);
     border-radius: 8px;
     padding: 0 5px;
     line-height: 1.5;
@@ -369,18 +446,14 @@
 
   .group-btn {
     padding: 0.05rem 0.35rem;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     border: 1px solid;
     background: none;
     cursor: pointer;
-    font-size: 0.65rem;
+    font-size: var(--font-2xs);
     line-height: 1.5;
     font-family: inherit;
   }
-  .group-btn.reject { color: #b91c1c; border-color: #b91c1c; }
-  .group-btn.reject:hover { background: #fee2e2; }
-  .group-btn.accept { color: #15803d; border-color: #16a34a; }
-  .group-btn.accept:hover { background: #dcfce7; }
 
   /* ── Suggestion list ─────────────────────────────────────────────────────── */
 
@@ -392,11 +465,11 @@
 
   .sug-item {
     padding: 0.3rem 0.5rem 0.22rem;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
     border-left: 3px solid transparent;
   }
-  .sug-item.kind-add    { border-left-color: #86efac; }
-  .sug-item.kind-remove { border-left-color: #fca5a5; }
+  .sug-item.kind-add    { border-left-color: var(--color-success-border); }
+  .sug-item.kind-remove { border-left-color: var(--color-danger-border); }
 
   .sug-main {
     display: flex;
@@ -414,16 +487,16 @@
   }
 
   .sug-primary {
-    font-size: 0.78rem;
-    color: var(--color-text-1, #222);
+    font-size: var(--font-sm);
+    color: var(--color-text-1);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .sug-detail {
-    font-size: 0.65rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-2xs);
+    color: var(--color-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -438,22 +511,18 @@
 
   .act-btn {
     padding: 0 0.28rem;
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     border: 1px solid;
     background: none;
     cursor: pointer;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     line-height: 1.5;
   }
-  .act-x     { color: #b91c1c; border-color: #b91c1c; }
-  .act-x:hover { background: #fee2e2; }
-  .act-check { color: #15803d; border-color: #16a34a; }
-  .act-check:hover { background: #dcfce7; }
 
   .sug-note {
     margin: 0.12rem 0 0;
-    font-size: 0.72rem;
-    color: var(--color-text-2, #444);
+    font-size: var(--font-xs);
+    color: var(--color-text-2);
     font-style: italic;
     white-space: pre-wrap;
     word-break: break-word;
@@ -462,7 +531,11 @@
 
   .sug-meta {
     margin: 0.08rem 0 0;
-    font-size: 0.65rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-2xs);
+    color: var(--color-text-muted);
   }
+  .act-check, .bulk-btn.accept, .group-btn.accept { color: var(--color-active-dark); border-color: var(--color-active); }
+  .act-check:hover, .bulk-btn.accept:hover, .group-btn.accept:hover { background: var(--color-active-light); }
+  .act-x, .bulk-btn.reject, .group-btn.reject { color: var(--color-danger); border-color: var(--color-danger); }
+  .act-x:hover, .bulk-btn.reject:hover, .group-btn.reject:hover { background: var(--color-danger-light); }
 </style>

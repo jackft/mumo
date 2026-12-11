@@ -4,9 +4,12 @@
   import type { CellComponent } from 'tabulator-tables'
   import 'tabulator-tables/dist/css/tabulator_simple.min.css'
   import type { AnnotationStore, LinguisticType, ControlledVocabulary, TierConstraint } from '@mumo/core'
+  import { notify } from '../shell/ask.svelte.js'
 
-  const { store, lingTypes, vocabs, onclose }: {
+  const { store, lingTypes, vocabs, onconstraint, onclose }: {
     store: AnnotationStore
+    /** Set or clear a type's constraint; its tiers' annotations are converted to match. */
+    onconstraint: (id: string, constraint: TierConstraint | undefined) => void
     lingTypes: LinguisticType[]
     vocabs: ControlledVocabulary[]
     onclose: () => void
@@ -63,8 +66,7 @@
       if (field === 'name') {
         if (value.trim()) store.updateLinguisticType(id, { name: value.trim() })
       } else if (field === 'constraint') {
-        if (value) { store.updateLinguisticType(id, { constraint: value as TierConstraint }) }
-        else       { store.updateLinguisticType(id, {}) }
+        onconstraint(id, value ? value as TierConstraint : undefined)
       } else if (field === 'vocabularyId') {
         if (value) { store.updateLinguisticType(id, { vocabularyId: value }) }
         else       { store.updateLinguisticType(id, { vocabularyId: undefined }) }
@@ -121,6 +123,13 @@
             btn.innerHTML = '<svg width="13" height="14" viewBox="0 0 13 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M1 3h11M4.5 3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1M5.5 6.5v4M7.5 6.5v4M2 3l.7 8.1A1 1 0 0 0 3.7 12h5.6a1 1 0 0 0 1-.9L11 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
             btn.onclick = () => {
               const id = (cell.getRow().getData() as Row)['_id'] as string
+              // A tier's type says how its annotations are held and shown;
+              // without it they would be left with neither.
+              const using = store.allTiers().filter(t => t.linguisticTypeId === id)
+              if (using.length > 0) {
+                void notify(`This type is used by ${using.map(t => `"${t.name}"`).join(', ')}. Give ${using.length === 1 ? 'that tier' : 'those tiers'} another type first.`)
+                return
+              }
               cell.getRow().delete()
               store.removeLinguisticType(id)
             }
@@ -225,23 +234,10 @@
     flex-shrink: 0;
   }
 
-  .table-wrap { flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
-  .table-border { margin: 0.75rem 1rem; border: 1px solid #bbb; }
-
-  .add-trigger-row { padding: 0.75rem 1rem; }
-
-  .add-form-panel {
-    padding: 1rem 1.25rem 1.25rem;
-    border-top: 1px solid var(--color-border);
-    display: flex; flex-direction: column; gap: 0.9rem;
-  }
-  .add-form-title { font-size: 0.88rem; font-weight: 600; color: var(--color-text-1); margin: 0 0 0.1rem; }
-
   .field-label {
     display: flex; flex-direction: column; gap: 0.3rem;
-    font-size: 0.78rem; color: var(--color-text-3); font-weight: 600;
+    font-size: var(--font-sm); color: var(--color-text-3); font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.04em;
   }
   .field-input { width: 18rem; }
-  .field-select { max-width: 22rem; }
 </style>

@@ -1,2 +1,8 @@
 packages:
   - 'packages/*'
+  # The plugin system — contract, host+loader, and the built-in machines
+  # plugin — lives in its own top-level dir so nothing plugin-related is
+  # scattered inside the app package.
+  - 'plugins/*'
+  # experiments/ stays opted out: audio-analysis still references the
+  # pre-rename "spectrogram-wasm" package and breaks a wildcard install.

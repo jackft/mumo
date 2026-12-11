@@ -1,0 +1,198 @@
+/*
+ * Shared pieces that more than one panel or dialog renders. A rule belongs
+ * here once a second component needs it; a component keeps only what is its
+ * own (layout, and the odd size override).
+ */
+
+/* ── Accept / reject a suggestion ─────────────────────────── */
+.sug-btn {
+  flex-shrink: 0;
+  padding: 0 0.28rem;
+  border: 1px solid;
+  border-radius: var(--radius-xs);
+  background: none;
+  font-family: inherit;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.sug-check, .sug-accept { color: var(--color-active-dark); border-color: var(--color-active); }
+.sug-check:hover, .sug-accept:hover { background: var(--color-active-light); }
+.sug-x, .sug-reject { color: var(--color-danger); border-color: var(--color-danger); }
+.sug-x:hover, .sug-reject:hover { background: var(--color-danger-light); }
+
+/* A pending suggestion shown against the value it would replace. */
+.sug-row-author { display: flex; justify-content: space-between; font-size: var(--font-2xs); font-weight: 600; color: var(--color-text-3); }
+.sug-timestamp { font-weight: 400; color: var(--color-text-muted); }
+.sug-row-main { display: flex; align-items: center; gap: 0.3rem; font-size: var(--font-sm); }
+.sug-arrow { flex-shrink: 0; font-size: var(--font-xs); color: var(--color-warn-text); }
+.sug-val { flex: 1; min-width: 0; font-size: var(--font-sm); color: var(--color-text-1); }
+.sug-note-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-2xs);
+  font-style: italic;
+  text-align: left;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.sug-note-btn.truncated { cursor: pointer; }
+.sug-note-btn.truncated:hover { color: var(--color-text-2); text-decoration: underline; }
+
+/* ── Slot buttons (fill / go to / clear a pattern or act slot) ── */
+.slot-btn {
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-0);
+  font-family: inherit;
+  font-size: var(--font-xs);
+  line-height: 1.5;
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+.slot-btn:hover { background: var(--color-bg-menu-hover); border-color: var(--color-primary-border); }
+.slot-btn.active { background: var(--color-active-light); border-color: var(--color-active); color: var(--color-active-dark); }
+.slot-btn.fill { border-color: var(--color-active); color: var(--color-active-dark); }
+.slot-btn.fill:hover { background: var(--color-active-light); border-color: var(--color-active); }
+.slot-btn.unfill { color: var(--color-text-light); }
+.slot-btn.unfill:hover { background: var(--color-danger-light); border-color: var(--color-danger); color: var(--color-danger); }
+
+/* ── Notes on an item (own editable note, plus others' notes) ── */
+.note-header { display: flex; align-items: center; justify-content: space-between; }
+.note-add-btn {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--color-active);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-active-dark);
+  cursor: pointer;
+}
+.note-add-btn:hover { background: var(--color-active-light); }
+.note-empty { margin: 0; font-size: var(--font-xs); font-style: italic; color: var(--color-text-muted); }
+.note-entry { display: flex; flex-direction: column; gap: 0.15rem; }
+.note-entry-meta { display: flex; align-items: center; gap: 0.4em; }
+.note-entry-meta .note-delete-btn { margin-left: auto; }
+.note-entry-author { font-size: var(--font-2xs); font-weight: 600; color: var(--color-text-muted); }
+.note-entry-date { font-size: var(--font-2xs); color: var(--color-text-muted); }
+.note-entry-text { box-sizing: border-box; width: 100%; resize: vertical; }
+.note-delete-btn {
+  padding: 0 0.2rem;
+  border: none;
+  border-radius: var(--radius-2xs);
+  background: none;
+  font-size: var(--font-sm);
+  line-height: 1;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+.note-delete-btn:hover { background: var(--color-danger-light); color: var(--color-danger-text); }
+.note-other {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.25rem 0.35rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-2);
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.note-other-meta { display: flex; align-items: baseline; gap: 0.4em; }
+.note-other-author { font-weight: 600; }
+.note-other-date { font-size: var(--font-2xs); color: var(--color-text-faint); }
+.note-other-text { display: block; }
+
+/* ── Note popup (click a note marker to read it) ──────────── */
+.note-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay-panel);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: default;
+}
+.note-popup {
+  position: fixed;
+  z-index: calc(var(--z-overlay-panel) + 1);
+  min-width: 180px;
+  max-width: 280px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-dialog);
+  background: var(--color-bg-0);
+  box-shadow: var(--shadow-menu-sm);
+  font-size: var(--font-sm);
+  color: var(--color-text-1);
+  word-break: break-word;
+  overflow: hidden;
+}
+.note-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3rem 0.5rem 0.3rem 0.65rem;
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-bg-1);
+}
+.note-popup-title { font-size: var(--font-2xs); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-text-light); }
+.note-popup-close { padding: 0 2px; border: none; border-radius: var(--radius-xs); background: none; font-size: 1rem; line-height: 1; color: var(--color-text-placeholder); cursor: pointer; }
+.note-popup-close:hover { background: var(--color-bg-2); color: var(--color-text-1); }
+.note-popup-single { padding: 0.1rem 0; }
+.note-popup-text { margin: 0; padding: 0.3rem 0.65rem 0.5rem; line-height: 1.45; white-space: pre-wrap; }
+
+/* ── Empty state (a panel or list with nothing in it yet) ─── */
+.empty-state {
+  margin: 0;
+  padding: 1.5rem 1rem;
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+/* ── Menu rows: tick box and shortcut hint (menubar and popup menus) ── */
+.mb-kbd { font-size: var(--font-2xs); color: var(--color-text-muted); font-family: monospace; margin-left: auto; padding-left: 12px; }
+.mb-check {
+  width: 18px;
+  flex-shrink: 0;
+  margin-left: -18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.mb-check::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--color-text-placeholder);
+  border-radius: var(--radius-xs);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.mb-check.mb-check-ghost::before { visibility: hidden; }
+.mb-check.mb-checked::before {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.mb-check.mb-checked::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 3.5px;
+  border-left: 1.5px solid white;
+  border-bottom: 1.5px solid white;
+  transform: translate(-55%, -65%) rotate(-45deg);
+}

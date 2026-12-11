@@ -1,6 +1,14 @@
 import Database from 'better-sqlite3'
 import { join } from 'node:path'
 import { app } from 'electron'
+// The one schema lives with the Python package, which is not a JS workspace and has no entry point.
+// eslint-disable-next-line no-restricted-imports
+import COLLECTION_SCHEMA_SQL from '../../../../pymumo/src/mumo/collection_schema.sql?raw'
+import type {
+  AnnotationSearchResult, CollectionAnnotation, CollectionDef, CollectionItem, CollectionQuery, CollectionSearchResult, CompositeAnnQuery, CompositeUttQuery, FolderDocument, MetricFacet, PatternSearchResult, SavedQuery, SequenceQuery, SequenceSearchResult, TierOverlapQuery, TierOverlapSearchResult, UtteranceSearchResult,
+} from '@mumo/mumo/collectionTypes'
+import { parseParticipantRef } from '@mumo/mumo/collectionTypes'
+import type { ParticipantFacets, ParticipantRef } from '@mumo/mumo/collectionTypes'
 
 let _db: Database.Database | null = null
 
@@ -10,12 +18,63 @@ export function getDb(): Database.Database {
 }
 
 export function initDb(): void {
-  const dbPath = join(app.getPath('userData'), 'collection.db')
-  _db = new Database(dbPath)
-  _db.pragma('journal_mode = WAL')
-  _db.pragma('foreign_keys = ON')
-  registerRegexp(_db)
-  migrate(_db)
+  _db = openDb(join(app.getPath('userData'), 'collection.db'))
+}
+
+/** Open (creating or migrating as needed) a collection database at `path`
+ *  — ':memory:' for a throwaway one. */
+export function openDb(path: string): Database.Database {
+  const db = new Database(path)
+  db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
+  registerRegexp(db)
+  migrate(db)
+  return db
+}
+
+
+/** SQL for "`column` is one of these participants", in the document
+ *  `documentId` names. A label matches itself; an attribute reference
+ *  matches whoever that document records with the attribute — so
+ *  role=Mother finds MOT in one transcript and MUM in another. */
+function spokenBy(column: string, documentId: string, refs: readonly ParticipantRef[], params: unknown[]): string {
+  const labels: string[] = []
+  const attrs: Array<{ key: string; value: string }> = []
+  for (const ref of refs) {
+    const parsed = parseParticipantRef(ref)
+    if ('label' in parsed) labels.push(parsed.label)
+    else attrs.push(parsed)
+  }
+  const parts: string[] = []
+  if (labels.length > 0) {
+    parts.push(`${column} IN (${labels.map(() => '?').join(',')})`)
+    params.push(...labels)
+  }
+  if (attrs.length > 0) {
+    parts.push(`${column} IN (
+      SELECT who.label FROM participants who JOIN participant_attrs what ON what.participant_id = who.id
+      WHERE who.document_id = ${documentId} AND (${attrs.map(() => '(what.key = ? AND what.value = ? COLLATE NOCASE)').join(' OR ')})
+    )`)
+    for (const attr of attrs) params.push(attr.key, attr.value)
+  }
+  return `(${parts.join(' OR ')})`
+}
+
+const FTS_TABLES = ['utterances_fts', 'bookmarks_fts', 'patterns_fts', 'tier_annotations_fts']
+
+/** Search text as the full-text engine will accept it. What a person types
+ *  is used as typed when it is a valid query — so words, "phrases", OR, NOT,
+ *  prefix* and column: filters all work. Text it would reject (a hyphenated
+ *  word like uh-huh, an apostrophe, stray punctuation) is searched for
+ *  literally, each word as a phrase, instead of failing as "invalid query".
+ *  Regular expressions pass through untouched. */
+export function searchText(db: Database.Database, text: string, useRegex?: boolean): string {
+  if (useRegex) return text
+  const parses = FTS_TABLES.some(table => {
+    try { db.prepare(`SELECT 1 FROM ${table} WHERE ${table} MATCH ? LIMIT 1`).get(text); return true } catch { return false }
+  })
+  if (parses) return text
+  return text.split(/\s+/).filter(Boolean).map(word => `"${word.replaceAll('"', '""')}"`).join(' ')
 }
 
 /** value REGEXP ? — case-insensitive JS regex, invalid patterns throw (caught by search wrappers). */
@@ -24,202 +83,30 @@ export function registerRegexp(db: Database.Database): void {
     value != null && new RegExp(pattern as string, 'i').test(value as string) ? 1 : 0)
 }
 
-// Bump when indexed shapes change. The DB is a cache rebuilt from .mumo files,
-// so migration is simply: drop the indexed tables and let the next sync
-// reindex everything against the new schema. watched_folders and
-// saved_queries are user data, not derived cache — they survive.
-const SCHEMA_VERSION = 6
-
-const INDEXED_TABLES = [
-  'document_metadata', 'participant_attrs', 'participants',
-  'pattern_slot_utterances', 'pattern_speakers', 'pattern_metrics', 'pattern_slots',
-  'patterns', 'patterns_fts', 'pattern_schemas',
-  'tier_annotations_fts', 'tier_annotations',
-  'utterances_fts', 'utterances', 'bookmarks_fts', 'bookmarks', 'documents',
-]
+// The schema lives in ONE file, shared with pymumo (which writes the same
+// database from Python) — see its header for the versioning rule. The DB's
+// indexed tables are a cache rebuilt from .mumo files, so migration is
+// simply: drop them and let the next sync reindex against the new schema.
+const headerValue = (name: string): string => {
+  const match = new RegExp(`^-- ${name}: (.+)$`, 'm').exec(COLLECTION_SCHEMA_SQL)
+  if (!match) throw new Error(`collection schema: missing "${name}" header`)
+  return match[1]!.trim()
+}
+const SCHEMA_VERSION = Number(headerValue('schema-version'))
+/** The version of the indexed tables' shape. */
+export const COLLECTION_SCHEMA_VERSION = SCHEMA_VERSION
+const INDEXED_TABLES = headerValue('indexed-tables').split(/\s+/)
 
 function migrate(db: Database.Database): void {
   db.exec('CREATE TABLE IF NOT EXISTS _schema_version (version INTEGER NOT NULL)')
   const row = db.prepare('SELECT MAX(version) AS v FROM _schema_version').get() as { v: number | null }
-  if ((row.v ?? 0) < SCHEMA_VERSION) {
+  if (row.v !== SCHEMA_VERSION) {
     for (const t of INDEXED_TABLES) db.exec(`DROP TABLE IF EXISTS ${t}`)
     db.prepare('DELETE FROM _schema_version').run()
     db.prepare('INSERT INTO _schema_version (version) VALUES (?)').run(SCHEMA_VERSION)
   }
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS watched_folders (
-      id    INTEGER PRIMARY KEY,
-      path  TEXT UNIQUE NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS documents (
-      id          INTEGER PRIMARY KEY,
-      folder_id   INTEGER NOT NULL REFERENCES watched_folders(id) ON DELETE CASCADE,
-      path        TEXT UNIQUE NOT NULL,
-      title       TEXT,
-      mtime       INTEGER NOT NULL,
-      indexed_at  INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS document_metadata (
-      id          INTEGER PRIMARY KEY,
-      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      key         TEXT NOT NULL,
-      value       TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS participants (
-      id          INTEGER PRIMARY KEY,
-      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      label       TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS participant_attrs (
-      id               INTEGER PRIMARY KEY,
-      participant_id   INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-      key              TEXT NOT NULL,
-      value            TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS utterances (
-      id           INTEGER PRIMARY KEY,
-      document_id  INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      utterance_id TEXT NOT NULL,
-      pos          INTEGER NOT NULL,
-      speaker      TEXT,
-      start_s      REAL,
-      end_s        REAL,
-      text         TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS pattern_schemas (
-      id          INTEGER PRIMARY KEY,
-      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      name        TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS bookmarks (
-      rowid        INTEGER PRIMARY KEY,
-      bookmark_id  TEXT UNIQUE NOT NULL,
-      document_id  INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      label        TEXT NOT NULL,
-      start_s      REAL NOT NULL,
-      end_s        REAL NOT NULL,
-      created_at   INTEGER,
-      note         TEXT,
-      code         TEXT,
-      transcript_excerpt TEXT
-    );
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS bookmarks_fts USING fts5(
-      label,
-      note,
-      code,
-      transcript_excerpt,
-      content=bookmarks,
-      content_rowid=rowid
-    );
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS utterances_fts USING fts5(
-      text,
-      content=utterances,
-      content_rowid=id
-    );
-
-    CREATE TABLE IF NOT EXISTS patterns (
-      rowid       INTEGER PRIMARY KEY,
-      pattern_id  TEXT NOT NULL,
-      document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      schema_name TEXT NOT NULL,
-      start_s     REAL,
-      end_s       REAL,
-      speakers    TEXT,
-      summary     TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS pattern_slots (
-      id            INTEGER PRIMARY KEY,
-      pattern_rowid INTEGER NOT NULL REFERENCES patterns(rowid) ON DELETE CASCADE,
-      slot_name     TEXT NOT NULL,
-      value_text    TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS pattern_metrics (
-      id            INTEGER PRIMARY KEY,
-      pattern_rowid INTEGER NOT NULL REFERENCES patterns(rowid) ON DELETE CASCADE,
-      slot_name     TEXT NOT NULL,
-      metric_name   TEXT NOT NULL,
-      value         TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS pattern_slot_utterances (
-      id              INTEGER PRIMARY KEY,
-      slot_id         INTEGER NOT NULL REFERENCES pattern_slots(id) ON DELETE CASCADE,
-      pattern_rowid   INTEGER NOT NULL REFERENCES patterns(rowid) ON DELETE CASCADE,
-      document_id     INTEGER NOT NULL,
-      utterance_pm_id TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS saved_queries (
-      id         INTEGER PRIMARY KEY,
-      name       TEXT UNIQUE NOT NULL,
-      query_json TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS pattern_speakers (
-      id            INTEGER PRIMARY KEY,
-      pattern_rowid INTEGER NOT NULL REFERENCES patterns(rowid) ON DELETE CASCADE,
-      speaker       TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS tier_annotations (
-      id              INTEGER PRIMARY KEY,
-      document_id     INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      ann_id          TEXT NOT NULL,
-      tier_name       TEXT NOT NULL,
-      pos             INTEGER NOT NULL,   -- order within (document, tier), by start time
-      participant     TEXT,
-      value           TEXT NOT NULL,
-      start_s         REAL,
-      end_s           REAL,
-      utterance_pm_id TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS collections (
-      id         INTEGER PRIMARY KEY,
-      name       TEXT UNIQUE NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS collection_items (
-      id            INTEGER PRIMARY KEY,
-      collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-      kind          TEXT NOT NULL,       -- utterance | annotation | pattern | bookmark | span
-      doc_path      TEXT NOT NULL,       -- stable across reindex (unlike documents.id)
-      ref_id        TEXT,                -- utterance_pm_id / ann_id / pattern_id / bookmark_id
-      start_s       REAL,
-      end_s         REAL,
-      label         TEXT,                -- display text captured when added
-      note          TEXT,
-      added_at      INTEGER NOT NULL
-    );
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS tier_annotations_fts USING fts5(
-      value,
-      content=tier_annotations,
-      content_rowid=id
-    );
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS patterns_fts USING fts5(
-      schema_name,
-      speakers,
-      summary,
-      content=patterns,
-      content_rowid=rowid
-    );
-  `)
+  db.exec(COLLECTION_SCHEMA_SQL)
 }
 
 export function rebuildFts(db: Database.Database): void {
@@ -247,26 +134,7 @@ export function removeFolder(db: Database.Database, folderPath: string): void {
 
 // Search
 
-export interface CollectionQuery {
-  text?:           string
-  folder?:         string
-  docPath?:        string
-  participants?:   string[]   // document-level: docs containing these participants
-  speakers?:       string[]   // utterance-level: rows spoken by these speakers
-  schemaNames?:    string[]   // pattern-level: instances of these schemas
-  metrics?:        Array<{ name: string; values: string[] }>   // pattern-level: metric equals one of values (AND across entries)
-  tierNames?:      string[]   // annotation-level: annotations on these tiers
-  useRegex?:       boolean    // text fields are regexes (table scan) instead of FTS expressions
-  codes?:          string[]
-  limit?:          number
-  offset?:         number
-}
 
-export interface FolderDocument {
-  folderPath: string
-  docPath:    string
-  docTitle:   string | null
-}
 
 export function getFolderDocuments(db: Database.Database): FolderDocument[] {
   return (db.prepare(`
@@ -277,25 +145,7 @@ export function getFolderDocuments(db: Database.Database): FolderDocument[] {
   `).all() as { folderPath: string; docPath: string; docTitle: string | null }[])
 }
 
-export interface CollectionBookmark {
-  bookmarkId: string
-  label:      string
-  startS:     number
-  endS:       number
-  note:       string | null
-  code:       string | null
-  createdAt:  number | null
-  excerpt:    string | null   // transcript text overlapping the bookmark span
-  snippet:    string | null   // FTS highlight over the excerpt, null without a text query
-  docPath:    string
-  docTitle:   string | null
-}
 
-export interface CollectionSearchResult {
-  total: number
-  error?: string   // FTS syntax error etc. — results empty, message for the UI
-  items: CollectionBookmark[]
-}
 
 export function search(db: Database.Database, q: CollectionQuery): CollectionSearchResult {
   const limit  = q.limit  ?? 100
@@ -310,7 +160,7 @@ export function search(db: Database.Database, q: CollectionQuery): CollectionSea
     // NB: FTS tables must be referenced un-aliased — `alias MATCH ?` is a SQLite error
     joins.push('JOIN bookmarks_fts ON bookmarks_fts.rowid = f.rowid')
     wheres.push('bookmarks_fts MATCH ?')
-    params.push(q.text.trim())
+    params.push(searchText(db, q.text.trim(), (q as { useRegex?: boolean }).useRegex))
   }
 
   if (q.folder) {
@@ -355,7 +205,7 @@ export function search(db: Database.Database, q: CollectionQuery): CollectionSea
       SELECT f.bookmark_id, f.label, f.start_s, f.end_s, f.note, f.code, f.created_at,
              f.transcript_excerpt AS excerpt, ${snippetCol} AS snip, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, f.start_s ASC
+      ORDER BY d.mtime DESC, d.path, f.start_s ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       bookmark_id: string; label: string; start_s: number; end_s: number
@@ -387,22 +237,7 @@ export function search(db: Database.Database, q: CollectionQuery): CollectionSea
 
 // Utterance search
 
-export interface CollectionUtterance {
-  utteranceId: string
-  speaker:     string | null
-  startS:      number | null
-  endS:        number | null
-  text:        string
-  snippet:     string | null   // FTS match highlight ([…] around hits), null without a text query
-  docPath:     string
-  docTitle:    string | null
-}
 
-export interface UtteranceSearchResult {
-  total: number
-  error?: string   // FTS syntax error etc. — results empty, message for the UI
-  items: CollectionUtterance[]
-}
 
 export function searchUtterances(db: Database.Database, q: CollectionQuery): UtteranceSearchResult {
   const limit  = q.limit  ?? 100
@@ -417,11 +252,11 @@ export function searchUtterances(db: Database.Database, q: CollectionQuery): Utt
   if (hasText) {
     if (q.useRegex) {
       wheres.push('u.text REGEXP ?')
-      params.push(q.text!.trim())
+      params.push(searchText(db, q.text!.trim(), (q as { useRegex?: boolean }).useRegex))
     } else {
       joins.push('JOIN utterances_fts ON utterances_fts.rowid = u.id')
       wheres.push('utterances_fts MATCH ?')
-      params.push(q.text!.trim())
+      params.push(searchText(db, q.text!.trim(), (q as { useRegex?: boolean }).useRegex))
     }
   }
 
@@ -437,8 +272,7 @@ export function searchUtterances(db: Database.Database, q: CollectionQuery): Utt
   }
 
   if (q.speakers?.length) {
-    wheres.push(`u.speaker IN (${q.speakers.map(() => '?').join(',')})`)
-    params.push(...q.speakers)
+    wheres.push(spokenBy('u.speaker', 'u.document_id', q.speakers, params))
   }
 
   const whereClause = wheres.length > 0 ? `WHERE ${wheres.join(' AND ')}` : ''
@@ -456,7 +290,7 @@ export function searchUtterances(db: Database.Database, q: CollectionQuery): Utt
     const items = db.prepare(`
       SELECT u.utterance_id, u.speaker, u.start_s, u.end_s, u.text, ${snippetCol} AS snip, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, u.start_s ASC
+      ORDER BY d.mtime DESC, d.path, u.pos ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       utterance_id: string; speaker: string | null; start_s: number | null; end_s: number | null
@@ -483,24 +317,7 @@ export function searchUtterances(db: Database.Database, q: CollectionQuery): Utt
 
 // Tier annotation search
 
-export interface CollectionAnnotation {
-  annId:       string
-  tierName:    string
-  participant: string | null
-  value:       string
-  snippet:     string | null
-  startS:      number | null
-  endS:        number | null
-  uttText:     string | null   // text of the containing utterance, if linked
-  docPath:     string
-  docTitle:    string | null
-}
 
-export interface AnnotationSearchResult {
-  total: number
-  error?: string
-  items: CollectionAnnotation[]
-}
 
 export function searchAnnotations(db: Database.Database, q: CollectionQuery): AnnotationSearchResult {
   const limit  = q.limit  ?? 100
@@ -514,11 +331,11 @@ export function searchAnnotations(db: Database.Database, q: CollectionQuery): An
   if (hasText) {
     if (q.useRegex) {
       wheres.push('ta.value REGEXP ?')
-      params.push(q.text!.trim())
+      params.push(searchText(db, q.text!.trim(), (q as { useRegex?: boolean }).useRegex))
     } else {
       joins.push('JOIN tier_annotations_fts ON tier_annotations_fts.rowid = ta.id')
       wheres.push('tier_annotations_fts MATCH ?')
-      params.push(q.text!.trim())
+      params.push(searchText(db, q.text!.trim(), (q as { useRegex?: boolean }).useRegex))
     }
   }
   if (q.folder) {
@@ -535,8 +352,7 @@ export function searchAnnotations(db: Database.Database, q: CollectionQuery): An
     params.push(...q.tierNames)
   }
   if (q.speakers?.length) {
-    wheres.push(`ta.participant IN (${q.speakers.map(() => '?').join(',')})`)
-    params.push(...q.speakers)
+    wheres.push(spokenBy('ta.participant', 'ta.document_id', q.speakers, params))
   }
 
   const baseSql = `
@@ -555,7 +371,7 @@ export function searchAnnotations(db: Database.Database, q: CollectionQuery): An
              (SELECT u.text FROM utterances u WHERE u.document_id = ta.document_id AND u.utterance_id = ta.utterance_pm_id) AS utt_text,
              d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, ta.start_s ASC
+      ORDER BY d.mtime DESC, d.path, ta.start_s ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       ann_id: string; tier_name: string; participant: string | null; value: string; snip: string | null
@@ -577,34 +393,9 @@ export function searchAnnotations(db: Database.Database, q: CollectionQuery): An
 // Cross-tier temporal search (ELAN multiple-layer style)
 // annotation on tier A [overlaps | is inside | within ±N s of] annotation on tier B
 
-export type TierRelation = 'overlaps' | 'inside' | 'within' | 'neighbors'
 
-export interface TierOverlapQuery {
-  tierA:      string
-  textA?:     string
-  tierB:      string    // ignored for 'neighbors' (same tier as A)
-  textB?:     string
-  relation:   TierRelation
-  windowSec?: number    // 'within': seconds; 'neighbors': max annotation distance
-  useRegex?:  boolean
-  folder?:    string
-  docPath?:   string
-  limit?:     number
-  offset?:    number
-}
 
-export interface TierOverlapHit {
-  a:        CollectionAnnotation
-  b:        CollectionAnnotation
-  docPath:  string
-  docTitle: string | null
-}
 
-export interface TierOverlapSearchResult {
-  total: number
-  error?: string
-  items: TierOverlapHit[]
-}
 
 export function searchTierOverlaps(db: Database.Database, q: TierOverlapQuery): TierOverlapSearchResult {
   const limit  = q.limit  ?? 100
@@ -636,11 +427,11 @@ export function searchTierOverlaps(db: Database.Database, q: TierOverlapQuery): 
     : `${col}.id IN (SELECT rowid FROM tier_annotations_fts WHERE tier_annotations_fts MATCH ?)`
   if (q.textA?.trim()) {
     wheres.push(textCond('a'))
-    params.push(q.textA.trim())
+    params.push(searchText(db, q.textA.trim(), (q as { useRegex?: boolean }).useRegex))
   }
   if (q.textB?.trim()) {
     wheres.push(textCond('b'))
-    params.push(q.textB.trim())
+    params.push(searchText(db, q.textB.trim(), (q as { useRegex?: boolean }).useRegex))
   }
   if (q.folder) {
     joins.push('JOIN watched_folders wf ON wf.id = d.folder_id')
@@ -668,7 +459,7 @@ export function searchTierOverlaps(db: Database.Database, q: TierOverlapQuery): 
     const rows = db.prepare(`
       SELECT ${annCols('a')}, ${annCols('b')}, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, a.start_s ASC
+      ORDER BY d.mtime DESC, d.path, a.start_s ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<Record<string, unknown>>
     const toAnn = (r: Record<string, unknown>, x: string, path: string, title: string | null): CollectionAnnotation => ({
@@ -693,21 +484,7 @@ export function searchTierOverlaps(db: Database.Database, q: TierOverlapQuery): 
 // Composite annotation search
 // OR-groups of AND-conditions over tier annotations.
 
-export interface AnnCondition {
-  value?:       string   // FTS expression (or regex when useRegex)
-  tierName?:    string
-  participant?: string
-  near?: { tierName: string; relation: TierRelation; windowSec?: number; text?: string }
-}
 
-export interface CompositeAnnQuery {
-  groups:    AnnCondition[][]   // outer = OR, inner = AND
-  useRegex?: boolean
-  folder?:   string
-  docPath?:  string
-  limit?:    number
-  offset?:   number
-}
 
 export function searchAnnotationsComposite(db: Database.Database, q: CompositeAnnQuery): AnnotationSearchResult {
   const limit  = q.limit  ?? 100
@@ -765,7 +542,7 @@ export function searchAnnotationsComposite(db: Database.Database, q: CompositeAn
         }
         if (cond.near.text?.trim()) {
           inner.push(q.useRegex ? 'nb.value REGEXP ?' : 'nb.id IN (SELECT rowid FROM tier_annotations_fts WHERE tier_annotations_fts MATCH ?)')
-          params.push(cond.near.text.trim())
+          params.push(searchText(db, cond.near.text.trim(), (q as { useRegex?: boolean }).useRegex))
         }
         condSqls.push(`EXISTS (SELECT 1 FROM tier_annotations nb WHERE ${inner.join(' AND ')})`)
       }
@@ -790,7 +567,7 @@ export function searchAnnotationsComposite(db: Database.Database, q: CompositeAn
              (SELECT u.text FROM utterances u WHERE u.document_id = ta.document_id AND u.utterance_id = ta.utterance_pm_id) AS utt_text,
              d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, ta.start_s ASC
+      ORDER BY d.mtime DESC, d.path, ta.start_s ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       ann_id: string; tier_name: string; participant: string | null; value: string
@@ -811,25 +588,7 @@ export function searchAnnotationsComposite(db: Database.Database, q: CompositeAn
 
 // Curated collections (user data — survives reindex migrations)
 
-export interface CollectionDef {
-  id:        number
-  name:      string
-  createdAt: number
-  itemCount: number
-}
 
-export interface CollectionItem {
-  id:      number
-  kind:    string
-  docPath: string
-  refId:   string | null
-  startS:  number | null
-  endS:    number | null
-  label:   string | null
-  note:    string | null
-  addedAt: number
-  docTitle: string | null
-}
 
 export function createCollection(db: Database.Database, name: string): number {
   const r = db.prepare('INSERT INTO collections (name, created_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING').run(name, Date.now())
@@ -883,20 +642,7 @@ export function removeCollectionItem(db: Database.Database, itemId: number): voi
 // OR-groups of AND-conditions. Each condition: text (FTS5 expression over the
 // utterance), speaker equality, and/or containment in a pattern slot.
 
-export interface UttCondition {
-  text?:    string
-  speaker?: string
-  pattern?: { schemaName?: string; slotName?: string }
-  tier?:    { tierName?: string; text?: string }   // has annotation on tier (optionally matching text)
-}
 
-export interface CompositeUttQuery {
-  groups:   UttCondition[][]   // outer = OR, inner = AND
-  folder?:  string
-  docPath?: string
-  limit?:   number
-  offset?:  number
-}
 
 export function searchUtterancesComposite(db: Database.Database, q: CompositeUttQuery): UtteranceSearchResult {
   const limit  = q.limit  ?? 100
@@ -921,11 +667,10 @@ export function searchUtterancesComposite(db: Database.Database, q: CompositeUtt
     for (const cond of group) {
       if (cond.text?.trim()) {
         condSqls.push('u.id IN (SELECT rowid FROM utterances_fts WHERE utterances_fts MATCH ?)')
-        params.push(cond.text.trim())
+        params.push(searchText(db, cond.text.trim(), (q as { useRegex?: boolean }).useRegex))
       }
       if (cond.speaker) {
-        condSqls.push('u.speaker = ?')
-        params.push(cond.speaker)
+        condSqls.push(spokenBy('u.speaker', 'u.document_id', [cond.speaker], params))
       }
       if (cond.pattern) {
         const inner: string[] = ['psu.document_id = u.document_id', 'psu.utterance_pm_id = u.utterance_id']
@@ -943,7 +688,7 @@ export function searchUtterancesComposite(db: Database.Database, q: CompositeUtt
         if (cond.tier.tierName) { inner.push('ta.tier_name = ?'); params.push(cond.tier.tierName) }
         if (cond.tier.text?.trim()) {
           inner.push('ta.id IN (SELECT rowid FROM tier_annotations_fts WHERE tier_annotations_fts MATCH ?)')
-          params.push(cond.tier.text.trim())
+          params.push(searchText(db, cond.tier.text.trim(), (q as { useRegex?: boolean }).useRegex))
         }
         condSqls.push(`EXISTS (SELECT 1 FROM tier_annotations ta WHERE ${inner.join(' AND ')})`)
       }
@@ -966,7 +711,7 @@ export function searchUtterancesComposite(db: Database.Database, q: CompositeUtt
     const items = db.prepare(`
       SELECT u.utterance_id, u.speaker, u.start_s, u.end_s, u.text, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, u.pos ASC
+      ORDER BY d.mtime DESC, d.path, u.pos ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       utterance_id: string; speaker: string | null; start_s: number | null; end_s: number | null
@@ -986,7 +731,6 @@ export function searchUtterancesComposite(db: Database.Database, q: CompositeUtt
 
 // Facet lookups for the query builders
 
-export interface MetricFacet { name: string; values: string[] }
 
 export function getMetricFacets(db: Database.Database, schemaName: string): MetricFacet[] {
   const rows = db.prepare(`
@@ -1018,12 +762,6 @@ export function getSlotNames(db: Database.Database, schemaName?: string): string
 
 // Saved queries (user data — survives reindex migrations)
 
-export interface SavedQuery {
-  id:        number
-  name:      string
-  queryJson: string
-  createdAt: number
-}
 
 export function upsertSavedQuery(db: Database.Database, name: string, queryJson: string): void {
   db.prepare(`
@@ -1045,32 +783,8 @@ export function deleteSavedQuery(db: Database.Database, id: number): void {
 // Utterance sequence search
 // "utterance matching A followed by utterance matching B within N utterances"
 
-export interface SequenceQuery {
-  textA:      string
-  textB:      string
-  withinUtts: number       // max distance in utterance positions (1 = adjacent)
-  useRegex?:  boolean
-  speakersA?: string[]
-  speakersB?: string[]
-  folder?:    string
-  docPath?:   string
-  limit?:     number
-  offset?:    number
-}
 
-export interface SequenceHit {
-  a:        CollectionUtterance
-  b:        CollectionUtterance
-  gap:      number          // b.pos - a.pos (1 = adjacent)
-  docPath:  string
-  docTitle: string | null
-}
 
-export interface SequenceSearchResult {
-  total: number
-  error?: string   // FTS syntax error etc. — results empty, message for the UI
-  items: SequenceHit[]
-}
 
 export function searchUtteranceSequences(db: Database.Database, q: SequenceQuery): SequenceSearchResult {
   const limit  = q.limit  ?? 100
@@ -1094,12 +808,10 @@ export function searchUtteranceSequences(db: Database.Database, q: SequenceQuery
     params.push(q.docPath)
   }
   if (q.speakersA?.length) {
-    wheres.push(`a.speaker IN (${q.speakersA.map(() => '?').join(',')})`)
-    params.push(...q.speakersA)
+    wheres.push(spokenBy('a.speaker', 'a.document_id', q.speakersA, params))
   }
   if (q.speakersB?.length) {
-    wheres.push(`b.speaker IN (${q.speakersB.map(() => '?').join(',')})`)
-    params.push(...q.speakersB)
+    wheres.push(spokenBy('b.speaker', 'b.document_id', q.speakersB, params))
   }
 
   const baseSql = `
@@ -1122,7 +834,7 @@ export function searchUtteranceSequences(db: Database.Database, q: SequenceQuery
         b.utterance_id AS b_id, b.speaker AS b_speaker, b.start_s AS b_start, b.end_s AS b_end, b.text AS b_text,
         b.pos - a.pos AS gap, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, a.pos ASC, gap ASC
+      ORDER BY d.mtime DESC, d.path, a.pos ASC, gap ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       a_id: string; a_speaker: string | null; a_start: number | null; a_end: number | null; a_text: string
@@ -1147,24 +859,7 @@ export function searchUtteranceSequences(db: Database.Database, q: SequenceQuery
 
 // Pattern search
 
-export interface CollectionPattern {
-  patternId:  string
-  schemaName: string
-  startS:     number | null
-  endS:       number | null
-  speakers:   string | null
-  summary:    string | null
-  slots:      Array<{ slotName: string; valueText: string | null }>
-  metrics:    Array<{ slotName: string; metricName: string; value: string | null }>
-  docPath:    string
-  docTitle:   string | null
-}
 
-export interface PatternSearchResult {
-  total: number
-  error?: string   // FTS syntax error etc. — results empty, message for the UI
-  items: CollectionPattern[]
-}
 
 export function searchPatterns(db: Database.Database, q: CollectionQuery): PatternSearchResult {
   const limit  = q.limit  ?? 100
@@ -1177,7 +872,7 @@ export function searchPatterns(db: Database.Database, q: CollectionQuery): Patte
   if (q.text?.trim()) {
     joins.push('JOIN patterns_fts ON patterns_fts.rowid = p.rowid')
     wheres.push('patterns_fts MATCH ?')
-    params.push(q.text.trim())
+    params.push(searchText(db, q.text.trim(), (q as { useRegex?: boolean }).useRegex))
   }
 
   if (q.folder) {
@@ -1197,11 +892,23 @@ export function searchPatterns(db: Database.Database, q: CollectionQuery): Patte
   }
 
   if (q.speakers?.length) {
+    const who = spokenBy('ps.speaker', 'p.document_id', q.speakers, params)
+    wheres.push(`EXISTS (SELECT 1 FROM pattern_speakers ps WHERE ps.pattern_rowid = p.rowid AND ${who})`)
+  }
+
+  // The speakers filter above asks who takes part at all; this asks who
+  // speaks one named part — a repair INITIATED by the child is one whose
+  // initiation slot is the child's, not merely one the child appears in.
+  for (const part of q.slotSpeakers ?? []) {
+    if (!part.slot || !part.speakers.length) continue
+    params.push(part.slot)
+    const who = spokenBy('su_u.speaker', 'su_u.document_id', part.speakers, params)
     wheres.push(`EXISTS (
-      SELECT 1 FROM pattern_speakers ps
-      WHERE ps.pattern_rowid = p.rowid AND ps.speaker IN (${q.speakers.map(() => '?').join(',')})
+      SELECT 1 FROM pattern_slots sl
+      JOIN pattern_slot_utterances su ON su.slot_id = sl.id
+      JOIN utterances su_u ON su_u.document_id = su.document_id AND su_u.utterance_id = su.utterance_pm_id
+      WHERE sl.pattern_rowid = p.rowid AND sl.slot_name = ? AND ${who}
     )`)
-    params.push(...q.speakers)
   }
 
   for (const m of q.metrics ?? []) {
@@ -1227,7 +934,7 @@ export function searchPatterns(db: Database.Database, q: CollectionQuery): Patte
     const rows = db.prepare(`
       SELECT p.rowid AS prow, p.pattern_id, p.schema_name, p.start_s, p.end_s, p.speakers, p.summary, d.path, d.title
       ${baseSql}
-      ORDER BY d.mtime DESC, p.start_s ASC
+      ORDER BY d.mtime DESC, d.path, p.start_s ASC
       LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as Array<{
       prow: number; pattern_id: string; schema_name: string; start_s: number | null; end_s: number | null
@@ -1313,6 +1020,20 @@ export function getAllParticipantLabels(db: Database.Database): string[] {
   return (db.prepare('SELECT DISTINCT label FROM participants ORDER BY label').all() as { label: string }[]).map(r => r.label)
 }
 
+/** What participants can be picked by: speaking labels, and every
+ *  attribute value recorded for a participant who speaks. */
+export function getParticipantFacets(db: Database.Database): ParticipantFacets {
+  const rows = db.prepare(`
+    SELECT DISTINCT what.key AS key, what.value AS value
+    FROM participant_attrs what JOIN participants who ON who.id = what.participant_id
+    WHERE what.value IS NOT NULL AND what.value != ''
+    ORDER BY what.key, what.value
+  `).all() as Array<{ key: string; value: string }>
+  const byKey = new Map<string, string[]>()
+  for (const row of rows) byKey.set(row.key, [...(byKey.get(row.key) ?? []), row.value])
+  return { labels: getAllSpeakers(db), attrs: [...byKey].map(([key, values]) => ({ key, values })) }
+}
+
 export function getAllSpeakers(db: Database.Database): string[] {
   return (db.prepare(
     "SELECT DISTINCT speaker FROM utterances WHERE speaker IS NOT NULL AND speaker != '' ORDER BY speaker"
@@ -1324,7 +1045,9 @@ export function getAllTierNames(db: Database.Database): string[] {
 }
 
 export function getAllSchemaNames(db: Database.Database): string[] {
-  return (db.prepare('SELECT DISTINCT name FROM pattern_schemas ORDER BY name').all() as { name: string }[]).map(r => r.name)
+  // Only types with something to find: a schema defined but never used
+  // would be a choice that always returns nothing.
+  return (db.prepare('SELECT DISTINCT schema_name AS name FROM patterns ORDER BY schema_name').all() as { name: string }[]).map(r => r.name)
 }
 
 export function getAllCodeValues(db: Database.Database): string[] {

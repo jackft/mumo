@@ -2,6 +2,7 @@
 // Standalone consumers that don't need the editor stack should import
 // '@mumo/core/kernel' instead.
 export * from './kernel.js'
+export * from './symbolic.js'
 
 export { schema } from './schema.js'
 export type { ImageProvenance } from './schema.js'

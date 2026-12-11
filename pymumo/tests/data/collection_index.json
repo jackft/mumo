@@ -1,0 +1,428 @@
+{
+ "schema_version": 1,
+ "fixtures": {
+  "edges": "pymumo/tests/data/grounding_edges.mumo",
+  "synthetic": "pymumo/tests/data/collection_fixture.mumo"
+ },
+ "documents": {
+  "edges": {
+   "participants": [
+    {
+     "label": "A",
+     "attrs": {}
+    },
+    {
+     "label": "B",
+     "attrs": {}
+    }
+   ],
+   "utterances": [
+    {
+     "utterance_id": "u-blue",
+     "pos": 0,
+     "speaker": "A",
+     "start_s": 10,
+     "end_s": 12,
+     "text": "it is blue"
+    },
+    {
+     "utterance_id": "u-okay",
+     "pos": 1,
+     "speaker": "B",
+     "start_s": 14,
+     "end_s": 15,
+     "text": "okay"
+    },
+    {
+     "utterance_id": "u-green",
+     "pos": 2,
+     "speaker": "A",
+     "start_s": 20,
+     "end_s": 21,
+     "text": "no, green"
+    },
+    {
+     "utterance_id": "u-green-okay",
+     "pos": 3,
+     "speaker": "B",
+     "start_s": 22,
+     "end_s": 23,
+     "text": "green, okay"
+    },
+    {
+     "utterance_id": "u-amber",
+     "pos": 4,
+     "speaker": "A",
+     "start_s": null,
+     "end_s": null,
+     "text": "maybe amber"
+    },
+    {
+     "utterance_id": "u-amber-okay",
+     "pos": 5,
+     "speaker": "B",
+     "start_s": 30,
+     "end_s": 31,
+     "text": "amber, sure"
+    }
+   ],
+   "tokens": [],
+   "pattern_schemas": [],
+   "patterns": [],
+   "tier_annotations": [],
+   "bookmarks": []
+  },
+  "synthetic": {
+   "participants": [
+    {
+     "label": "A",
+     "attrs": {
+      "age": "34",
+      "role": "teacher"
+     }
+    },
+    {
+     "label": "B",
+     "attrs": {}
+    }
+   ],
+   "utterances": [
+    {
+     "utterance_id": "u1",
+     "pos": 0,
+     "speaker": "A",
+     "start_s": 1,
+     "end_s": 3,
+     "text": "we press seven now"
+    },
+    {
+     "utterance_id": "u2",
+     "pos": 1,
+     "speaker": "B",
+     "start_s": 3.5,
+     "end_s": 5,
+     "text": "okay seven"
+    },
+    {
+     "utterance_id": "u3",
+     "pos": 2,
+     "speaker": "A",
+     "start_s": null,
+     "end_s": null,
+     "text": "later maybe"
+    },
+    {
+     "utterance_id": "u4",
+     "pos": 3,
+     "speaker": "B",
+     "start_s": 8,
+     "end_s": 9,
+     "text": "done"
+    }
+   ],
+   "tokens": [
+    {
+     "token_id": "u1-w0",
+     "utterance_pm_id": "u1",
+     "pos": 0,
+     "kind": "word",
+     "text": "we",
+     "start_s": 1,
+     "end_s": 1.5
+    },
+    {
+     "token_id": "u1-s1",
+     "utterance_pm_id": "u1",
+     "pos": 1,
+     "kind": "ws",
+     "text": " ",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u1-w1",
+     "utterance_pm_id": "u1",
+     "pos": 2,
+     "kind": "word",
+     "text": "press",
+     "start_s": 1.5,
+     "end_s": 2
+    },
+    {
+     "token_id": "u1-s2",
+     "utterance_pm_id": "u1",
+     "pos": 3,
+     "kind": "ws",
+     "text": " ",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u1-w2",
+     "utterance_pm_id": "u1",
+     "pos": 4,
+     "kind": "word",
+     "text": "seven",
+     "start_s": 2,
+     "end_s": 2.5
+    },
+    {
+     "token_id": "u1-s3",
+     "utterance_pm_id": "u1",
+     "pos": 5,
+     "kind": "ws",
+     "text": " ",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u1-w3",
+     "utterance_pm_id": "u1",
+     "pos": 6,
+     "kind": "word",
+     "text": "now",
+     "start_s": 2.5,
+     "end_s": 3
+    },
+    {
+     "token_id": "u2-w0",
+     "utterance_pm_id": "u2",
+     "pos": 0,
+     "kind": "word",
+     "text": "okay",
+     "start_s": 3.5,
+     "end_s": 4.25
+    },
+    {
+     "token_id": "u2-s1",
+     "utterance_pm_id": "u2",
+     "pos": 1,
+     "kind": "ws",
+     "text": " ",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u2-w1",
+     "utterance_pm_id": "u2",
+     "pos": 2,
+     "kind": "word",
+     "text": "seven",
+     "start_s": 4.25,
+     "end_s": 5
+    },
+    {
+     "token_id": "u3-w0",
+     "utterance_pm_id": "u3",
+     "pos": 0,
+     "kind": "word",
+     "text": "later",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u3-s1",
+     "utterance_pm_id": "u3",
+     "pos": 1,
+     "kind": "ws",
+     "text": " ",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u3-w1",
+     "utterance_pm_id": "u3",
+     "pos": 2,
+     "kind": "word",
+     "text": "maybe",
+     "start_s": null,
+     "end_s": null
+    },
+    {
+     "token_id": "u4-w0",
+     "utterance_pm_id": "u4",
+     "pos": 0,
+     "kind": "word",
+     "text": "done",
+     "start_s": 8,
+     "end_s": 9
+    }
+   ],
+   "pattern_schemas": [
+    "Repair",
+    "Unused"
+   ],
+   "patterns": [
+    {
+     "pattern_id": "pat-1",
+     "schema_name": "Repair",
+     "start_s": 1,
+     "end_s": 8.6,
+     "speakers": "A, B",
+     "summary": "Trouble: press seven · Kind=wrong key · fix: okay seven · Sure=true · word: seven · when: span",
+     "slots": [
+      {
+       "slot_name": "Trouble",
+       "value_text": "press seven",
+       "utterances": [
+        "u1"
+       ]
+      },
+      {
+       "slot_name": "fix",
+       "value_text": "okay seven",
+       "utterances": [
+        "u2"
+       ]
+      },
+      {
+       "slot_name": "word",
+       "value_text": "seven",
+       "utterances": [
+        "u2"
+       ]
+      },
+      {
+       "slot_name": "when",
+       "value_text": "span",
+       "utterances": [
+        "u4"
+       ]
+      }
+     ],
+     "metrics": [
+      {
+       "slot_name": "Trouble",
+       "metric_name": "Kind",
+       "value": "wrong key"
+      },
+      {
+       "slot_name": "fix",
+       "metric_name": "Sure",
+       "value": "true"
+      }
+     ],
+     "speaker_list": [
+      "A",
+      "B"
+     ]
+    },
+    {
+     "pattern_id": "pat-2",
+     "schema_name": "Repair",
+     "start_s": 3.5,
+     "end_s": 5,
+     "speakers": "B",
+     "summary": "fix: hedged",
+     "slots": [
+      {
+       "slot_name": "fix",
+       "value_text": "hedged",
+       "utterances": [
+        "u2"
+       ]
+      }
+     ],
+     "metrics": [],
+     "speaker_list": [
+      "B"
+     ]
+    }
+   ],
+   "tier_annotations": [
+    {
+     "ann_id": "g-1",
+     "tier_name": "gesture",
+     "pos": 0,
+     "participant": "B",
+     "value": "point",
+     "start_s": 2,
+     "end_s": 2.5,
+     "utterance_pm_id": "u1"
+    },
+    {
+     "ann_id": "g-2",
+     "tier_name": "gesture",
+     "pos": 1,
+     "participant": "B",
+     "value": "nod",
+     "start_s": 4,
+     "end_s": 4.2,
+     "utterance_pm_id": "u2"
+    },
+    {
+     "ann_id": "g-3",
+     "tier_name": "gesture",
+     "pos": 2,
+     "participant": "B",
+     "value": "shrug",
+     "start_s": 30,
+     "end_s": 31,
+     "utterance_pm_id": null
+    },
+    {
+     "ann_id": "s-2",
+     "tier_name": "stance",
+     "pos": 0,
+     "participant": "B",
+     "value": "hedged",
+     "start_s": 3.5,
+     "end_s": 5,
+     "utterance_pm_id": "u2"
+    },
+    {
+     "ann_id": "s-1",
+     "tier_name": "stance",
+     "pos": 1,
+     "participant": "B",
+     "value": "sure",
+     "start_s": 8,
+     "end_s": 9,
+     "utterance_pm_id": "u4"
+    },
+    {
+     "ann_id": "s-3",
+     "tier_name": "stance",
+     "pos": 2,
+     "participant": "A",
+     "value": "tentative",
+     "start_s": null,
+     "end_s": null,
+     "utterance_pm_id": "u3"
+    }
+   ],
+   "bookmarks": [
+    {
+     "bookmark_id": "bm-1",
+     "label": "opening",
+     "start_s": 0.5,
+     "end_s": 4,
+     "created_at": 1796409325848,
+     "note": "first try",
+     "code": "repair",
+     "transcript_excerpt": "we press seven now okay seven"
+    },
+    {
+     "bookmark_id": "bm-2",
+     "label": "end",
+     "start_s": 7,
+     "end_s": 10,
+     "created_at": 1796409325848,
+     "note": null,
+     "code": null,
+     "transcript_excerpt": "done"
+    },
+    {
+     "bookmark_id": "bm-3",
+     "label": "silence",
+     "start_s": 20,
+     "end_s": 21,
+     "created_at": 1796409325848,
+     "note": null,
+     "code": null,
+     "transcript_excerpt": null
+    }
+   ]
+  }
+ }
+}

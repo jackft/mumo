@@ -1,0 +1,6 @@
+{
+  "//": "Environment-level plugins (desktop): place a file named mumo.plugins.json NEXT TO your .mumo documents. When a document from this folder is opened, mumo asks once whether to trust the folder, then loads these plugins automatically. Paths are relative to this file.",
+  "plugins": [
+    { "name": "Example: word count", "file": "./example-plugin.js" }
+  ]
+}

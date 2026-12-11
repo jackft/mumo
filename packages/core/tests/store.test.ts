@@ -129,6 +129,27 @@ describe('AnnotationStore', () => {
       expect(result?.kind).toBe('sibling_overlap')
     })
 
+    it('ignores children of the same token on another tier', () => {
+      const otherTier = newId()
+      const ann = newId()
+      store.addTier('Syllable', { constraint: 'time_subdivision' }, otherTier)
+      store.addAnnotation('p', [{ type: 'time', start: 1.0, end: 1.5 }], { tierId, tokenNodeId: tokenId }, ann)
+      store.addAnnotation('s', [{ type: 'time', start: 1.5, end: 2.0 }], { tierId: otherTier, tokenNodeId: tokenId })
+      expect(store.validateAnnotationTimes(ann, 1.0, 1.8)).toBeNull()
+    })
+
+    it('ignores children of the same parent annotation on another tier', () => {
+      const rootTier = newId(), otherTier = newId(), parent = newId(), ann = newId()
+      store.addTier('Root', {}, rootTier)
+      store.addTier('Other', { constraint: 'time_subdivision' }, otherTier)
+      store.addAnnotation('r', [{ type: 'time', start: 0, end: 10 }], { tierId: rootTier }, parent)
+      store.addAnnotation('a', [{ type: 'time', start: 0, end: 5 }], { tierId, parentAnnId: parent }, ann)
+      store.addAnnotation('b', [{ type: 'time', start: 5, end: 10 }], { tierId: otherTier, parentAnnId: parent })
+      expect(store.validateAnnotationTimes(ann, 0, 6)).toBeNull()
+      store.addAnnotation('c', [{ type: 'time', start: 5, end: 10 }], { tierId, parentAnnId: parent })
+      expect(store.validateAnnotationTimes(ann, 0, 6)?.kind).toBe('sibling_overlap')
+    })
+
     it('allows update when token time is unknown (no bounds to enforce)', () => {
       const unknownToken = newId()
       const annId = newId()

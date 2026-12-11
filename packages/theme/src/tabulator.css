@@ -1,0 +1,76 @@
+/*
+ * Shared Tabulator re-skin — layer this AFTER Tabulator's own base stylesheet
+ * (tabulator-tables/dist/css/tabulator_simple.min.css), on a container that
+ * has class="table-border" (Tabulator adds its own .tabulator class to that
+ * same container element, so selectors below can key off either).
+ *
+ * Moved out of packages/mumo/src/toolpanel/TablePanel.svelte (where this was
+ * originally a component-scoped :global() block) so any Tabulator instance
+ * in the monorepo — not just mumo's own table panel — gets the same look
+ * instead of re-deriving it from mumo's real tokens by hand each time.
+ */
+.table-border { border: 1px solid var(--color-border); }
+
+.table-border.tabulator {
+  border: none; border-radius: 0; font-family: system-ui, sans-serif; font-size: var(--font-sm);
+}
+.table-border .tabulator-header {
+  background: var(--color-primary-light);
+  border-bottom: 1px solid var(--color-primary-border);
+}
+.table-border .tabulator-headers {
+  background: var(--color-primary-light);
+}
+.table-border .tabulator-header .tabulator-col {
+  background: transparent;
+  border-right: 1px solid var(--color-primary-border);
+  font-size: var(--font-xs); font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--color-primary-dark);
+}
+.table-border .tabulator-col-title  { padding: 0.4rem 0.6rem; }
+.table-border .tabulator-col-sorter { display: none !important; }
+/* Tabulator's own stylesheet hardcodes the tableholder/table background to white —
+   override it so empty space around/between rows doesn't stay light in dark mode. */
+.table-border .tabulator-tableholder,
+.table-border .tabulator-tableholder .tabulator-table {
+  background-color: var(--color-bg-0);
+  color: var(--color-text-1);
+}
+.table-border .tabulator-row        { border-bottom: 1px solid var(--color-border-strong); background: var(--color-bg-0); }
+.table-border .tabulator-row:nth-child(even) { background: var(--color-bg-1); }
+.table-border .tabulator-row:hover  { background: var(--color-primary-light); }
+.table-border .tabulator-cell {
+  padding: 0.35rem 0.6rem; border-right: 1px solid var(--color-border-strong); color: var(--color-text-1); cursor: text;
+}
+.tab-cell-input, .tab-cell-select {
+  width: 100%; height: 100%; padding: 0.28rem 0.45rem;
+  border: none; outline: 2px solid var(--color-primary);
+  font-family: system-ui, sans-serif; font-size: var(--font-sm); color: var(--color-text-1);
+  background: var(--color-bg-0); box-sizing: border-box;
+}
+.tab-cell-select { cursor: pointer; }
+
+/* ── Read-only cells ──────────────────────────────────────────────────────── */
+.table-border .tabulator-cell.cell-readonly {
+  cursor: default;
+  color: var(--color-text-3);
+}
+
+/* ── Null / N-A cells ────────────────────────────────────────────────────── */
+.table-border .tabulator-cell .cell-null {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* ── Time cell styling (matches .utt-time in transcript) ─────────────────── */
+.table-border .tabulator-cell.time-cell {
+  font-size: 0.72em;
+  color: var(--color-text-light);
+  font-variant-numeric: tabular-nums;
+}
+.table-border .tabulator-cell.time-cell-seek {
+  cursor: pointer;
+}
+.table-border .tabulator-cell.time-cell-seek:hover {
+  color: var(--color-primary);
+}

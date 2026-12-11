@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from '../shell/ask.svelte.js'
   import type { Bookmark } from '@mumo/core'
   import type { ID } from '@mumo/core'
 
@@ -124,7 +125,7 @@
   {/if}
 
   {#if bookmarks.length === 0 && !creating}
-    <div class="bookmarks-empty">
+    <div class="empty-state">
       Select a time range in the timeline, then click <strong>+ New</strong> to add a bookmark.
     </div>
   {:else}
@@ -140,7 +141,7 @@
             <input class="field-input" type="text" placeholder="Note (optional)" bind:value={editNote} />
             <input class="field-input" type="text" placeholder="Code (optional)" bind:value={editCode} />
             <div class="form-actions">
-              <button class="btn-delete" onclick={() => { if (confirm(`Delete bookmark "${bm.label}"?`)) { onDeleteBookmark(bm.id); editingId = null } }}>Delete</button>
+              <button class="btn-delete" onclick={async () => { if (await askConfirm(`Delete bookmark "${bm.label}"?`, { confirmLabel: 'Delete', danger: true })) { onDeleteBookmark(bm.id); editingId = null } }}>Delete</button>
               <button class="btn-cancel" onclick={() => editingId = null}>Cancel</button>
               <button class="btn-save" onclick={commitEdit}>Save</button>
             </div>
@@ -188,33 +189,25 @@
     align-items: center;
     justify-content: space-between;
     padding: 6px 10px;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
     flex-shrink: 0;
   }
 
   .bookmarks-count {
-    font-size: 0.72rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
   }
 
   .new-btn {
     background: none;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs);
     padding: 2px 8px;
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     cursor: pointer;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
   }
-  .new-btn:hover { background: var(--color-bg-2, #f5f5f5); }
-
-  .bookmarks-empty {
-    padding: 1.5rem 1rem;
-    font-size: 0.8rem;
-    color: var(--color-text-muted, #999);
-    text-align: center;
-    font-style: italic;
-  }
+  .new-btn:hover { background: var(--color-bg-2); }
 
   .bookmarks-list {
     flex: 1;
@@ -226,29 +219,29 @@
     align-items: flex-start;
     gap: 4px;
     padding: 5px 8px;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
   }
-  .bookmark-row:hover { background: var(--color-bg-1, #fafafa); }
+  .bookmark-row:hover { background: var(--color-bg-1); }
 
   .bookmark-seek-btn {
     background: none;
     border: none;
     cursor: pointer;
-    color: var(--color-text-muted, #999);
-    font-size: 0.65rem;
+    color: var(--color-text-muted);
+    font-size: var(--font-2xs);
     padding: 3px 2px;
     flex-shrink: 0;
     line-height: 1;
     margin-top: 1px;
   }
-  .bookmark-seek-btn:hover { color: var(--color-primary, #5BBCD6); }
+  .bookmark-seek-btn:hover { color: var(--color-primary); }
 
   .bookmark-coll-btn {
     background: none;
     border: none;
     cursor: pointer;
-    color: var(--color-text-muted, #999);
-    font-size: 0.8rem;
+    color: var(--color-text-muted);
+    font-size: var(--font-sm);
     padding: 2px 3px;
     flex-shrink: 0;
     line-height: 1;
@@ -256,7 +249,7 @@
     transition: opacity 0.1s;
   }
   .bookmark-row:hover .bookmark-coll-btn { opacity: 1; }
-  .bookmark-coll-btn:hover { color: var(--color-primary, #5BBCD6); }
+  .bookmark-coll-btn:hover { color: var(--color-primary); }
 
   .bookmark-info {
     flex: 1;
@@ -268,34 +261,34 @@
   }
 
   .bookmark-label {
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
     font-weight: 500;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .bookmark-info:hover .bookmark-label { color: var(--color-primary, #5BBCD6); }
+  .bookmark-info:hover .bookmark-label { color: var(--color-primary); }
 
   .bookmark-time {
-    font-size: 0.7rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-2xs);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
   }
   .bookmark-time em { font-style: normal; }
 
   .bookmark-code {
-    font-size: 0.7rem;
+    font-size: var(--font-2xs);
     background: var(--color-primary-light);
-    color: var(--color-primary, #5BBCD6);
-    border-radius: var(--radius-2xs, 2px);
+    color: var(--color-primary);
+    border-radius: var(--radius-2xs);
     padding: 0 4px;
     align-self: flex-start;
   }
 
   .bookmark-note {
-    font-size: 0.72rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
     font-style: italic;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -307,11 +300,11 @@
   .bookmark-create-form,
   .bookmark-edit-form {
     padding: 8px 10px;
-    border-bottom: 1px solid var(--color-border, #ccc);
+    border-bottom: 1px solid var(--color-border);
     display: flex;
     flex-direction: column;
     gap: 5px;
-    background: var(--color-bg-1, #fafafa);
+    background: var(--color-bg-1);
     flex-shrink: 0;
   }
 
@@ -319,31 +312,31 @@
     width: 100%;
     box-sizing: border-box;
     padding: 4px 6px;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.8rem;
-    background: var(--color-bg-0, #fff);
-    color: var(--color-text-1, #222);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs);
+    font-size: var(--font-sm);
+    background: var(--color-bg-0);
+    color: var(--color-text-1);
     font-family: inherit;
   }
-  .field-input:focus { outline: 2px solid var(--color-primary, #5BBCD6); outline-offset: -1px; border-color: transparent; }
+  .field-input:focus { outline: 2px solid var(--color-primary); outline-offset: -1px; border-color: transparent; }
 
   .time-row {
     display: flex;
     gap: 8px;
-    font-size: 0.75rem;
-    color: var(--color-text-muted, #999);
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
   }
   .time-row label { display: flex; align-items: center; gap: 4px; flex: 1; }
 
   .time-input {
     flex: 1;
     padding: 3px 5px;
-    border: 1px solid var(--color-border, #ccc);
-    border-radius: var(--radius-xs, 3px);
-    font-size: 0.75rem;
-    background: var(--color-bg-0, #fff);
-    color: var(--color-text-1, #222);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xs);
+    font-size: var(--font-xs);
+    background: var(--color-bg-0);
+    color: var(--color-text-1);
     min-width: 0;
   }
 
@@ -355,17 +348,17 @@
   }
 
   .btn-save, .btn-cancel, .btn-delete {
-    border-radius: var(--radius-xs, 3px);
+    border-radius: var(--radius-xs);
     padding: 3px 10px;
-    font-size: 0.75rem;
+    font-size: var(--font-xs);
     cursor: pointer;
-    border: 1px solid var(--color-border, #ccc);
+    border: 1px solid var(--color-border);
   }
-  .btn-save { background: var(--color-primary, #5BBCD6); color: #fff; border-color: var(--color-primary, #5BBCD6); }
+  .btn-save { background: var(--color-primary); color: var(--color-on-accent); border-color: var(--color-primary); }
   .btn-save:disabled { opacity: 0.5; cursor: default; }
   .btn-save:not(:disabled):hover { filter: brightness(1.1); }
-  .btn-cancel { background: none; color: var(--color-text-muted, #999); }
-  .btn-cancel:hover { background: var(--color-bg-2, #f5f5f5); }
-  .btn-delete { background: none; color: var(--color-danger, #FF0000); border-color: transparent; margin-right: auto; }
-  .btn-delete:hover { background: color-mix(in srgb, var(--color-danger, #FF0000) 10%, transparent); }
+  .btn-cancel { background: none; color: var(--color-text-muted); }
+  .btn-cancel:hover { background: var(--color-bg-2); }
+  .btn-delete { background: none; color: var(--color-danger); border-color: transparent; margin-right: auto; }
+  .btn-delete:hover { background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
 </style>

@@ -3,21 +3,36 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import wasm from 'vite-plugin-wasm'
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+import { AUDIO_MODEL_FILES, audioModelsEnabled, audioModelsPlugin } from './audio-models.config'
+
+const require = createRequire(import.meta.url)
+const libavoidWasmPath = resolve(dirname(require.resolve('libavoid-js')), 'libavoid.wasm')
 
 // Library build — produces dist-lib/mumo.esm.js and dist-lib/mumo.js (IIFE).
 // Serve all files in dist-lib from the same directory (worker + WASM are referenced relatively).
 // CMU Serif font is bundled via lib.ts → computer-modern/cmu-serif.css.
 
 export default defineConfig({
-  plugins: [svelte(), wasm(), {
+  plugins: [svelte(), wasm(), audioModelsPlugin(), {
+    name: 'libavoid-wasm-url',
+    enforce: 'pre',
+    resolveId(id) {
+      return id === 'virtual:libavoid-wasm-url' ? '\0virtual:libavoid-wasm-url' : null
+    },
+    load(id) {
+      return id === '\0virtual:libavoid-wasm-url' ? "export default './libavoid.wasm'" : null
+    },
+  }, {
     name: 'copy-static-assets',
     closeBundle() {
       const pub = resolve(__dirname, 'public')
       const out = resolve(__dirname, 'dist-lib')
       copyFileSync(resolve(__dirname, 'public/mumo.png'), `${out}/mumo.png`)
-      for (const f of ['silero_vad_legacy.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs']) {
-        copyFileSync(`${pub}/${f}`, `${out}/${f}`)
+      copyFileSync(libavoidWasmPath, `${out}/libavoid.wasm`)
+      if (audioModelsEnabled()) {
+        for (const f of AUDIO_MODEL_FILES) copyFileSync(`${pub}/${f}`, `${out}/${f}`)
       }
     },
     writeBundle() {

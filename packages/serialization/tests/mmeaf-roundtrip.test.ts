@@ -321,6 +321,51 @@ describe('pattern schemas round-trip', () => {
     expect(result.patternSchemas[0]!.slots[0]!.metrics[0]!.vocabularyId).toBe(vocabId)
   })
 
+  describe('relation endpoint names (derived, write-only, human readability)', () => {
+    const makeMentionStore = () => {
+      const store = new AnnotationStore()
+      store.addEntity('button', 'button-7', {}, 'ent7')
+      store.addAnnotation('mention', [{ type: 'mark', markId: 'mark1' }], {}, 'ann1')
+      store.addRelation('mentions', 'ann1', 'ent7')
+      const doc: PMNodeJSON = {
+        type: 'doc',
+        content: [{
+          type: 'utterance', attrs: { id: 'u1', participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 },
+          content: [
+            { type: 'text', text: 'the ' },
+            { type: 'text', text: 'seven', marks: [{ type: 'annotation', attrs: { id: 'mark1' } }] },
+          ],
+        }],
+      }
+      return { store, doc }
+    }
+
+    it('emits @_source_name (annotation → grounded text) and @_target_name (entity → name)', () => {
+      const { store, doc } = makeMentionStore()
+      const xml = emitMMEAF(doc, store)
+      expect(xml).toContain('source_name="seven"')     // the text under the annotation's mark
+      expect(xml).toContain('target_name="button-7"')  // the entity's name
+    })
+
+    it('the names are WRITE-ONLY — the parser ignores them; the live relation stays {id,type,source,target}', () => {
+      const { store, doc } = makeMentionStore()
+      const rel = parseMMEAF(emitMMEAF(doc, store)).relations[0]!
+      expect(rel).toEqual({ id: expect.any(String), type: 'mentions', source: 'ann1', target: 'ent7' })
+      expect(rel).not.toHaveProperty('source_name')
+      expect(rel).not.toHaveProperty('target_name')
+    })
+
+    it('falls back to the annotation type when an endpoint has no grounded text', () => {
+      const store = new AnnotationStore()
+      store.addEntity('rule', 'rule-x', {}, 'entX')
+      store.addAnnotation('interpretation', [], {}, 'annNoMark')  // no mark → no grounded text
+      store.addRelation('realizes', 'annNoMark', 'entX')
+      const xml = emitMMEAF(emptyDoc(), store)
+      expect(xml).toContain('source_name="interpretation"')
+      expect(xml).toContain('target_name="rule-x"')
+    })
+  })
+
   it('emits no FRAME_SCHEMAS block when store has none', () => {
     const xml = emitMMEAF(emptyDoc(), new AnnotationStore())
     expect(xml).not.toContain('<mm:pattern_schemas>')
@@ -421,6 +466,75 @@ describe('patterns round-trip', () => {
     const xml = emitMMEAF(emptyDoc(), new AnnotationStore())
     expect(xml).not.toContain('<mm:patterns>')
   })
+
+  it('round-trips a nested recursive schema (pattern-ref fills + metrics + abbrevs)', () => {
+    // Inline recursive schema — plain data over the generic engine.
+    const SEQ_ID = 'ps-seq', SLOT_TURNS = 'slot-turns', SLOT_INSERT = 'slot-insert'
+    const METRIC_POSITION = 'metric-position', METRIC_TYPE = 'metric-type'
+    const store = new AnnotationStore()
+    store.addVocabulary('position', [
+      { id: 'cve-fb', value: 'Fb', abbrev: 'Fb' },
+      { id: 'cve-sb', value: 'Sb', abbrev: 'Sb' },
+      { id: 'cve-fpursuit', value: 'Fpursuit', abbrev: 'Fpursuit' },
+    ], 'cv-position')
+    store.addPatternSchema({
+      name: 'Sequence',
+      slots: [
+        { id: SLOT_TURNS, name: 'turns', anchorKind: 'utterance', variadic: true,
+          metrics: [{ id: METRIC_POSITION, name: 'position', type: 'categorical', vocabularyId: 'cv-position' }] },
+        { id: SLOT_INSERT, name: 'insert', anchorKind: 'pattern', variadic: true,
+          metrics: [{ id: METRIC_TYPE, name: 'type', type: 'categorical' }] },
+      ],
+    }, SEQ_ID)
+
+    const doc: PMNodeJSON = { type: 'doc', content: ['u1', 'u2', 'u3', 'u4'].map((id, i) => ({
+      type: 'utterance',
+      attrs: { id, participant: 'A', startTimeSeconds: i, endTimeSeconds: i + 0.9 },
+      content: [{ type: 'text', text: `turn ${i}` }],
+    })) }
+
+    const turn = (uttId: string, position: string) => {
+      const ann = store.addAnnotation('utterance', [], { utteranceId: uttId })
+      return { id: newId(), schemaSlotId: SLOT_TURNS, annotationId: ann.id, metrics: [{ schemaId: METRIC_POSITION, value: position }] }
+    }
+    const child = store.addPattern(SEQ_ID, [turn('u2', 'Fb'), turn('u3', 'Sb')])
+    const refAnn = store.addAnnotation('pattern', [], { patternId: child.id })
+    const root = store.addPattern(SEQ_ID, [
+      turn('u1', 'Fb'), turn('u4', 'Sb'),
+      { id: newId(), schemaSlotId: SLOT_INSERT, annotationId: refAnn.id, metrics: [{ schemaId: METRIC_TYPE, value: 'repair' }] },
+    ])
+
+    const result = parseMMEAF(emitMMEAF(doc, store))
+
+    // schemas and vocabularies survive
+    expect(result.patternSchemas.some(s => s.id === SEQ_ID)).toBe(true)
+    expect(result.vocabularies.some(v => v.name === 'position')).toBe(true)
+
+    // vocab-entry abbrev glyphs round-trip via mm:vocab_meta
+    const posCv = result.vocabularies.find(v => v.name === 'position')!
+    expect(posCv.entries.find(e => e.value === 'Fb')?.abbrev).toBe('Fb')
+    expect(posCv.entries.find(e => e.value === 'Fpursuit')?.abbrev).toBe('Fpursuit')
+
+    // both patterns survive with their fills
+    const rtRoot  = result.patterns.find(p => p.id === root.id)!
+    const rtChild = result.patterns.find(p => p.id === child.id)!
+    expect(rtChild.slots).toHaveLength(2)
+    expect(rtRoot.slots).toHaveLength(3)
+
+    // the pattern-ref annotation survives with its patternId feature
+    const rtRefAnn = result.annotations.find(a => a.id === refAnn.id)!
+    expect(rtRefAnn.features['patternId']).toBe(child.id)
+
+    // metrics survive on both turn fills and the pattern-ref fill
+    const insertFill = rtRoot.slots.find(s => s.schemaSlotId === SLOT_INSERT)!
+    expect(insertFill.metrics).toEqual([{ schemaId: METRIC_TYPE, value: 'repair' }])
+    const turnPositions = rtChild.slots.map(s => s.metrics[0]?.value)
+    expect(turnPositions).toEqual(['Fb', 'Sb'])
+
+    // turn-fill annotations keep their utterance refs
+    const uttRefs = rtChild.slots.map(s => result.annotations.find(a => a.id === s.annotationId)?.features['utteranceId'])
+    expect(uttRefs).toEqual(['u2', 'u3'])
+  })
 })
 
 // Fallback: plain EAF input
@@ -471,7 +585,7 @@ describe('emitMMETF', () => {
 
 // Real ACLEW file
 
-const aclewPath = resolve(__dirname, 'fixtures/011_42M_JOINT_C2_MIN1.ACLEW.eaf')
+const aclewPath = resolve(__dirname, 'fixtures/VanFJ11-0GS0.eaf')
 describe.skipIf(!existsSync(aclewPath))('real ACLEW file via parseMMEAF', () => {
   let xml: string
   beforeAll(() => { xml = readFileSync(aclewPath, 'utf-8') })
@@ -487,7 +601,7 @@ describe.skipIf(!existsSync(aclewPath))('real ACLEW file via parseMMEAF', () => 
 
   it('still returns all tiers from the EAF base', () => {
     const result = parseMMEAF(xml)
-    expect(result.tiers.length).toBeGreaterThanOrEqual(14)
+    expect(result.tiers).toHaveLength(13)
   })
 
   it('mmeaf round-trip preserves tier count', () => {
@@ -1514,5 +1628,232 @@ describe('pitch config round-trip', () => {
     const xml = emitMMEAF(emptyDoc(), new AnnotationStore())
     expect(xml).not.toContain('mm:pitch_config')
     expect(parseMMEAF(xml).pitchConfig).toBeUndefined()
+  })
+})
+
+describe('symbolic suggestion round-trip (relation kinds, feature/anchor patches)', () => {
+  function emptySugDoc(): PMNodeJSON {
+    return { type: 'doc', content: [{ type: 'utterance', attrs: { id: newId(), participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 }, content: [{ type: 'text', text: 'hi' }] }] }
+  }
+
+  it('round-trips relation:add and relation:delete suggestions', () => {
+    const store = new AnnotationStore()
+    const cell = store.addAnnotation('interpretation', [], { source: 'x = 1' })
+    const p = store.addParticipant('ACT')
+    const rel = store.addRelation('performed-by', cell.id, p.id)
+    const addSug = store.addSuggestion(
+      { type: 'relation:add', relation: { id: newId(), type: 'expressed-by', source: cell.id, target: p.id } },
+      'user:reviewer', 'who said it')
+    const delSug = store.addSuggestion({ type: 'relation:delete', relationId: rel.id }, 'user:reviewer')
+    const xml = emitMMEAF(emptySugDoc(), store)
+    const result = parseMMEAF(xml)
+    const parsedAdd = result.suggestions.find(s => s.id === addSug.id)
+    const parsedDel = result.suggestions.find(s => s.id === delSug.id)
+    expect(parsedAdd?.change).toEqual(addSug.change)
+    expect(parsedAdd?.note).toBe('who said it')
+    expect(parsedDel?.change).toEqual(delSug.change)
+  })
+
+  it('round-trips entity suggestions: add, update (whole-props patch, even empty) and delete', () => {
+    const store = new AnnotationStore()
+    const keypad = store.addEntity('device', 'keypad', { props: { color: 'white' } })
+    const add = store.addSuggestion({ type: 'entity:add', entity: { id: newId(), type: 'device', name: 'dial', props: { color: 'red', keys: [1, 2] }, color: 3 } }, 'user:reviewer', 'missed one')
+    const update = store.addSuggestion({ type: 'entity:update', entityId: keypad.id, patch: { name: 'pad', props: { color: 'grey' } } }, 'user:reviewer')
+    const clear = store.addSuggestion({ type: 'entity:update', entityId: keypad.id, patch: { props: {} } }, 'user:other')
+    const rename = store.addSuggestion({ type: 'entity:update', entityId: keypad.id, patch: { type: 'thing' } }, 'user:other')
+    const remove = store.addSuggestion({ type: 'entity:delete', entityId: keypad.id }, 'user:reviewer')
+    const result = parseMMEAF(emitMMEAF(emptySugDoc(), store))
+    for (const original of [add, update, clear, rename, remove]) {
+      expect(result.suggestions.find(s => s.id === original.id)?.change).toEqual(original.change)
+    }
+    expect(result.suggestions.find(s => s.id === add.id)?.note).toBe('missed one')
+    // the live entity itself is unaffected by the pending changes
+    expect(result.entities).toEqual([keypad])
+  })
+
+  it('round-trips an annotation:update features patch, including cleared keys', () => {
+    const store = new AnnotationStore()
+    const ack = store.addAnnotation('acknowledge', [], { participant: 'p-1' })
+    const sug = store.addSuggestion(
+      { type: 'annotation:update', annotationId: ack.id, patch: { features: { epistemicStatus: 'observed', participant: undefined } } },
+      'user:reviewer')
+    const xml = emitMMEAF(emptySugDoc(), store)
+    const result = parseMMEAF(xml)
+    const parsed = result.suggestions.find(s => s.id === sug.id)
+    expect(parsed?.change.type).toBe('annotation:update')
+    const patch = (parsed?.change as { patch: { features: Record<string, unknown> } }).patch
+    expect(patch.features['epistemicStatus']).toBe('observed')
+    expect('participant' in patch.features && patch.features['participant'] === undefined).toBe(true)
+  })
+
+  it('round-trips an annotation:update anchors patch (word-range re-anchor)', () => {
+    const store = new AnnotationStore()
+    const cell = store.addAnnotation('interpretation', [], { source: 'x = 1' })
+    const sug = store.addSuggestion(
+      { type: 'annotation:update', annotationId: cell.id, patch: { anchors: [{ type: 'word-range', fromWordId: 'w1', toWordId: 'w2' }] } },
+      'user:reviewer')
+    const xml = emitMMEAF(emptySugDoc(), store)
+    const result = parseMMEAF(xml)
+    const parsed = result.suggestions.find(s => s.id === sug.id)
+    expect(parsed?.change).toEqual(sug.change)
+  })
+})
+
+describe('grounding act round-trip', () => {
+  const doc = (): PMNodeJSON => ({ type: 'doc', content: [{ type: 'utterance', attrs: { id: newId(), participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 }, content: [{ type: 'text', text: 'hi' }] }] })
+  const features = { target: 'cell-1', participant: 'p-1', stance: 'disputes', evidence: ['press-1', 'press-2'], replaces: 'cell-0' }
+
+  it('a live act keeps every field, including the boolean and the id list', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('interpretation', [], { source: 'x = 1' }, 'cell-1')
+    const act = store.addAnnotation('grounding-act', [{ type: 'time', start: 3, end: 4 }], features)
+    const parsed = parseMMEAF(emitMMEAF(doc(), store))
+    const back = parsed.annotations.find(a => a.id === act.id)
+    expect(back?.type).toBe('grounding-act')
+    expect(back?.features).toEqual(features)
+    expect(back?.anchors).toEqual([{ type: 'time', start: 3, end: 4 }])
+  })
+
+  it('a pending (suggested) act survives save/load as one suggestion', () => {
+    const store = new AnnotationStore()
+    const pending = store.addSuggestion({
+      type: 'annotation:add',
+      annotation: { id: newId(), type: 'grounding-act', anchors: [{ type: 'word-range', fromWordId: 'w1', toWordId: 'w3' }], features },
+    }, 'user:local')
+    const update = store.addSuggestion({
+      type: 'annotation:update', annotationId: 'some-act', patch: { features: { stance: 'holds', replaces: undefined } },
+    }, 'user:local')
+    const parsed = parseMMEAF(emitMMEAF(doc(), store))
+    expect(parsed.suggestions.find(s => s.id === pending.id)?.change).toEqual(pending.change)
+    const parsedUpdate = parsed.suggestions.find(s => s.id === update.id)?.change
+    expect(parsedUpdate).toMatchObject({ type: 'annotation:update', annotationId: 'some-act' })
+    // cleared keys must come back as present-but-undefined, or accepting
+    // after a reload would silently NOT clear them
+    const patch = (parsedUpdate as { patch: { features: Record<string, unknown> } }).patch.features
+    expect(patch['stance']).toBe('holds')
+    expect('replaces' in patch && patch['replaces'] === undefined).toBe(true)
+  })
+})
+
+describe('annotations of any type — what a plugin keeps is written generically', () => {
+  const doc = (): PMNodeJSON => ({ type: 'doc', content: [{ type: 'utterance', attrs: { id: newId(), participant: 'A', startTimeSeconds: 0, endTimeSeconds: 1 }, content: [{ type: 'text', text: 'hi' }] }] })
+  const proposition = { source: '// why\ncode = [9, 5, 3, 4] && "x" < y', name: 'code', term: { kind: 'list', items: [{ kind: 'lit', value: 9 }] }, epistemicStatus: 'inferred' }
+  const act = { target: 'cell-1', participant: 'p-1', act: 'acknowledge', said: 'textlet-1', evidence: ['press-1', 'press-2'] }
+
+  it('text the writer would escape is CDATA, so code and JSON read as typed; plain values stay plain', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('interpretation', [], proposition, 'cell-1')
+    store.addAnnotation('grounding-act', [{ type: 'time', start: 3, end: 4 }], act, 'act-1')
+    const xml = emitMMEAF(doc(), store)
+    expect(xml).toContain('<mm:feature name="source"><![CDATA[// why\ncode = [9, 5, 3, 4] && "x" < y]]></mm:feature>')
+    expect(xml).toContain('<mm:feature name="term" value_type="json"><![CDATA[{"kind":"list","items":[{"kind":"lit","value":9}]}]]></mm:feature>')
+    expect(xml).toContain('<mm:feature name="target">cell-1</mm:feature>')
+    expect(xml).not.toContain('&quot;')
+    const parsed = parseMMEAF(xml)
+    expect(parsed.annotations.find(a => a.id === 'cell-1')).toEqual({ id: 'cell-1', type: 'interpretation', anchors: [], features: proposition })
+    expect(parsed.annotations.find(a => a.id === 'act-1')).toEqual({ id: 'act-1', type: 'grounding-act', anchors: [{ type: 'time', start: 3, end: 4 }], features: act })
+  })
+
+  it('text that would end a CDATA section survives', () => {
+    const store = new AnnotationStore()
+    const features = { source: 'a[b[0]]> c && "]]>"', note: ' <kept> ' }
+    store.addAnnotation('interpretation', [], features, 'cell-1')
+    expect(parseMMEAF(emitMMEAF(doc(), store)).annotations.find(a => a.id === 'cell-1')?.features).toEqual(features)
+  })
+
+  it('annotations are written grouped by type, in document order within a type', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('interpretation', [], { name: 'a' }, 'cell-1')
+    store.addAnnotation('grounding-act', [], { target: 'cell-1' }, 'act-1')
+    store.addAnnotation('interpretation', [], { name: 'b' }, 'cell-2')
+    store.addAnnotation('grounding-act', [], { target: 'cell-2' }, 'act-2')
+    const xml = emitMMEAF(doc(), store)
+    const written = [...xml.matchAll(/<mm:annotation id="([^"]+)"/g)].map(match => match[1])
+    expect(written).toEqual(['act-1', 'act-2', 'cell-1', 'cell-2'])
+    expect(parseMMEAF(xml).annotations.filter(a => a.type === 'interpretation').map(a => a.id)).toEqual(['cell-1', 'cell-2'])
+  })
+
+  it('only a textlet is an mm:textlet: anything else on a mark is an annotation with a mark anchor', () => {
+    const store = new AnnotationStore()
+    store.addAnnotation('textlet', [{ type: 'mark', markId: 'mark-1' }], { madeForLink: true }, 'textlet-1')
+    store.addAnnotation('interpretation', [{ type: 'mark', markId: 'mark-1' }], { name: 'a' }, 'cell-1')
+    const xml = emitMMEAF(doc(), store)
+    expect(xml).toMatch(/<mm:textlet id="textlet-1" mark_id="mark-1" type="textlet">/)
+    expect(xml).toMatch(/<mm:annotation id="cell-1" type="interpretation">\s*<mm:anchor type="mark" mark_id="mark-1">/)
+    expect(xml).not.toMatch(/<mm:textlet [^>]*type="interpretation"/)
+    const parsed = parseMMEAF(xml)
+    expect(parsed.annotations.find(a => a.id === 'cell-1')).toEqual({ id: 'cell-1', type: 'interpretation', anchors: [{ type: 'mark', markId: 'mark-1' }], features: { name: 'a' } })
+    expect(parsed.annotations.find(a => a.id === 'textlet-1')?.anchors).toEqual([{ type: 'mark', markId: 'mark-1' }])
+  })
+
+  it('a pending annotation keeps its anchors and features inside its suggestion', () => {
+    const store = new AnnotationStore()
+    const pending = store.addSuggestion({ type: 'annotation:add', annotation: {
+      id: 'act-p', type: 'grounding-act', features: act,
+      anchors: [{ type: 'time', start: 2, end: 3 }, { type: 'word-range', fromWordId: 'w1', toWordId: 'w3' }],
+    } }, 'user:local')
+    const pendingCell = store.addSuggestion({ type: 'annotation:add', annotation: { id: 'cell-p', type: 'interpretation', anchors: [], features: proposition } }, 'user:local')
+    const parsed = parseMMEAF(emitMMEAF(doc(), store))
+    expect(parsed.suggestions.find(s => s.id === pending.id)?.change).toEqual(pending.change)
+    expect(parsed.suggestions.find(s => s.id === pendingCell.id)?.change).toEqual(pendingCell.change)
+    expect(parsed.annotations.some(a => a.id === 'act-p' || a.id === 'cell-p')).toBe(false)
+  })
+})
+
+describe('untimed utterances', () => {
+  const utt = (id: string, participant: string, text: string, start: number | null): PMNodeJSON => ({
+    type: 'utterance',
+    attrs: { id, participant, startTimeSeconds: start, endTimeSeconds: start === null ? null : start + 1 },
+    content: text ? [{ type: 'text', text }] : [],
+  })
+
+  it('survive a save and reload, in place, with their ids and text', () => {
+    const doc: PMNodeJSON = { type: 'doc', content: [
+      utt('u1', 'A', 'first timed', 1),
+      utt('u2', 'B', 'not yet timed', null),
+      utt('u3', 'A', 'second timed', 5),
+      utt('u4', 'A', '', null),
+    ] }
+    const store = new AnnotationStore()
+    store.addAnnotation('utterance', [{ type: 'utterance', uttId: 'u2' }], { utteranceId: 'u2' }, 'ann1')
+    const parsed = parseMMEAF(emitMMEAF(doc, store))
+    const blocks = (parsed.doc.content ?? []).map(b => ({
+      id: b.attrs?.['id'], participant: b.attrs?.['participant'], start: b.attrs?.['startTimeSeconds'],
+      text: (b.content ?? []).map(n => n.text ?? '').join(''),
+    }))
+    expect(blocks).toEqual([
+      { id: 'u1', participant: 'A', start: 1, text: 'first timed' },
+      { id: 'u2', participant: 'B', start: null, text: 'not yet timed' },
+      { id: 'u3', participant: 'A', start: 5, text: 'second timed' },
+      { id: 'u4', participant: 'A', start: null, text: '' },
+    ])
+    expect(parsed.annotations.find(a => a.id === 'ann1')?.anchors).toEqual([{ type: 'utterance', uttId: 'u2' }])
+  })
+
+  it('keep the gloss on their dependent tier through a save and reload', () => {
+    const doc: PMNodeJSON = { type: 'doc', content: [
+      utt('u1', 'A', 'first timed', 1),
+      utt('u2', 'A', 'not yet timed', null),
+    ] }
+    const store = new AnnotationStore()
+    const tier = store.addTier('gloss', { constraint: 'symbolic_association', participant: 'A' })
+    const timed = store.addAnnotation('greeting', [], { tierId: tier.id, blockNodeId: 'u1' })
+    const untimed = store.addAnnotation('question', [], { tierId: tier.id, blockNodeId: 'u2' })
+
+    const xml = emitMMEAF(doc, store)
+    const parsed = parseMMEAF(xml)
+    const tierId = parsed.tiers.find(t => t.name === 'gloss')?.id
+    const back = (id: string) => parsed.annotations.find(a => a.id === id)
+    expect(back(timed.id)).toMatchObject({ type: 'greeting', features: { tierId, blockNodeId: 'u1' } })
+    expect(back(untimed.id)).toMatchObject({ type: 'question', features: { tierId, blockNodeId: 'u2' } })
+    // The EAF layer stays valid: nothing in it points at an annotation it does not contain.
+    const ids = new Set([...xml.matchAll(/ANNOTATION_ID="([^"]+)"/g)].map(m => m[1]))
+    for (const m of xml.matchAll(/ANNOTATION_REF="([^"]+)"/g)) expect(ids.has(m[1])).toBe(true)
+  })
+
+  it('a transcript of only untimed utterances reloads without a placeholder', () => {
+    const doc: PMNodeJSON = { type: 'doc', content: [utt('u1', 'A', 'hello', null), utt('u2', 'B', 'hi', null)] }
+    const parsed = parseMMEAF(emitMMEAF(doc, new AnnotationStore()))
+    expect((parsed.doc.content ?? []).map(b => b.attrs?.['id'])).toEqual(['u1', 'u2'])
   })
 })

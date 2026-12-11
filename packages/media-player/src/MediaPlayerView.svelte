@@ -43,7 +43,7 @@
 <style>
   .mpv { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
   .mpv-filename {
-    font-size: 11px; opacity: 0.7; white-space: nowrap;
+    font-size: var(--font-2xs); opacity: 0.7; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; padding: 2px 6px;
     flex-shrink: 0;
   }

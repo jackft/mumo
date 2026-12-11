@@ -116,8 +116,8 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.5rem 0.6rem;
-    background: var(--color-bg-1, #fafafa);
-    border-radius: var(--radius-sm, 4px);
+    background: var(--color-bg-1);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-border);
   }
 
@@ -133,7 +133,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
     color: var(--color-text-1);
     cursor: pointer;
     white-space: nowrap;
@@ -141,8 +141,8 @@
 
   /* ── Track list ──────────────────────────────────────────── */
   .empty {
-    font-size: 0.85rem;
-    color: #888;
+    font-size: var(--font-md);
+    color: var(--color-text-light);
     margin: 0;
   }
 
@@ -169,14 +169,14 @@
   }
 
   .ts-name {
-    font-size: 0.8rem;
+    font-size: var(--font-sm);
     font-weight: 600;
     color: var(--color-text-1);
   }
 
   .ts-meta {
-    font-size: 0.75rem;
-    color: #999;
+    font-size: var(--font-xs);
+    color: var(--color-text-muted);
     flex: 1;
   }
 
@@ -188,7 +188,7 @@
   .text-btn {
     border: none;
     background: none;
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     color: var(--color-primary);
     padding: 0 3px;
     cursor: pointer;
@@ -201,9 +201,9 @@
     align-items: center;
     gap: 8px;
     padding: 3px 4px;
-    border-radius: var(--radius-sm, 4px);
+    border-radius: var(--radius-sm);
     cursor: pointer;
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
     color: var(--color-text-1);
   }
   .track-row:hover { background: var(--color-bg-2); }
@@ -226,7 +226,7 @@
   }
 
   .track-name {
-    font-size: 0.82rem;
+    font-size: var(--font-sm);
     color: var(--color-text-1);
     white-space: nowrap;
     overflow: hidden;
@@ -240,21 +240,21 @@
   }
 
   .track-participant {
-    font-size: 0.72rem;
+    font-size: var(--font-xs);
     font-weight: 600;
-    color: var(--color-primary, #5BBCD6);
+    color: var(--color-primary);
   }
 
   .track-id {
-    font-size: 0.7rem;
-    color: #bbb;
+    font-size: var(--font-2xs);
+    color: var(--color-text-faint);
     font-family: monospace;
     letter-spacing: 0.02em;
   }
 
   .track-type {
-    font-size: 0.7rem;
-    color: #aaa;
+    font-size: var(--font-2xs);
+    color: var(--color-text-placeholder);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }

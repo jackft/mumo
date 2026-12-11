@@ -117,7 +117,7 @@
     <button onclick={onclose}>Cancel</button>
     {#if hasData}
       <button
-        class="confirm-btn"
+        class="primary"
         disabled={preview === 0 || !tierId}
         onclick={() => onconfirm({
           tierId,
@@ -134,15 +134,15 @@
 <style>
   .dlg { min-width: 360px; }
 
-  .tier-name { font-size: 0.9rem; font-weight: 500; color: var(--color-text-1); margin: 0; }
+  .tier-name { font-size: var(--font-base); font-weight: 500; color: var(--color-text-1); margin: 0; }
 
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 
   .input-unit { display: flex; align-items: center; gap: 0.35rem; }
   .input-unit input { flex: 1; min-width: 0; }
 
-  .unit { font-size: 0.85rem; color: var(--color-text-muted); font-weight: 400; text-transform: none; letter-spacing: normal; }
+  .unit { font-size: var(--font-md); color: var(--color-text-muted); font-weight: 400; text-transform: none; letter-spacing: normal; }
 
-  .preview { font-size: 0.85rem; color: var(--color-text-muted); margin: 0; }
-  .no-data  { font-size: 0.85rem; color: var(--color-text-faint); margin: 0; }
+  .preview { font-size: var(--font-md); color: var(--color-text-muted); margin: 0; }
+  .no-data  { font-size: var(--font-md); color: var(--color-text-faint); margin: 0; }
 </style>

@@ -1,3 +1,4 @@
+import { meanBoxArea, videoRegionsOf } from '@mumo/core'
 import type { AnnotationStore } from '@mumo/core'
 import type { PMNodeJSON } from './types.js'
 
@@ -93,4 +94,33 @@ export function emitCSV(doc: PMNodeJSON, store: AnnotationStore): string {
   }
 
   return rows.join('\n')
+}
+
+/** Video boxes as a table: one row per box per video — who was in view, in
+ *  which video, when. `who` is what the box shows on screen: its linked
+ *  entities, else its value, else — when the tier itself names the animal (it
+ *  has no vocabulary to label from) — the tier's participant or name. `mean_box_area` is the
+ *  box's average share of the frame — a rough "how close" figure. */
+export function emitBoxesCSV(store: AnnotationStore): string {
+  const rows: string[] = [row('who', 'entities', 'value', 'tier', 'participant', 'video', 'begin_time', 'end_time', 'duration', 'keyframes', 'mean_box_area')]
+  const tierById = new Map(store.allTiers().map(t => [t.id, t]))
+  const found: Array<{ start: number; line: string }> = []
+  for (const ann of store.allAnnotations()) {
+    const regions = videoRegionsOf(ann)
+    const ta = ann.anchors.find(a => a.type === 'time')
+    if (regions.length === 0 || ta?.type !== 'time') continue
+    const tier = tierById.get(ann.features['tierId'] as string)
+    const entities = store.entitiesFor(ann.id).map(e => e.name).join('; ')
+    const tierNamesWho = !!tier && !(tier.linguisticTypeId && store.getLinguisticType(tier.linguisticTypeId)?.vocabularyId)
+    const who = entities || ann.type || (tierNamesWho ? (tier.participant || tier.name) : '')
+    for (const region of regions) {
+      found.push({ start: ta.start, line: row(
+        who, entities, ann.type, tier?.name ?? '', tier?.participant ?? '', region.mediaKey.split(/[\\/]/).pop() ?? region.mediaKey,
+        ta.start, ta.end, +(ta.end - ta.start).toFixed(3), region.keyframes.length,
+        +meanBoxArea(region.keyframes, ta.start, ta.end).toFixed(4),
+      ) })
+    }
+  }
+  found.sort((a, b) => a.start - b.start)
+  return [...rows, ...found.map(f => f.line)].join('\n')
 }

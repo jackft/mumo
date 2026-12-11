@@ -6,15 +6,30 @@ import type { TokenStore } from './token-store.js'
 import type { TokenRecord, ID, UtteranceAttrs, AnchorJSON } from './types.js'
 import type { PMNode } from './utils.js'
 
-// Resolve which utterance an annotation belongs to across all historical field names.
-export function utteranceRefOf(ann: Annotation): ID | undefined {
-  if (ann.features.blockNodeId)  return ann.features.blockNodeId
-  if (ann.features.utteranceId)  return ann.features.utteranceId
-  for (const a of ann.anchors) {
-    if (a.type === 'utterance') return a.uttId
-    if (a.type === 'block')     return a.blockId
-  }
-  return undefined
+// Re-exported from utils.ts (its real home — frameBlockIndices there needs
+// it too, and utils can't import query without a cycle).
+import { utteranceRefOf } from './utils.js'
+export { utteranceRefOf }
+
+/** Is this annotation referenced by anything besides itself — a pattern
+ *  slot, a relation (mentions/realizes/etc., either endpoint), another
+ *  annotation's parentAnnId (ELAN-style child tiers), or a grounding act
+ *  said there? Callers use this
+ *  before deleting an annotation that's been displaced from whatever used
+ *  to point at it (e.g. a pattern slot refilled with something else) — an
+ *  annotation can be legitimately shared (the same textlet filling two
+ *  slots, or picked from a tier), so it's only safe to delete once NOTHING
+ *  else still depends on it. This covers every CORE reference shape; an
+ *  app layer with its own feature-key conventions (e.g. the notebook's
+ *  insertNear ordering chain) must OR in its own check — core doesn't know
+ *  app-private keys. */
+export function isAnnotationReferenced(store: AnnotationStore, annId: ID): boolean {
+  return (
+    store.allPatterns().some(p => p.slots.some(s => s.annotationId === annId)) ||
+    store.relationsFor(annId).length > 0 ||
+    store.allAnnotations().some(a => a.id !== annId && a.features.parentAnnId === annId) ||
+    store.referrersOf(annId).length > 0
+  )
 }
 
 // TokenView
@@ -156,11 +171,30 @@ export class SlotView {
     return ann ? new AnnotationView(ann, this._ctx) : null
   }
 
-  /** Resolved time span of this slot's annotation. */
+  /** Resolved time span of this slot's annotation. Pattern-ref fills resolve to the
+   *  nested pattern's bounding time box. */
   get time(): { start: number; end: number } | null {
     const ann = this._ctx._store.getAnnotation(this._slot.annotationId)
     if (!ann) return null
-    return this._ctx._resolveAnnotationTime(ann, new Set())
+    const own = this._ctx._resolveAnnotationTime(ann, new Set())
+    if (own) return own
+    return this.refPattern?.time ?? null
+  }
+
+  /** The nested pattern this slot references, for pattern-anchored fills; null otherwise. */
+  get refPattern(): PatternView | null {
+    const ann = this._ctx._store.getAnnotation(this._slot.annotationId)
+    const refId = ann?.features.patternId as ID | undefined
+    if (!refId) return null
+    const f = this._ctx._store.getPattern(refId)
+    return f ? new PatternView(f, this._ctx) : null
+  }
+
+  /** Metric value by metric *name* (resolved through the slot's schema). */
+  metric(name: string): string | number | boolean | null {
+    const metricSchema = this.schema?.metrics.find(m => m.name === name)
+    if (!metricSchema) return null
+    return this._slot.metrics.find(m => m.schemaId === metricSchema.id)?.value ?? null
   }
 
   /** The utterance this slot is anchored to. */
@@ -212,18 +246,69 @@ export class PatternView {
     return this._frame.slots.map(s => new SlotView(s, schema, this._ctx))
   }
 
-  /** Bounding time box spanning all slot times in this pattern. */
+  /** Bounding time box spanning all slot times in this pattern, including nested
+   *  pattern-ref fills (recursive, cycle-guarded). */
   get time(): { start: number; end: number } | null {
+    return this._timeRec(new Set())
+  }
+
+  /** @internal Recursive time rollup sharing one visited set across the nest. */
+  _timeRec(visited: Set<ID>): { start: number; end: number } | null {
+    if (visited.has(this._frame.id)) return null
+    visited.add(this._frame.id)
     let start: number | null = null
     let end:   number | null = null
     for (const sv of this.slots) {
-      const t = sv.time
+      const ann = this._ctx._store.getAnnotation(sv.instance.annotationId)
+      if (!ann) continue
+      const t = this._ctx._resolveAnnotationTime(ann, new Set())
+        ?? sv.refPattern?._timeRec(visited)
+        ?? null
       if (!t) continue
       if (start === null || t.start < start) start = t.start
       if (end   === null || t.end   > end)   end   = t.end
     }
     if (start === null || end === null) return null
     return { start, end }
+  }
+
+  /** Nested patterns referenced by pattern-anchored fills, optionally only those in the named slot. */
+  nested(slotName?: string): PatternView[] {
+    const out: PatternView[] = []
+    for (const sv of this.slots) {
+      if (slotName !== undefined && sv.schema?.name !== slotName) continue
+      const ref = sv.refPattern
+      if (ref) out.push(ref)
+    }
+    return out
+  }
+
+  /** The pattern (and the fill) that references this pattern, or null for roots. */
+  parent(): { pattern: PatternView; slot: SlotView } | null {
+    for (const f of this._ctx._store.allPatterns()) {
+      if (f.id === this._frame.id) continue
+      const schema = this._ctx._store.getPatternSchema(f.schemaId) ?? null
+      for (const s of f.slots) {
+        const ann = this._ctx._store.getAnnotation(s.annotationId)
+        if (ann?.features.patternId === this._frame.id) {
+          return { pattern: new PatternView(f, this._ctx), slot: new SlotView(s, schema, this._ctx) }
+        }
+      }
+    }
+    return null
+  }
+
+  /** Walk parent() links to the top-level pattern of this nest (cycle-guarded). */
+  root(): PatternView {
+    const visited = new Set<ID>([this._frame.id])
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    let cur: PatternView = this
+    for (;;) {
+      const p = cur.parent()
+      if (!p || visited.has(p.pattern.id)) return cur
+      visited.add(p.pattern.id)
+      cur = p.pattern
+    }
   }
 
   /** EAF-tier annotations overlapping any slot in this pattern, optionally filtered by tier name. */
@@ -252,6 +337,27 @@ export class PatternView {
     if (!instance) return null
     return new SlotView(instance, schema, this._ctx)
   }
+}
+
+// Sequence query result shapes
+
+/** One node of a recursive sequence nest: this pattern's own turns plus its expansions. */
+export interface SequenceTreeNode {
+  pattern: PatternView
+  /** Non-pattern fills (the turns of this pair), time-sorted. */
+  turns: SlotView[]
+  /** Pattern-ref fills, grouped with the slot they occupy (pre/insert/post/...). */
+  expansions: { slotName: string; fill: SlotView; node: SequenceTreeNode }[]
+}
+
+/** A flattened member turn of a sequence nest. */
+export interface SequenceTurn {
+  slot: SlotView
+  pattern: PatternView
+  depth: number
+  /** Slot-name path from the root pattern down to this turn's pattern. */
+  path: string[]
+  time: { start: number; end: number } | null
 }
 
 // MumoContext
@@ -371,6 +477,122 @@ export class MumoContext {
     return this._store.allPatterns()
       .filter(f => f.slots.some(s => s.annotationId === annId))
       .map(f => new PatternView(f, this))
+  }
+
+  // Sequence queries (recursive pattern nests)
+
+  /** Patterns with a fill anchored (directly) to the given utterance. */
+  patternsForUtterance(uttId: ID): PatternView[] {
+    const out: PatternView[] = []
+    for (const f of this._store.allPatterns()) {
+      const hit = f.slots.some(s => {
+        const ann = this._store.getAnnotation(s.annotationId)
+        return ann !== undefined && utteranceRefOf(ann) === uttId
+      })
+      if (hit) out.push(new PatternView(f, this))
+    }
+    return out
+  }
+
+  /**
+   * The full nested trees containing the given utterance: for each pattern that
+   * holds the turn (at any depth), walk to the nest's root and build its tree.
+   */
+  sequenceTreeFor(uttId: ID): SequenceTreeNode[] {
+    const roots = new Map<ID, PatternView>()
+    for (const pv of this.patternsForUtterance(uttId)) {
+      const root = pv.root()
+      roots.set(root.id, root)
+    }
+    return [...roots.values()].map(r => this._buildSequenceTree(r, new Set()))
+  }
+
+  /** The nested tree rooted at the given pattern. */
+  sequenceTree(patternId: ID): SequenceTreeNode | null {
+    const pv = this.pattern(patternId)
+    return pv ? this._buildSequenceTree(pv, new Set()) : null
+  }
+
+  /**
+   * Flattened member turns of a pattern, chronological, with their role metric,
+   * nesting depth, and slot-name path from the root.
+   */
+  allTurnsOf(patternId: ID, opts: { recursive?: boolean } = {}): SequenceTurn[] {
+    const pv = this.pattern(patternId)
+    if (!pv) return []
+    const out: SequenceTurn[] = []
+    const walk = (p: PatternView, depth: number, path: string[], visited: Set<ID>) => {
+      if (visited.has(p.id)) return
+      visited.add(p.id)
+      for (const sv of p.slots) {
+        const ref = sv.refPattern
+        if (ref) {
+          if (opts.recursive) walk(ref, depth + 1, [...path, sv.schema?.name ?? '?'], visited)
+          continue
+        }
+        out.push({
+          slot: sv,
+          pattern: p,
+          depth,
+          path,
+          time: sv.time,
+        })
+      }
+    }
+    walk(pv, 0, [], new Set())
+    out.sort((a, b) => (a.time?.start ?? Infinity) - (b.time?.start ?? Infinity))
+    return out
+  }
+
+  /** All non-ref fills (across every pattern) whose named metric equals the given value
+   *  (e.g. turnsWithMetric('position', 'Fb')). Metric names come from the schema — no
+   *  special-cased names here. */
+  turnsWithMetric(metricName: string, value: string): SequenceTurn[] {
+    const out: SequenceTurn[] = []
+    for (const pv of this.allPatterns()) {
+      for (const sv of pv.slots) {
+        if (sv.refPattern) continue
+        if (sv.metric(metricName) === value) {
+          out.push({ slot: sv, pattern: pv, depth: 0, path: [], time: sv.time })
+        }
+      }
+    }
+    out.sort((a, b) => (a.time?.start ?? Infinity) - (b.time?.start ?? Infinity))
+    return out
+  }
+
+  /** Nested patterns referenced by fills whose named metric equals the given value
+   *  (e.g. nestedWithMetric('type', 'repair') → all repair expansions). */
+  nestedWithMetric(metricName: string, value: string): PatternView[] {
+    const out: PatternView[] = []
+    for (const pv of this.allPatterns()) {
+      for (const sv of pv.slots) {
+        const ref = sv.refPattern
+        if (ref && sv.metric(metricName) === value) out.push(ref)
+      }
+    }
+    return out
+  }
+
+  /** @internal */
+  private _buildSequenceTree(pv: PatternView, visited: Set<ID>): SequenceTreeNode {
+    const node: SequenceTreeNode = { pattern: pv, turns: [], expansions: [] }
+    if (visited.has(pv.id)) return node
+    visited.add(pv.id)
+    for (const sv of pv.slots) {
+      const ref = sv.refPattern
+      if (ref) {
+        node.expansions.push({
+          slotName: sv.schema?.name ?? '?',
+          fill: sv,
+          node: this._buildSequenceTree(ref, visited),
+        })
+      } else {
+        node.turns.push(sv)
+      }
+    }
+    node.turns.sort((a, b) => (a.time?.start ?? Infinity) - (b.time?.start ?? Infinity))
+    return node
   }
 
   // Internal helpers

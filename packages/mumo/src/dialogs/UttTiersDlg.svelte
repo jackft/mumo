@@ -98,8 +98,8 @@
     flex-shrink: 0;
   }
 
-  .dlg-hint { padding: 0.5rem 1rem 0; font-size: 0.78rem; flex-shrink: 0; }
+  .dlg-hint { padding: 0.5rem 1rem 0; font-size: var(--font-sm); flex-shrink: 0; }
 
-  .table-wrap { flex-shrink: 0; }
-  .table-border { margin: 0.5rem 1rem 1rem; border: 1px solid #bbb; }
+  .table-wrap { border-bottom: none; }
+  .table-border { margin: 0.5rem 1rem 1rem; }
 </style>

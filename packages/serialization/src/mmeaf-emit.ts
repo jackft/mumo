@@ -17,7 +17,12 @@
  * from the `order` attribute, so this grouping is semantically equivalent.
  */
 
-import type { AnnotationStore, TokenStore } from '@mumo/core'
+import type { AnchorJSON, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
+import { newId } from '@mumo/core'
+import { cdataSections } from './cdata.js'
+import type { CdataSections } from './cdata.js'
+import { MMEAF_FORMAT_VERSION } from './format-version.js'
+import { isTextlet, markAnchorOf } from '@mumo/core'
 import type { PMNodeJSON } from './types.js'
 import { eafXmlBuilder, buildEAFDocumentObject } from './eaf-emit.js'
 import type { EmitEAFOptions } from './eaf-emit.js'
@@ -65,23 +70,102 @@ function attrStr(v: unknown, fallback = ''): string {
 const NO_SKIP: ReadonlySet<string> = new Set()
 
 // Strings are plain text (no @_value_type, matching older files); numbers/booleans carry the attr.
-function featureElems(features: Record<string, unknown>, skip: ReadonlySet<string> = NO_SKIP): Record<string, unknown>[] {
+/** One entity as an <mm:entity> element (also how a suggested entity is
+ *  written). `props` reuses the feature encoding. */
+function entityToMM(e: EntityJSON, featureElems: (features: Record<string, unknown>) => Record<string, unknown>[]): Record<string, unknown> {
+  const obj: Record<string, unknown> = { '@_id': e.id, '@_type': e.type, '@_name': e.name }
+  if (e.color !== undefined) obj['@_color'] = String(e.color)
+  if (e.trackRef) { obj['@_track_set_id'] = e.trackRef.trackSetId; obj['@_track_id'] = e.trackRef.trackId }
+  const propElems = featureElems(e.props)
+  if (propElems.length > 0) obj['mm:feature'] = propElems
+  return obj
+}
+
+/** Text the XML writer would escape (code, JSON, quoted speech) is written
+ *  as CDATA instead, so it reads in the file as it was typed. */
+const ESCAPED_IN_XML = /[<>&"']/
+
+function featureElemsIn(cdata: CdataSections, features: Record<string, unknown>, skip: ReadonlySet<string> = NO_SKIP): Record<string, unknown>[] {
+  const text = (value: string): string => ESCAPED_IN_XML.test(value) ? cdata.hold(value) : value
   const out: Record<string, unknown>[] = []
   for (const [name, v] of Object.entries(features)) {
     if (skip.has(name) || v === undefined || v === null) continue
     const el: Record<string, unknown> = { '@_name': name }
     if (typeof v === 'string') {
-      el['#text'] = v
+      el['#text'] = text(v)
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       el['@_value_type'] = typeof v
       el['#text'] = String(v)
     } else {
       el['@_value_type'] = 'json'
-      el['#text'] = JSON.stringify(v)
+      el['#text'] = text(JSON.stringify(v))
     }
     out.push(el)
   }
   return out
+}
+
+/** Encode the anchor kinds that live in MMEAF rather than native EAF fields. */
+function anchorToMM(anchor: AnchorJSON): Record<string, string> | null {
+  if (anchor.type === 'utterance')  return { '@_type': 'utterance',  '@_utt_id': anchor.uttId }
+  if (anchor.type === 'token')      return { '@_type': 'token',      '@_token_id': anchor.tokenId }
+  if (anchor.type === 'time')       return { '@_type': 'time',       '@_start_ms': String(Math.round(anchor.start * 1000)), '@_end_ms': String(Math.round(anchor.end * 1000)) }
+  if (anchor.type === 'mark')       return { '@_type': 'mark',       '@_mark_id': anchor.markId }
+  if (anchor.type === 'word-range') return { '@_type': 'word_range', '@_from_word_id': anchor.fromWordId, '@_to_word_id': anchor.toWordId }
+  if (anchor.type === 'artifact') {
+    return {
+      '@_type': 'artifact',
+      '@_artifact_id': anchor.artifactId,
+      ...(anchor.pageIndex !== undefined ? { '@_page_index': String(anchor.pageIndex) } : {}),
+      ...(anchor.selector ? { '@_selector_json': JSON.stringify(anchor.selector) } : {}),
+    }
+  }
+  if (anchor.type === 'video-region') {
+    return { '@_type': 'video_region', '@_media_key': anchor.mediaKey, '@_keyframes_json': JSON.stringify(anchor.keyframes) }
+  }
+  if (anchor.type === 'track-segment') {
+    return {
+      '@_type': 'track_segment',
+      '@_track_set_id': anchor.trackSetId, '@_track_id': anchor.trackId,
+      '@_frame_start': String(anchor.frameStart), '@_frame_end': String(anchor.frameEnd),
+      ...(anchor.keypointIds?.length ? { '@_keypoint_ids': anchor.keypointIds.join(' ') } : {}),
+    }
+  }
+  return null
+}
+
+function anchorsToMM(anchors: readonly AnchorJSON[]): Record<string, string>[] {
+  const out: Record<string, string>[] = []
+  for (const anchor of anchors) {
+    const encoded = anchorToMM(anchor)
+    if (encoded) out.push(encoded)
+  }
+  return out
+}
+
+/** markId → the transcript text under it (concatenated, trimmed), walked
+ *  once from the doc JSON. Used to give an annotation-endpoint relation a
+ *  human-readable "grounded text" name at emit time. Mirrors core's
+ *  getMarkRawText: text that also carries a `suggestion_insert` mark (a
+ *  not-yet-accepted edit) is skipped. */
+function buildMarkTextIndex(doc: PMNodeJSON): Map<string, string> {
+  const parts = new Map<string, string[]>()
+  const walk = (node: PMNodeJSON): void => {
+    if (node.type === 'text' && node.text && node.marks) {
+      const suggested = node.marks.some(m => m.type === 'suggestion_insert')
+      if (!suggested) {
+        for (const m of node.marks) {
+          const id = m.type === 'annotation' ? m.attrs?.['id'] : undefined
+          if (typeof id === 'string') {
+            (parts.get(id) ?? parts.set(id, []).get(id)!).push(node.text)
+          }
+        }
+      }
+    }
+    for (const c of node.content ?? []) walk(c)
+  }
+  walk(doc)
+  return new Map([...parts].map(([k, v]) => [k, v.join('').trim()]))
 }
 
 export function emitMMEAF(
@@ -95,7 +179,10 @@ export function emitMMEAF(
   // Pass tokenStore so lt-token TIER elements are emitted when child store tiers (e.g. POS)
   // reference token annotations via tokenNodeId. Without this, PARENT_REF and ANNOTATION_REF
   // in those child tiers point to non-existent EAF IDs and the annotations are dropped on reload.
-  const docObj = buildEAFDocumentObject(doc, store, tokenStore ? { ...opts, tokenStore } : opts, idMap)
+  // Tier annotations the EAF layer cannot hold (a gloss on an utterance with
+  // no times yet); they are kept whole in mm:annotations instead.
+  const eafUnrepresentable = new Set<string>()
+  const docObj = buildEAFDocumentObject(doc, store, tokenStore ? { ...opts, tokenStore } : opts, idMap, eafUnrepresentable)
 
   // Inject mm: namespace onto ANNOTATION_DOCUMENT
   docObj.ANNOTATION_DOCUMENT['@_xmlns:mm'] = 'https://mumo.io/ns/mmeaf/1'
@@ -110,7 +197,13 @@ export function emitMMEAF(
     }
   }
 
-  const mumoData: Record<string, unknown> = { '@_format_version': '1' }
+  const mumoData: Record<string, unknown> = { '@_format_version': String(MMEAF_FORMAT_VERSION) }
+  const cdata = cdataSections(newId())
+  const featureElems = (features: Record<string, unknown>, skip?: ReadonlySet<string>) => featureElemsIn(cdata, features, skip)
+  /** Textlets have a section of their own (mm:textlets, keyed by their
+   *  mark); every other annotation off the tiers is an mm:annotation,
+   *  whatever it is anchored to. */
+  const inTextlets = (a: { type: string; anchors: AnchorJSON[] }) => isTextlet(a) && a.anchors.some(x => x.type === 'mark')
 
   // mm:id_map
   // EAF ANNOTATION_IDs are sequential ("a1", "a2", …) and mumo IDs are not valid
@@ -206,6 +299,9 @@ export function emitMMEAF(
       }
       if (startMs !== undefined) blockObj['@_start_ms'] = startMs
       if (endMs   !== undefined) blockObj['@_end_ms']   = endMs
+      // An untimed utterance has no EAF annotation (EAF tiers hold aligned
+      // rows only), so this element is its only record: carry the text.
+      if (startMs === undefined) blockObj['@_text'] = untimedText(node)
       if (annRef)                blockObj['@_annotation_ref'] = annRef
       const uttTier   = (a['tier']   as string | undefined) ?? ''
       const uttTierId = (a['tierId'] as string | undefined) ?? null
@@ -492,6 +588,8 @@ export function emitMMEAF(
         annObj['@_start_ms'] = String(Math.round(ta.start * 1000))
         annObj['@_end_ms']   = String(Math.round(ta.end   * 1000))
       }
+      const otherAnchors = anchorsToMM(a.anchors.filter(anchor => anchor.type !== 'time'))
+      if (otherAnchors.length > 0) annObj['mm:anchor'] = otherAnchors
       const otherFeatureElems = featureElems(a.features, new Set(['tierId']))
       if (otherFeatureElems.length > 0) annObj['mm:feature'] = otherFeatureElems
       suggestionElems.push({ ...base, '@_type': 'add_annotation', 'mm:ann': annObj })
@@ -508,10 +606,63 @@ export function emitMMEAF(
         })
       } else if (c.patch.type !== undefined) {
         suggestionElems.push({ ...base, '@_type': 'update_annotation_type', '@_annotation_id': c.annotationId, '@_ann_type': c.patch.type })
+      } else if (c.patch.anchors !== undefined) {
+        // Non-time anchor patches (e.g. a suggested re-anchor carrying a
+        // word-range the host converts to a mark on accept).
+        suggestionElems.push({
+          ...base, '@_type': 'update_annotation_anchors', '@_annotation_id': c.annotationId,
+          'mm:anchor': anchorsToMM(c.patch.anchors),
+        })
+      } else if (c.patch.features !== undefined) {
+        // Feature patches carry symbolic edits (epistemic status, cell
+        // source/term/name, acknowledger). An undefined value is a CLEAR
+        // (store.updateAnnotation deletes it) — encoded as cleared="true",
+        // which featureElems would otherwise silently drop.
+        const featureEls: Record<string, unknown>[] = featureElems(c.patch.features)
+        for (const [name, value] of Object.entries(c.patch.features)) {
+          if (value === undefined) featureEls.push({ '@_name': name, '@_cleared': 'true' })
+        }
+        suggestionElems.push({
+          ...base, '@_type': 'update_annotation_features', '@_annotation_id': c.annotationId,
+          'mm:feature': featureEls,
+        })
       }
 
     } else if (c.type === 'annotation:delete') {
       suggestionElems.push({ ...base, '@_type': 'delete_annotation', '@_annotation_id': c.annotationId })
+
+    } else if (c.type === 'relation:add') {
+      suggestionElems.push({
+        ...base, '@_type': 'add_relation',
+        'mm:rel': {
+          '@_id': c.relation.id, '@_rel_type': c.relation.type,
+          '@_source': c.relation.source, '@_target': c.relation.target,
+        },
+      })
+
+    } else if (c.type === 'relation:delete') {
+      suggestionElems.push({ ...base, '@_type': 'delete_relation', '@_relation_id': c.relationId })
+
+    } else if (c.type === 'entity:add') {
+      suggestionElems.push({ ...base, '@_type': 'add_entity', 'mm:entity': [entityToMM(c.entity, featureElems)] })
+
+    } else if (c.type === 'entity:update') {
+      // Only the fields the patch names are written; `props`, when patched,
+      // is the entity's complete new props (possibly none).
+      const patch: Record<string, unknown> = {}
+      if (c.patch.name !== undefined) patch['@_name'] = c.patch.name
+      if (c.patch.type !== undefined) patch['@_ent_type'] = c.patch.type
+      if (c.patch.color !== undefined) patch['@_color'] = String(c.patch.color)
+      if (c.patch.trackRef) { patch['@_track_set_id'] = c.patch.trackRef.trackSetId; patch['@_track_id'] = c.patch.trackRef.trackId }
+      if (c.patch.props !== undefined) {
+        patch['@_props'] = 'true'
+        const propElems = featureElems(c.patch.props)
+        if (propElems.length > 0) patch['mm:feature'] = propElems
+      }
+      suggestionElems.push({ ...base, '@_type': 'update_entity', '@_entity_id': c.entityId, ...patch })
+
+    } else if (c.type === 'entity:delete') {
+      suggestionElems.push({ ...base, '@_type': 'delete_entity', '@_entity_id': c.entityId })
 
     } else if (c.type === 'textlet:add') {
       const a = c.annotation
@@ -524,6 +675,8 @@ export function emitMMEAF(
       } else if (markAnchor) {
         tlObj['@_mark_id'] = markAnchor.markId
       }
+      const otherAnchors = anchorsToMM(a.anchors.filter(anchor => anchor.type !== 'mark' && anchor.type !== 'word-range'))
+      if (otherAnchors.length > 0) tlObj['mm:anchor'] = otherAnchors
       const featElems = featureElems(a.features)
       if (featElems.length > 0) tlObj['mm:feature'] = featElems
       suggestionElems.push({ ...base, '@_type': 'add_textlet', 'mm:textlet_ann': tlObj })
@@ -567,14 +720,7 @@ export function emitMMEAF(
         const pa = c.pendingAnnotation
         const paObj: Record<string, unknown> = { '@_id': pa.id, '@_ann_type': pa.type }
         if (pa.anchors.length > 0) {
-          paObj['mm:anchor'] = pa.anchors.flatMap((a): Record<string, string>[] => {
-            if (a.type === 'utterance')  return [{ '@_type': 'utterance',  '@_utt_id':       a.uttId }]
-            if (a.type === 'token')      return [{ '@_type': 'token',      '@_token_id':     a.tokenId }]
-            if (a.type === 'time')       return [{ '@_type': 'time',       '@_start_ms': String(Math.round(a.start * 1000)), '@_end_ms': String(Math.round(a.end * 1000)) }]
-            if (a.type === 'mark')       return [{ '@_type': 'mark',       '@_mark_id':      a.markId }]
-            if (a.type === 'word-range') return [{ '@_type': 'word_range', '@_from_word_id': a.fromWordId, '@_to_word_id': a.toWordId }]
-            return []
-          })
+          paObj['mm:anchor'] = anchorsToMM(pa.anchors)
         }
         const paFeatureElems = featureElems(pa.features)
         if (paFeatureElems.length > 0) paObj['mm:feature'] = paFeatureElems
@@ -641,7 +787,7 @@ export function emitMMEAF(
   // mm:textlets
 
   type TC = { value: string; vocabEntryId?: string; vocabId?: string }
-  const textlets = store.allAnnotations().filter(a => a.anchors.some(x => x.type === 'mark'))
+  const textlets = store.allAnnotations().filter(inTextlets)
   if (textlets.length > 0) {
     const textletElems: Record<string, unknown>[] = []
     for (const ann of textlets) {
@@ -675,6 +821,8 @@ export function emitMMEAF(
 
       const tlFeatureElems = featureElems(ann.features, new Set(['notes', 'codes']))
       if (tlFeatureElems.length > 0) textletObj['mm:feature'] = tlFeatureElems
+      const otherAnchors = anchorsToMM(ann.anchors.filter(anchor => anchor.type !== 'mark'))
+      if (otherAnchors.length > 0) textletObj['mm:anchor'] = otherAnchors
 
       textletElems.push(textletObj)
     }
@@ -683,32 +831,142 @@ export function emitMMEAF(
 
   // mm:annotations
   // Everything not covered elsewhere: tier annotations live in the EAF layer,
-  // mark-anchored annotations in mm:textlets. The rest — pattern slot annotations
-  // (feature-only refs like utteranceId/tokenId/patternId) and utterance/token/
-  // time/word-range-anchored annotations — are preserved here, with anchors
-  // emitted as mm:anchor children so any number of annotations can reference
-  // the same utterance or token.
+  // textlets in mm:textlets. The rest — whatever a plugin or the app keeps
+  // as annotations, of any type and anchored to anything — is here, each
+  // with its anchors as mm:anchor children and its features as mm:feature.
+  // They are written grouped by type (in document order within a type), so
+  // one kind of thing reads as one run in the file.
 
   const storeOnlyAnnotations = store.allAnnotations().filter(a =>
-    !a.features['tierId'] &&
-    !a.anchors.some(x => x.type === 'mark')
-  )
+    (!a.features['tierId'] || eafUnrepresentable.has(a.id)) && !inTextlets(a)
+  ).sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
   if (storeOnlyAnnotations.length > 0) {
     mumoData['mm:annotations'] = {
       'mm:annotation': storeOnlyAnnotations.map(ann => {
         const annObj: Record<string, unknown> = { '@_id': ann.id, '@_type': ann.type }
-        const anchorElems = ann.anchors.flatMap((a): Record<string, string>[] => {
-          if (a.type === 'utterance')  return [{ '@_type': 'utterance',  '@_utt_id':       a.uttId }]
-          if (a.type === 'token')      return [{ '@_type': 'token',      '@_token_id':     a.tokenId }]
-          if (a.type === 'time')       return [{ '@_type': 'time',       '@_start_ms': String(Math.round(a.start * 1000)), '@_end_ms': String(Math.round(a.end * 1000)) }]
-          if (a.type === 'word-range') return [{ '@_type': 'word_range', '@_from_word_id': a.fromWordId, '@_to_word_id': a.toWordId }]
-          return []
-        })
+        // A tier annotation kept here names its tier the way the EAF layer
+        // does — tier ids are not stable across a reload, tier names are.
+        const tier = eafUnrepresentable.has(ann.id) ? store.getTier(ann.features['tierId'] as string) : undefined
+        if (tier) annObj['@_tier'] = tier.name || tier.id
+        const anchorElems = anchorsToMM(ann.anchors)
         if (anchorElems.length > 0) annObj['mm:anchor'] = anchorElems
-        const annFeatureElems = featureElems(ann.features)
+        const annFeatureElems = featureElems(ann.features, tier ? new Set(['tierId']) : undefined)
         if (annFeatureElems.length > 0) annObj['mm:feature'] = annFeatureElems
         return annObj
       }),
+    }
+  }
+
+  // mm:ann_features — the feature-overflow table for annotations whose
+  // structure lives in a NATIVE EAF tier (events, state-assertions, anything
+  // made with the normal timeline tools). EAF's ALIGNABLE_ANNOTATION/
+  // REF_ANNOTATION carries only a value string, with no slot for mumo's
+  // feature bag — so those features overflow here, keyed by annotation id,
+  // and merge back on load. The ONLY annotation kind needing this: textlets,
+  // pattern-slot annotations, suggestions, and storeOnlyAnnotations above all
+  // carry their own features inline in their own mm: container. A plural
+  // `mm:ann_features` wraps the per-annotation `mm:ann_feature` items, same
+  // shape as mm:relations > mm:relation. `tierId` is skipped — MMEAF already
+  // carries it structurally (the EAF TIER the annotation lives on) — and so
+  // is `eafAnnotationId`, which only restates the EAF annotation's own id
+  // (the reader sets it again from there).
+  {
+    const annFeatureElems = store.allAnnotations()
+      .filter(a => a.features['tierId'] && !eafUnrepresentable.has(a.id))
+      .map(ann => ({
+        id: ann.id,
+        feats: featureElems(ann.features, new Set(['tierId', 'eafAnnotationId'])),
+        // Anchors native EAF can't hold (its TIME_SLOTs carry the time anchor).
+        anchors: anchorsToMM(ann.anchors.filter(anchor => anchor.type === 'artifact' || anchor.type === 'video-region' || anchor.type === 'track-segment')),
+      }))
+      .filter(x => x.feats.length > 0 || x.anchors.length > 0)
+    if (annFeatureElems.length > 0) {
+      mumoData['mm:ann_features'] = {
+        'mm:ann_feature': annFeatureElems.map(x => ({
+          '@_ann_id': x.id,
+          ...(x.feats.length > 0 ? { 'mm:feature': x.feats } : {}),
+          ...(x.anchors.length > 0 ? { 'mm:anchor': x.anchors } : {}),
+        })),
+      }
+    }
+  }
+
+  // Source-material metadata. Embedded bytes are carried by the surrounding
+  // .mumo archive; MMEAF keeps only stable ids and location metadata.
+  {
+    const artifacts = store.allArtifacts()
+    if (artifacts.length > 0) {
+      mumoData['mm:artifacts'] = {
+        'mm:artifact': artifacts.map(artifact => ({
+          '@_id': artifact.id,
+          '@_name': artifact.name,
+          '@_mime_type': artifact.mimeType,
+          '@_source_type': artifact.source.type,
+          ...(artifact.source.type === 'linked' ? {
+            '@_uri': artifact.source.uri,
+            ...(artifact.source.hash ? { '@_hash': artifact.source.hash } : {}),
+          } : {}),
+        })),
+      }
+    }
+  }
+
+  // mm:entities / mm:relations — the document's symbol table and the graph
+  // connecting it to annotations (mentions, arg:<name> event arguments).
+  // Not transcript-shaped (an entity means something independent of any
+  // annotation referencing it; a relation is the edge, not a property of
+  // either endpoint) but living inside the .mmeaf anyway, not a separate
+  // sidecar: a mention's span was already self-contained here (a textlet);
+  // without its entity and relation alongside it, the span resolved to
+  // nothing on its own. `props` reuses the same feature encoding as
+  // everything else.
+  {
+    const entities = store.allEntities()
+    if (entities.length > 0) {
+      mumoData['mm:entities'] = {
+        'mm:entity': entities.map(e => entityToMM(e, featureElems)),
+      }
+    }
+    const relations = store.allRelations()
+    if (relations.length > 0) {
+      // @_source_name / @_target_name: a DERIVED, human-readable label for
+      // each endpoint, written here for anyone reading the saved .mumo (so a
+      // relation reads `mentions("the seven" → button-7)`, not two opaque
+      // ids). It is write-only — the parser ignores it and the live model
+      // always re-resolves names from source/target, so these can never go
+      // stale in memory (renaming an entity still re-resolves everywhere).
+      // Entity endpoints resolve to the entity name; annotation endpoints to
+      // the transcript text under their mark (falling back to the annotation
+      // type when there's no grounded text).
+      const entityNameById = new Map(store.allEntities().map(e => [e.id, e.name]))
+      const markText = buildMarkTextIndex(doc)
+      const endpointName = (id: string): string => {
+        const entityName = entityNameById.get(id)
+        if (entityName !== undefined) return entityName
+        const ann = store.getAnnotation(id)
+        if (!ann) return ''
+        const mark = markAnchorOf(ann.anchors)
+        const grounded = mark ? markText.get(mark.markId) : undefined
+        return grounded && grounded.length > 0 ? grounded : ann.type
+      }
+      mumoData['mm:relations'] = {
+        'mm:relation': relations.map(r => {
+          const obj: Record<string, unknown> = { '@_id': r.id, '@_type': r.type, '@_source': r.source, '@_target': r.target }
+          const sn = endpointName(r.source); if (sn) obj['@_source_name'] = sn
+          const tn = endpointName(r.target); if (tn) obj['@_target_name'] = tn
+          return obj
+        }),
+      }
+    }
+  }
+
+  // mm:plugin_data — each plugin's own document data (its settings, the
+  // definitions it keeps), one JSON blob per plugin id. Opaque here: only
+  // the plugin knows what is in it.
+  const pluginData = Object.entries(store.allPluginData()).filter(([, blob]) => blob !== undefined && blob !== null)
+  if (pluginData.length > 0) {
+    mumoData['mm:plugin_data'] = {
+      'mm:plugin': pluginData.map(([pluginId, blob]) => ({ '@_id': pluginId, '#text': cdata.hold(JSON.stringify(blob)) })),
     }
   }
 
@@ -790,7 +1048,7 @@ export function emitMMEAF(
 
   // mm:tier_extensions
 
-  const tiersWithExt = store.allTiers().filter(t => t.trackRef || t.isUttTier)
+  const tiersWithExt = store.allTiers().filter(t => t.trackRef || t.isUttTier || t.videoKey)
   if (tiersWithExt.length > 0) {
     mumoData['mm:tier_extensions'] = {
       'mm:tier_ext': tiersWithExt.map(tier => {
@@ -800,8 +1058,32 @@ export function emitMMEAF(
           extObj['@_track_id']     = tier.trackRef.trackId
         }
         if (tier.isUttTier) extObj['@_is_utt_tier'] = 'true'
+        if (tier.videoKey) extObj['@_video_key'] = tier.videoKey
         return extObj
       }),
+    }
+  }
+
+  // mm:vocab_meta — extras not expressible in EAF CV: per entry (abbrev
+  // glyphs, pictures), keyed by CVE_ID, which already round-trips via
+  // CV_ENTRY_ML; and per vocabulary (how its values are drawn over the
+  // transcript), keyed by CV_ID.
+  {
+    const cveElems: Record<string, unknown>[] = []
+    const cvElems: Record<string, unknown>[] = []
+    for (const vocab of store.allVocabularies()) {
+      if (vocab.display) cvElems.push({ '@_id': vocab.id, '@_placement': vocab.display.placement, '@_marking': vocab.display.marking })
+      for (const entry of vocab.entries) {
+        if (entry.abbrev || entry.symbol) cveElems.push({
+          '@_id': entry.id,
+          ...(entry.abbrev ? { '@_abbrev': entry.abbrev } : {}),
+          ...(entry.symbol ? { '@_symbol': entry.symbol } : {}),
+        })
+      }
+    }
+    if (cveElems.length > 0 || cvElems.length > 0) mumoData['mm:vocab_meta'] = {
+      ...(cveElems.length > 0 ? { 'mm:cve': cveElems } : {}),
+      ...(cvElems.length > 0 ? { 'mm:cv': cvElems } : {}),
     }
   }
 
@@ -809,10 +1091,16 @@ export function emitMMEAF(
 
   docObj.ANNOTATION_DOCUMENT['mm:mumo_data'] = mumoData
 
-  return eafXmlBuilder.build(docObj)
+  return cdata.fill(eafXmlBuilder.build(docObj))
 }
 
 export function emitMMETF(store: AnnotationStore, opts: Omit<EmitMMEAFOptions, 'isTemplate'> = {}): string {
   const emptyDoc: PMNodeJSON = { type: 'doc', content: [] }
   return emitMMEAF(emptyDoc, store, { ...opts, isTemplate: true })
+}
+
+/** Text of an utterance as saved (pending suggested insertions excluded). */
+function untimedText(node: PMNodeJSON): string {
+  if (node.text !== undefined) return node.marks?.some(m => m.type === 'suggestion_insert') ? '' : node.text
+  return (node.content ?? []).map(untimedText).join('')
 }

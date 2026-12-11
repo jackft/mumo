@@ -16,8 +16,8 @@ module.exports = {
   },
   files: [
     'out/**/*',
-    '!out/renderer/*.mp4',
-    '!out/renderer/*.eaf',
+    '!out/renderer/**/*.mp4',
+    '!out/renderer/**/*.eaf',
   ],
   extraResources: [
     { from: 'resources/icons/256x256.png', to: 'icon.png' },

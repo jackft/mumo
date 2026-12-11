@@ -143,6 +143,29 @@ class TrackDataBuffer {
     this.data.set(values, this.frameToOffset(frame))
   }
 
+  /** Raw stride-length slice for a frame (for copying into another buffer), or null if missing/out of bounds. */
+  getRawFrame(frame: number): Float32Array | null {
+    if (!this.hasDetection(frame)) return null
+    const off = this.frameToOffset(frame)
+    return this.data.subarray(off, off + this.stride)
+  }
+
+  /** Erase a single frame's detection (sets the NaN sentinel). */
+  clearDetection(frame: number): void {
+    if (!this.inBounds(frame)) return
+    this.data[this.frameToOffset(frame)] = NaN
+  }
+
+  /** Tight [lo, hi] over frames that still have a detection, or null if the buffer is now empty. */
+  remainingExtent(): { lo: number; hi: number } | null {
+    let lo = Infinity, hi = -Infinity
+    const hi0 = this.track.frameStart + this.track.frameCount - 1
+    for (let f = this.track.frameStart; f <= hi0; f++) {
+      if (this.hasDetection(f)) { if (f < lo) lo = f; if (f > hi) hi = f }
+    }
+    return lo <= hi ? { lo, hi } : null
+  }
+
   /**
    * Returns trajectory anchor positions over [frameStart, frameEnd] (inclusive).
    * For bbox: center. For point: the point. For keypoint: trajectoryKeypoint (or ids[0]).
@@ -260,6 +283,68 @@ export class TrackSetStore extends TypedEmitter<TrackStoreEvents> {
     return t
   }
 
+  /**
+   * Remove a single track from its TrackSet and free its detection buffer.
+   *
+   * NOT undo-safe by itself: detection buffers live outside Yjs (see the
+   * Float32Array comment above), so a `Y.UndoManager` scoped to
+   * `getYTypes()` will restore the track's metadata on undo but NOT its
+   * buffer — the resurrected track exists with every frame reading as "no
+   * detection". Callers that need undo here must snapshot `getBuffer()`
+   * themselves before calling this and restore it with `loadBuffer()` after
+   * an undo (the pattern: explicit before/after snapshots around every mutation, rather
+   * than relying on Y.UndoManager for buffer-affecting ops).
+   */
+  removeTrack(trackSetId: ID, trackId: ID): void {
+    const ts = this.yTrackSets.get(trackSetId)
+    if (!ts || !ts.tracks.some(t => t.id === trackId)) return
+    this._buffers.delete(this._key(trackSetId, trackId))
+    this.ydoc.transact(() => {
+      this.yTrackSets.set(trackSetId, { ...ts, tracks: ts.tracks.filter(t => t.id !== trackId) })
+    }, USER_ORIGIN)
+  }
+
+  /**
+   * Reallocate a track's detection buffer to a new [frameStart, frameStart+frameCount-1]
+   * range, preserving any detections that fall within both the old and new range.
+   * Used to grow a track as frames are merged in, or shrink it as they're moved out.
+   *
+   * Same undo caveat as removeTrack(): the new buffer replaces the old one
+   * outright, so undoing the Yjs metadata change does not bring the old
+   * buffer back — snapshot it first if the caller needs real undo.
+   */
+  resizeTrack(trackSetId: ID, trackId: ID, frameStart: number, frameCount: number): void {
+    const ts = this.yTrackSets.get(trackSetId)
+    const idx = ts?.tracks.findIndex(t => t.id === trackId) ?? -1
+    if (!ts || idx === -1) return
+    const oldTrack = ts.tracks[idx]!
+    const newTrack: Track = { ...oldTrack, frameStart, frameCount }
+    const oldBuf = this._buffers.get(this._key(trackSetId, trackId))
+    const newBuf = new TrackDataBuffer(newTrack)
+    if (oldBuf) {
+      const lo = Math.max(oldTrack.frameStart, frameStart)
+      const hi = Math.min(oldTrack.frameStart + oldTrack.frameCount - 1, frameStart + frameCount - 1)
+      for (let f = lo; f <= hi; f++) {
+        const raw = oldBuf.getRawFrame(f)
+        if (raw) newBuf.setDetection(f, raw)
+      }
+    }
+    this._buffers.set(this._key(trackSetId, trackId), newBuf)
+    const tracks = [...ts.tracks]
+    tracks[idx] = newTrack
+    this.ydoc.transact(() => { this.yTrackSets.set(trackSetId, { ...ts, tracks }) }, USER_ORIGIN)
+  }
+
+  /** Patch a track's metadata (e.g. rename). Does not touch its detection buffer. */
+  updateTrack(trackSetId: ID, trackId: ID, patch: Partial<Pick<Track, 'name'>>): void {
+    const ts = this.yTrackSets.get(trackSetId)
+    const idx = ts?.tracks.findIndex(t => t.id === trackId) ?? -1
+    if (!ts || idx === -1) return
+    const tracks = [...ts.tracks]
+    tracks[idx] = { ...tracks[idx]!, ...patch }
+    this.ydoc.transact(() => { this.yTrackSets.set(trackSetId, { ...ts, tracks }) }, USER_ORIGIN)
+  }
+
   removeTrackSet(id: ID): void {
     const ts = this.yTrackSets.get(id)
     if (!ts) return
@@ -299,6 +384,21 @@ export class TrackSetStore extends TypedEmitter<TrackStoreEvents> {
   /** Write a single frame's detection. values must match the track's stride length. */
   setDetection(trackSetId: ID, trackId: ID, frame: number, values: ArrayLike<number>): void {
     this._buffers.get(this._key(trackSetId, trackId))?.setDetection(frame, values)
+  }
+
+  /** Erase a single frame's detection. */
+  clearDetection(trackSetId: ID, trackId: ID, frame: number): void {
+    this._buffers.get(this._key(trackSetId, trackId))?.clearDetection(frame)
+  }
+
+  /** Raw stride-length values for a frame (for copying into another track's buffer). */
+  getRawFrame(trackSetId: ID, trackId: ID, frame: number): Float32Array | null {
+    return this._buffers.get(this._key(trackSetId, trackId))?.getRawFrame(frame) ?? null
+  }
+
+  /** Tight [lo, hi] over the track's remaining detections, or null if it has none left. */
+  remainingExtent(trackSetId: ID, trackId: ID): { lo: number; hi: number } | null {
+    return this._buffers.get(this._key(trackSetId, trackId))?.remainingExtent() ?? null
   }
 
   /**

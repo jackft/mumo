@@ -5,7 +5,7 @@
   // CSP-safe shader codegen (no new Function()) — required under the electron renderer CSP
   import 'pixi.js/unsafe-eval'
   import { TimeIntervalTree, TimeKeeper } from '@mumo/core'
-  import type { Lane, BarItem, CommitEntry, SignalChannel, SpectrogramTile, TickMark, ArcItem, MotionCurve } from './types.js'
+  import type { Lane, BarItem, CommitEntry, SignalChannel, SpectrogramTile, TickMark, ArcItem } from './types.js'
   import { SPEC_DB_FLOOR, SPEC_DB_RANGE } from './types.js'
   import type { SnapPlugin, SnapCtx, SnapMode } from './plugin.js'
   import { defaultSnapPlugins } from './snapPlugins.js'
@@ -27,7 +27,11 @@
     onBarContextMenu?: (barId: string, timeAtClick: number, clientX: number, clientY: number) => void
     onBarCtrlClick?: (barId: string, timeAtClick: number) => void
     onSelection?: (start: number, end: number, laneId: string | null) => void
-    onSelectionChange?: (sel: { start: number; end: number } | null) => void
+    onSelectionChange?: (sel: { start: number; end: number; laneId: string | null } | null) => void
+    /** Fired when Delete/Backspace is pressed with a non-empty keyframe-tick selection, or "Delete" is chosen from onTickContextMenu's menu. The host owns what deleting a tick actually means (e.g. removing an orientation keyframe) — this just reports which ticks were selected. */
+    onDeleteTicks?: (ticks: TickMark[]) => void
+    /** Fired on right-click of a keyframe-kind tick — selects it first if it wasn't already part of the current selection, then reports the full (possibly multi-tick) selection so the host can render its own context menu (same pattern as onBarContextMenu/onLaneContextMenu: this component never renders menu chrome itself). */
+    onTickContextMenu?: (ticks: TickMark[], clientX: number, clientY: number) => void
     onLaneClick?: (laneId: string) => void
     onLaneContextMenu?: (laneId: string, clientX: number, clientY: number) => void
     onBarDblClick?: (barId: string, clientX: number, clientY: number) => void
@@ -37,7 +41,7 @@
     lanePanelWidth?: number
     onRenameLane?: (laneId: string, newLabel: string) => void
     contentHeight?: number
-    onContentHeight?: (h: number) => void
+    onContentHeight?: ((h: number) => void) | undefined
     mediaContent?: Snippet
     onFps?: (fps: number) => void
     onViewChange?: (pxPerSec: number) => void
@@ -57,6 +61,8 @@
     onBarCtrlClick,
     onSelection,
     onSelectionChange,
+    onDeleteTicks,
+    onTickContextMenu,
     onLaneClick,
     onLaneContextMenu,
     onBarDblClick,
@@ -102,10 +108,10 @@
   let loopGfx: PIXI.Graphics
   let cursorGfx: PIXI.Graphics
   let peerGfx: PIXI.Graphics
+  let stagedGfx: PIXI.Graphics
   let signalGfx: PIXI.Graphics
   let pitchGfx:  PIXI.Graphics   // pitch overlay — above the spectrogram sprites (signalContainer)
   let tickGfx:   PIXI.Graphics
-  let motionGfx: PIXI.Graphics
   let signalContainer: PIXI.Container
   let hzGfx: PIXI.Graphics
   let hzLabelContainer: PIXI.Container
@@ -123,9 +129,9 @@
 
   // Per-bar sprite objects — one entry per bar, updated in place
   interface BarObj { fill: PIXI.Sprite; label: PIXI.Text | null; bar: BarItem }
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const barObjs    = new Map<string, BarObj>()
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const barChildren = new Map<string, string[]>()   // parentNodeId → [child bar ids]
   const barTree    = new TimeIntervalTree<string>()  // bar.start/end (seconds) → bar.id
   const _freeLabelPool:     PIXI.Text[] = []
@@ -144,27 +150,27 @@
   let   _tierIdx    = 0
 
   // URL-loaded textures (imageUrl fallback)
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const loadedTextures = new Map<string, PIXI.Texture>()
 
   // Spectrogram tile storage (fed via addSpectrogramTile / setSpectrogramOverview)
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const _spectrogramTiles     = new Map<string, SpectrogramTile[]>()
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const _spectrogramOverviews = new Map<string, SpectrogramTile>()
 
   // GPU texture caches keyed by tile object identity.
   // Entries carry the RGBA buffer (must stay alive while PIXI texture exists)
   // and the lutKey used to build them; stale entries are evicted on LUT change.
   interface TexEntry { tex: PIXI.Texture; rgba?: Uint8ClampedArray; lutKey: string }
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const _tileTexCache     = new Map<SpectrogramTile, TexEntry>()
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const _overviewTexCache = new Map<SpectrogramTile, TexEntry>()
 
   // Per-channel adaptive LUT state
   interface ChannelLut { lut: Uint32Array; key: string }
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+   
   const _channelLuts = new Map<string, ChannelLut>()
 
   // Inverted greyscale: quiet → white (255), loud → black (0)
@@ -238,6 +244,12 @@
   let _signals    = $state<SignalChannel[]>([])  // $state: drives HTML signal rows
   let _selectedId: string | null = null
   let _peerBarSelections: { nodeId: string; color: string }[] = []
+  /** Bars inside the CURRENT, not-yet-committed selection-drag that would
+   *  become provenance evidence (supported-by/challenged-by/
+   *  acknowledging-actions) if Enter is pressed right now — a live preview,
+   *  cleared the moment the selection changes or commits. See
+   *  setStagedNodeIds. */
+  let _stagedNodeIds: ReadonlySet<string> = new Set()
   let _showWords  = $state(true)                 // $state: drives HTML panel row filter
   let _snapEnabled          = false
   let _snapMode: SnapMode   = 'all'
@@ -250,10 +262,6 @@
   let _loopRegion: { start: number; end: number } | null = null
   let _mediaDuration: number | undefined
   let _ticks: TickMark[] = []
-  let _motionCurves: MotionCurve[] = []
-
-  interface _MotionStats { dxAbs: number; dyAbs: number; velMax: number }
-  const _motionStats = new WeakMap<MotionCurve, _MotionStats>()
 
   // Per-pair height overrides keyed by channel group (e.g. "ch0", "ch1")
   let pairHeights = $state<Record<string, number>>({})
@@ -267,14 +275,53 @@
 
   function sigH(ch: SignalChannel): number { return pairHeights[chGroup(ch.id)] ?? ch.height ?? SIGNAL_H }
 
-  function signalGroups(): { key: string; channels: SignalChannel[] }[] {
+  function groupChannels(chs: SignalChannel[]): { key: string; channels: SignalChannel[] }[] {
     const map = new SvelteMap<string, SignalChannel[]>()
-    for (const ch of audioChannels()) {  // audioChannels() reads _signals
+    for (const ch of chs) {
       const k = chGroup(ch.id)
       if (!map.has(k)) map.set(k, [])
       map.get(k)!.push(ch)
     }
     return [...map.entries()].map(([key, channels]) => ({ key, channels }))
+  }
+  function signalGroups(): { key: string; channels: SignalChannel[] }[] { return groupChannels(audioChannels()) }
+  // 'series' channels (e.g. velocity rows) render in their
+  // own zone below the lanes (see "Zone helpers" above) but previously had
+  // no side-panel label support at all — signalGroups() only ever read
+  // audioChannels(). Not a deliberate pitch-contour-specific design choice,
+  // just unbuilt: 'series' had no real consumer until now.
+  function seriesGroups(): { key: string; channels: SignalChannel[] }[] { return groupChannels(seriesChannels()) }
+
+  /** Follow a drag that starts on a resize handle until the button is
+   *  released. Nothing on the page gets selected meanwhile: the press does
+   *  not start a text selection, and the page is unselectable for the drag. */
+  function _trackHandleDrag(e: PointerEvent, onMove: (ev: PointerEvent) => void): void {
+    const el = e.currentTarget as HTMLElement
+    e.preventDefault()
+    el.setPointerCapture(e.pointerId)
+    const root = document.documentElement
+    const userSelect = root.style.userSelect
+    root.style.userSelect = 'none'
+    function end() {
+      root.style.userSelect = userSelect
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', end)
+      el.removeEventListener('pointercancel', end)
+    }
+    el.addEventListener('pointermove', onMove)
+    el.addEventListener('pointerup', end)
+    el.addEventListener('pointercancel', end)
+  }
+
+  function startSignalPairResize(e: PointerEvent, key: string, channels: SignalChannel[]): void {
+    const startY  = e.clientY
+    const count   = channels.length
+    const startH  = pairHeights[key] ?? channels[0]?.height ?? SIGNAL_H
+    function onMove(ev: PointerEvent) {
+      pairHeights = { ...pairHeights, [key]: Math.max(12, startH - (ev.clientY - startY) / count) }
+      if (app) scheduleResize()
+    }
+    _trackHandleDrag(e, onMove)
   }
 
 
@@ -352,6 +399,16 @@
   let selection: { start: number; end: number } | null = null
   let selectionLaneId: string | null = null
 
+  // Keyframe-tick selection — a parallel, lane-scoped concept to the generic
+  // time-range `selection` above (which is for annotation-creation and
+  // commits via Enter). Plain Set, not $state — this file re-renders
+  // interaction state imperatively via render() calls, same as `selection`.
+  let _selectedTickIds = new Set<string>()
+  // Visual-only: the in-progress drag's current [lo,hi] + lane, for drawing
+  // the sweep rectangle. Cleared on pointerup even though the selection
+  // itself persists — see renderSelectionLayer.
+  let _tickRangeDrag: { laneId: string; lo: number; hi: number } | null = null
+
   // Drag state
 
   type DragState =
@@ -359,6 +416,7 @@
     | { kind: 'seek' }
     | { kind: 'summarySeek' }
     | { kind: 'selection'; startTime: number; laneId: string | null }
+    | { kind: 'tickRangeSelect'; laneId: string; anchorTime: number }
     | { kind: 'moveBar';    nodeId: string; origStart: number; origEnd: number; startX: number; minStart: number; maxEnd: number; grabOffset: number }
     | { kind: 'resizeLeft'; nodeId: string; origStart: number; origEnd: number; startX: number; minStart: number; maxStart?: number; siblingId?: string; siblingOrigEnd?: number }
     | { kind: 'resizeRight'; nodeId: string; origStart: number; origEnd: number; startX: number; maxEnd: number; minEnd?: number; siblingId?: string; siblingOrigStart?: number }
@@ -385,6 +443,18 @@
   const BAR_INSET       = 2
   const WORD_INSET      = 1
   const EDGE_ZONE       = 6
+  // A bar with no duration (an instantaneous event) is drawn as a marker:
+  // a stem at its time, a flag on top, and its label to the right.
+  const POINT_W         = 3
+  const POINT_HIT       = 5   // px either side of the stem that count as a hit
+  const POINT_FLAG      = 4
+  const POINT_LABEL_GAP = 6
+  // A selected marker shows a grip either side; dragging one gives the event
+  // a duration (it becomes an ordinary bar).
+  const POINT_GRIP_AT    = 9   // px from the stem to a grip's centre
+  const POINT_GRIP_REACH = 15  // px either side that count as a hit when selected
+  const POINT_MOVE_ZONE  = 3   // px either side of the stem that still move it
+  const POINT_COLLAPSE_PX = 5  // an edge dragged this close to the other makes an instant
   const SIGNAL_H        = 50   // default signal channel height
   const SUMMARY_H       = 22   // overview strip (bars + viewport indicator)
   const PAIR_HANDLE_H   = 3    // px height of the per-group resize handle
@@ -508,14 +578,10 @@
   }
 
   function startPanelResize(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
     const startX = e.clientX
     const startW = panelWidth
     function onMove(ev: PointerEvent) { panelWidth = Math.max(60, Math.min(400, startW + ev.clientX - startX)) }
-    function onUp() { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp) }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
+    _trackHandleDrag(e, onMove)
   }
 
   function handlePanelDragStart(e: DragEvent, laneId: string) {
@@ -741,12 +807,14 @@
 
   // Drag bounds
 
+  /** The least a time-subdivision piece may be left with when a neighbour's edge is dragged into it, in seconds. */
+  const MIN_SUBDIVISION = 0.001
+
   function dragBoundsFor(bar: BarItem): { minStart: number; maxEnd: number; maxStart?: number; minEnd?: number } {
-    // included_in annotation bars: sibling overlap is allowed — only parent bounds constrain.
-    // included_in token bars: no overlap allowed, same as other constraint modes.
+    // Bars in a lane never overlap: a bar moves between its neighbours.
     let minStart = 0
     let maxEnd = Infinity
-    if (bar.constraint !== 'included_in' || bar.type === 'token') {
+    {
       const laneBars = _bars
         .filter(b => {
           if (b.laneId !== bar.laneId || b.id === bar.id) return false
@@ -788,10 +856,12 @@
     for (const cid of childIds) {
       const childObj = barObjs.get(cid)
       if (!childObj || childObj.bar.constraint !== 'time_subdivision') continue
+      // A parent's children span every dependent lane; siblings share this one.
+      if (childObj.bar.laneId !== bar.laneId) continue
       all.push(childObj.bar)
     }
-    // Sort by listIndex (document/list order) when available, fall back to start time
-    if (all.some(b => b.listIndex !== undefined)) {
+    // Tokens: text order (untimed ones have only a slot). Annotations: time order.
+    if (bar.type === 'token' && all.some(b => b.listIndex !== undefined)) {
       all.sort((a, b) => (a.listIndex ?? Infinity) - (b.listIndex ?? Infinity))
     } else {
       all.sort((a, b) => a.start - b.start)
@@ -804,6 +874,19 @@
   }
 
   // Bar position during drag
+
+  /** Whether a bar that follows the drag was scaled by it — rather than
+   *  being the bar dragged (or its neighbour across the boundary), or an
+   *  included-in bar clipped to one of those. What a scaled bar includes
+   *  scales with it; nothing in it is clipped. */
+  function _scaledByDrag(bar: BarItem): boolean {
+    const d = drag
+    if (d.kind !== 'resizeLeft' && d.kind !== 'resizeRight') return false
+    if (bar.nodeId === d.nodeId || bar.nodeId === d.siblingId) return false
+    if (bar.constraint !== 'included_in') return true
+    const parent = bar.parentNodeId ? barObjs.get(bar.parentNodeId)?.bar : undefined
+    return !!parent && _scaledByDrag(parent)
+  }
 
   function getBarTimes(bar: BarItem): { start: number; end: number } {
     const d = drag  // snapshot so TypeScript retains narrowing across function calls
@@ -828,7 +911,7 @@
           const parentNew  = getBarTimes(parentObj.bar)  // recursive — reads drag state, no mutation
           if (parentNew.start !== parentOrig.start || parentNew.end !== parentOrig.end) {
             const dt = parentNew.start - parentOrig.start
-            if (bar.constraint === 'included_in') {
+            if (bar.constraint === 'included_in' && !_scaledByDrag(parentObj.bar)) {
               if (d.kind === 'moveBar') {
                 return { start: bar.start + dt, end: bar.end + dt }
               }
@@ -884,7 +967,12 @@
       s = Math.max(d.minStart, Math.min(d.maxEnd - dur, Math.max(0, s)))
       return { start: s, end: s + dur }
     }
+    // Dragging one edge onto the other collapses the bar to an instant
+    // (a marker) — the way back from a stretched marker.
+    const collapsible = bar.type === 'annotation' && _pointResizable(bar) && !barChildren.has(bar.nodeId)
+    const collapseT = POINT_COLLAPSE_PX / pxPerSec
     if (d.kind === 'resizeLeft') {
+      if (collapsible && dt > 0 && d.origStart + dt >= d.origEnd - collapseT) return { start: d.origEnd, end: d.origEnd }
       let s = d.origStart + dt
       s = Math.max(d.minStart, Math.max(0, s))
       s = Math.min(d.origEnd - 1 / pxPerSec, s)
@@ -893,6 +981,7 @@
       if (d.maxStart !== undefined) s = Math.min(s, d.maxStart)
       return { start: s, end: d.origEnd }
     }
+    if (collapsible && dt < 0 && d.origEnd + dt <= d.origStart + collapseT) return { start: d.origStart, end: d.origStart }
     let e = d.origEnd + dt
     e = Math.min(d.maxEnd, e)
     e = Math.max(d.origStart + 1 / pxPerSec, e)
@@ -1023,6 +1112,8 @@
     hzGfx.clear()
     _hzIdx = 0
     _tierIdx = 0
+    // Displayed frequency window per spectrogram lane — the pitch contour on that lane shares it.
+    const specWindows = new Map<string, { viewMin: number; viewMax: number }>()
 
     // Draw group separator at the top of each signal group (matches panel handle)
     let lastRenderedGroup: string | null = null
@@ -1053,6 +1144,7 @@
         const ceiling = (overview?.maxFreqHz ?? tiles?.find(t => t?.maxFreqHz)?.maxFreqHz ?? ch.maxFreqHz) || 0
         const viewMin = Math.max(0, ch.viewMinHz ?? 0)
         const viewMax = Math.min(ceiling || (ch.viewMaxHz ?? ch.maxFreqHz ?? 0), ch.viewMaxHz ?? ch.maxFreqHz ?? ceiling)
+        if (viewMax > viewMin) specWindows.set(ch.id, { viewMin, viewMax })
         const cropActive = ceiling > 0 && (viewMin > 1 || viewMax < ceiling - 1) && viewMax > viewMin
         const freqCrop: FreqCrop | null = cropActive
           ? { top01: 1 - viewMax / ceiling, bot01: 1 - viewMin / ceiling }
@@ -1211,15 +1303,22 @@
         }
       }
     }
-    // Pitch contour — drawn into pitchGfx (topmost) over whichever lane carries `ch.pitch` (the
-    // waveform channel). Own y-scale (percentile), unvoiced frames lift the pen; viewport-sliced.
+    // Pitch contour — drawn into pitchGfx (topmost) over whichever lane carries `ch.pitch`. On a
+    // spectrogram lane it uses the lane's own Hz window, so the contour sits on F0; on a waveform
+    // lane (fallback when the spectrogram is hidden) it uses its own percentile y-scale + Hz ticks.
+    // Unvoiced frames lift the pen; viewport-sliced.
     for (const ch of _signals) {
       if (!ch.pitch || ch.pitch.samples.length < 2) continue
       const sl = sigLayouts.get(ch.id)
       if (!sl) continue
-      const { samples, yMin, yMax } = ch.pitch
+      const onSpec = ch.kind === 'spectrogram'
+      const win = onSpec ? specWindows.get(ch.id) : undefined
+      if (onSpec && !win) continue  // spectrogram frequency range not known yet
+      const { samples } = ch.pitch
+      const yMin = win ? win.viewMin : ch.pitch.yMin
+      const yMax = win ? win.viewMax : ch.pitch.yMax
       const pRange = yMax - yMin || 1
-      const pvpad = sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
+      const pvpad = onSpec ? 0 : sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
       const tOffset = ch.timeOffset ?? 0
       const tLo = viewStart - tOffset, tHi = viewEnd - tOffset
       let lo = 0, hi = samples.length
@@ -1231,13 +1330,15 @@
         const v = samples[i]![1]
         if (Number.isNaN(v)) { pPen = false; continue }
         const px = xScale.map(st + tOffset)
+        if (onSpec && (v < yMin || v > yMax)) { pPen = false; continue }  // outside the displayed band
         const py = Math.max(sl.y, Math.min(sl.y + sl.specH, sl.y + pvpad + (1 - (v - yMin) / pRange) * pdrawH))
         if (!pPen) { pitchGfx.moveTo(px, py); pPen = true } else pitchGfx.lineTo(px, py)
       }
       pitchGfx.stroke({ width: 1.5, color: palette.pitch, alpha: 0.95 })
 
       // Pitch Hz ticks — right edge, over the pitch's own [yMin, yMax] range (shares the Hz label pool).
-      if (pRange > 0) {
+      // A spectrogram lane already draws its own Hz axis.
+      if (!onSpec && pRange > 0) {
         const interval = pickHzInterval(pdrawH / pRange, pRange)
         const TICK_W = 10
         const firstHz = Math.ceil((yMin + 1) / interval) * interval
@@ -1362,6 +1463,69 @@
     return bar.color ?? lo.color ?? (bar.type === 'annotation' ? ANN_BAR_COLOR : palette.primary)
   }
 
+  function _isPoint(bar: BarItem, start: number, end: number): boolean {
+    return bar.type !== 'token' && !bar.placeholder && end <= start
+  }
+
+  /** Pixels free to the right of a point marker before the next bar in its
+   *  lane, capped at `wanted`. */
+  function _pointLabelRoom(bar: BarItem, start: number, xScale: LinearScale, wanted: number): number {
+    const bx = xScale.map(start)
+    let room = wanted
+    for (const id of barTree.search(start, xScale.invert(bx + wanted))) {
+      if (id === bar.id) continue
+      const other = barObjs.get(id)?.bar
+      if (!other || other.laneId !== bar.laneId || other.type === 'token') continue
+      if (other.start > start || (other.start === start && other.id > bar.id)) {
+        room = Math.min(room, xScale.map(other.start) - bx)
+      }
+    }
+    return room
+  }
+
+  function _applyPointObj(obj: BarObj, bar: BarItem, bx: number, by: number, bh: number, start: number, lo: LaneLayout, xScale: LinearScale, w: number) {
+    const selected = bar.nodeId === _selectedId
+    const stemW = selected ? POINT_W + 2 : POINT_W
+    const lbl = obj.label
+    const inView = bx + POINT_HIT >= 0 && bx - POINT_HIT <= w
+    obj.fill.visible = inView
+    if (!inView) { if (lbl) lbl.visible = false; return }
+    obj.fill.x = bx - stemW / 2; obj.fill.y = by
+    obj.fill.width = stemW; obj.fill.height = bh
+    const sk = bar.suggestionKind
+    obj.fill.tint = sk === 'add' || sk === 'move-new' ? 0x22c55e : sk === 'move-old' || sk === 'delete' ? 0xef4444 : _barColor(bar, lo)
+    obj.fill.alpha = sk ? 0.7 : 0.95
+    if (!lbl) return
+    if (!bar.label) { lbl.visible = false; return }
+    if (lbl.text !== bar.label) lbl.text = bar.label
+    // The label hangs outside the marker, so it shows only when it fits whole
+    // before the next bar — a faded one would still sit on top of it.
+    const gap = selected && _pointResizable(bar) ? POINT_GRIP_REACH : POINT_LABEL_GAP  // clear of the grip
+    const wanted = lbl.width + gap + POINT_LABEL_GAP
+    lbl.visible = _pointLabelRoom(bar, start, xScale, wanted) >= wanted
+    if (!lbl.visible) return
+    lbl.anchor.x = 0
+    lbl.x = bx + gap
+    lbl.y = by + bh / 2
+    lbl.alpha = 1
+  }
+
+  function _pointResizable(bar: BarItem): boolean {
+    return !bar.locked && !bar.suggestionKind && bar.constraint !== 'symbolic_association' && bar.constraint !== 'symbolic_subdivision' && bar.constraint !== 'time_subdivision'
+  }
+
+  /** Flag on top of a marker's stem, plus the two stretch grips when selected. */
+  function _drawPointDecor(bar: BarItem, bx: number, by: number, bh: number, color: number, selected: boolean) {
+    const flag = selected ? POINT_FLAG + 2 : POINT_FLAG
+    barBorderGfx.poly([bx - flag, by, bx + flag, by, bx, by + flag * 1.5]).fill({ color })
+    if (!selected || !_pointResizable(bar)) return
+    const cy = by + bh / 2 + 2
+    for (const dir of [-1, 1]) {
+      const gx = bx + dir * POINT_GRIP_AT
+      barBorderGfx.poly([gx - dir * 2, cy - 4, gx - dir * 2, cy + 4, gx + dir * 3, cy]).fill({ color, alpha: 0.75 })
+    }
+  }
+
   function _applyBarObj(obj: BarObj, bar: BarItem, xScale: LinearScale, layouts: Map<string, LaneLayout>, w: number) {
     const isWord = bar.type === 'token'
     if (isWord && !_showWords) {
@@ -1385,6 +1549,8 @@
     const by = lo.y + inset
     const bh = lo.height - inset * 2
 
+    if (_isPoint(bar, start, end)) { _applyPointObj(obj, bar, bx, by, bh, start, lo, xScale, w); return }
+
     const inView = bx + bw >= 0 && bx <= w
     obj.fill.visible = inView
     if (inView) {
@@ -1407,6 +1573,7 @@
       if (showLabel) {
         const labelText = isWord ? bar.label : (bar.label || (bar.placeholder && bar.nodeId !== _selectedId ? '(no time)' : ''))
         if (lbl.text !== labelText) lbl.text = labelText
+        lbl.anchor.x = 0.5
         lbl.x = bx + bw / 2
         lbl.y = by + bh / 2
         const fadeW = isWord ? bw - 4 : bw - 8
@@ -1443,6 +1610,7 @@
     }
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
   }
 
   /** Add a single bar sprite. Call when one annotation/utterance is created. */
@@ -1499,6 +1667,7 @@
     }
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
     renderArcs(xScale, layouts)
   }
 
@@ -1563,6 +1732,7 @@
     }
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
   }
 
   /** Redraw the thin border Graphics for selected + placeholder bars only. */
@@ -1597,6 +1767,13 @@
       if (bx + bw < 0 || bx > w) continue
       const by = lo.y + BAR_INSET
       const bh = lo.height - BAR_INSET * 2
+
+      if (_isPoint(obj.bar, start, end)) {
+        const sk = bar.suggestionKind
+        const color = sk === 'add' || sk === 'move-new' ? 0x16a34a : sk === 'move-old' || sk === 'delete' ? 0xdc2626 : _barColor(obj.bar, lo)
+        _drawPointDecor(obj.bar, bx, by, bh, color, bar.nodeId === _selectedId)
+        continue
+      }
 
       if (isSubdiv) {
         // Draw vertical dividers. Adjacent bars share a boundary pixel so drawing both
@@ -1660,6 +1837,31 @@
     }
   }
 
+  /** Outline on every bar inside the live, not-yet-committed selection-drag
+   *  that would become provenance evidence if Enter is pressed right now —
+   *  see setStagedNodeIds. Same outline idiom as _renderPeerBarBorders, no
+   *  extra marker: this is a preview of the pending selection, not a
+   *  permanent record, so it should read as transient. */
+  function _renderStagedBorders(xScale: LinearScale, layouts: Map<string, LaneLayout>) {
+    stagedGfx.clear()
+    if (!app || _stagedNodeIds.size === 0) return
+    const w = app.screen.width
+    for (const bar of _bars) {
+      if (bar.type === 'token' || !_stagedNodeIds.has(bar.nodeId)) continue
+      const lo = layouts.get(bar.laneId)
+      if (!lo) continue
+      const obj = barObjs.get(bar.id)
+      if (!obj) continue
+      const { start, end } = getBarTimes(obj.bar)
+      const bx = xScale.map(start)
+      const bw = Math.max(xScale.map(end) - bx, 2)
+      if (bx + bw < 0 || bx > w) continue
+      const by = lo.y + BAR_INSET
+      const bh = lo.height - BAR_INSET * 2
+      stagedGfx.rect(bx - 2, by - 2, bw + 4, bh + 4).stroke({ width: 2, color: palette.primary, alpha: 0.9 })
+    }
+  }
+
   function _renderDragBorder(bar: BarItem, xScale: LinearScale, layouts: Map<string, LaneLayout>) {
     barBorderGfx.clear()
     if (!app) return
@@ -1671,6 +1873,10 @@
     const by = lo.y + BAR_INSET
     const bh = lo.height - BAR_INSET * 2
     const color = _barColor(bar, lo)
+    if (_isPoint(bar, start, end)) {
+      _drawPointDecor(bar, bx, by, bh, color, true)
+      return
+    }
     if (bar.placeholder) {
       barBorderGfx.rect(bx, by, bw, bh).stroke({ width: 1, color, alpha: 0.7 })
     } else {
@@ -1692,6 +1898,24 @@
         selectionGfx.moveTo(selX, ry).lineTo(selX, h)
         selectionGfx.moveTo(selX + selW, ry).lineTo(selX + selW, h)
         selectionGfx.stroke({ width: 1, color: palette.selection, alpha: 0.5 })
+      }
+    }
+    // Keyframe range-select sweep — scoped to just the one lane being
+    // dragged across, not the full canvas height like `selection` above
+    // (that one spans the whole lane zone since it's for annotation
+    // creation across potentially-stacked lanes; this is "which keyframes
+    // in THIS lane am I about to select").
+    if (_tickRangeDrag) {
+      const lo = buildLaneLayouts().get(_tickRangeDrag.laneId)
+      if (lo) {
+        const rx = xScale.map(_tickRangeDrag.lo)
+        const rw = xScale.map(_tickRangeDrag.hi) - rx
+        if (rw > 0) {
+          selectionGfx.rect(rx, lo.y, rw, lo.height).fill({ color: palette.selection, alpha: 0.18 })
+          selectionGfx.moveTo(rx, lo.y).lineTo(rx, lo.y + lo.height)
+          selectionGfx.moveTo(rx + rw, lo.y).lineTo(rx + rw, lo.y + lo.height)
+          selectionGfx.stroke({ width: 1, color: palette.selection, alpha: 0.6 })
+        }
       }
     }
   }
@@ -1719,6 +1943,15 @@
   const TICK_H          = 7
   const TICK_COLOR      = 0xE8861A
   const KEYFRAME_COLOR  = 0xFFFFFF
+  /** Fixed black outline, not theme-derived — a pure white fill alone has
+   * poor contrast against light-theme lane backgrounds (palette.tlBg/bg3
+   * are near-white, #f5f5f5/#f0f0f0), so callers that don't thread a
+   * `theme` prop through (or whose host OS reports a color-scheme
+   * preference that doesn't match the Timeline's own theme) would
+   * otherwise render a nearly-invisible diamond. The outline keeps the
+   * diamond legible regardless of what's behind it. */
+  const KEYFRAME_STROKE_COLOR = 0x000000
+  const KEYFRAME_SELECTED_COLOR = 0xFFD400
   const KEYFRAME_S      = 4   // half-size of diamond in px
 
   function renderTicks() {
@@ -1747,9 +1980,11 @@
     }
     tickGfx.fill({ color: TICK_COLOR, alpha: 0.85 })
 
-    // keyframe diamonds
+    // keyframe diamonds — unselected ones first (shared fill/stroke batch),
+    // selected ones in a separate pass right after so they get a distinct
+    // yellow fill instead of a highlight ring drawn on top.
     for (const tick of _ticks) {
-      if (tick.kind !== 'keyframe') continue
+      if (tick.kind !== 'keyframe' || _selectedTickIds.has(tick.id)) continue
       if (tick.minPxPerSec && pxPerSec < tick.minPxPerSec) continue
       const x = xScale.map(tick.timeSeconds)
       if (x < -KEYFRAME_S - 2 || x > w + KEYFRAME_S + 2) continue
@@ -1759,90 +1994,21 @@
       const S  = KEYFRAME_S
       tickGfx.poly([tx, ty - S, tx + S, ty, tx, ty + S, tx - S, ty])
     }
-    tickGfx.fill({ color: KEYFRAME_COLOR, alpha: 0.9 })
-  }
+    tickGfx.fill({ color: KEYFRAME_COLOR, alpha: 0.9 }).stroke({ width: 1, color: KEYFRAME_STROKE_COLOR, alpha: 0.7 })
 
-  const MOTION_DX_COLOR  = 0xE84040
-  const MOTION_DY_COLOR  = 0x40C040
-  const MOTION_VEL_COLOR = 0x5090FF
-  const MOTION_LINE_W    = 1
-  const MOTION_ALPHA     = 0.6
-  const MOTION_VPAD      = 2
-
-  function _bsLow(arr: Float32Array, val: number): number {
-    let lo = 0, hi = arr.length
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (arr[mid]! < val) lo = mid + 1
-      else hi = mid
-    }
-    return lo
-  }
-
-  function _strokeCurve(
-    vals: Float32Array,
-    times: Float32Array,
-    startIdx: number,
-    xScale: LinearScale,
-    toY: (v: number) => number,
-    w: number,
-  ): void {
-    let prevPx = -Infinity
-    let penDown = false
-    for (let i = startIdx; i < times.length; i++) {
-      if (times[i]! > viewEnd) break
-      const px = xScale.map(times[i]!)
-      if (px > w + 2) break
-      const pxr = Math.round(px)
-      if (pxr === prevPx) continue
-      prevPx = pxr
-      const py = toY(vals[i]!)
-      if (!penDown) { motionGfx.moveTo(px, py); penDown = true }
-      else           motionGfx.lineTo(px, py)
-    }
-  }
-
-  function renderMotionCurves(): void {
-    if (!motionGfx || !app) return
-    motionGfx.clear()
-    if (_motionCurves.length === 0) return
-
-    const xScale  = makeXScale()
-    const layouts = buildLaneLayouts()
-    const w = app.screen.width
-
-    for (const curve of _motionCurves) {
-      const lo = layouts.get(curve.laneId)
-      if (!lo || curve.times.length === 0) continue
-
-      const stats     = _motionStats.get(curve)
-      if (!stats) continue
-      const startIdx  = _bsLow(curve.times, viewStart)
-      const laneTop   = lo.y + MOTION_VPAD
-      const laneBot   = lo.y + lo.height - MOTION_VPAD
-      const laneMid   = (laneTop + laneBot) / 2
-      const laneHalf  = (laneBot - laneTop) / 2
-
-      // dx — signed, centred at lane midpoint
-      if (stats.dxAbs > 0) {
-        const sc = laneHalf / stats.dxAbs
-        _strokeCurve(curve.dx, curve.times, startIdx, xScale, v => laneMid - v * sc, w)
-        motionGfx.stroke({ width: MOTION_LINE_W, color: MOTION_DX_COLOR, alpha: MOTION_ALPHA })
+    if (_selectedTickIds.size > 0) {
+      for (const tick of _ticks) {
+        if (tick.kind !== 'keyframe' || !_selectedTickIds.has(tick.id)) continue
+        if (tick.minPxPerSec && pxPerSec < tick.minPxPerSec) continue
+        const x = xScale.map(tick.timeSeconds)
+        if (x < -KEYFRAME_S - 2 || x > w + KEYFRAME_S + 2) continue
+        const tx = Math.round(x)
+        const lo = tick.laneId ? layouts.get(tick.laneId) : undefined
+        const ty = lo ? lo.y + lo.height / 2 : ry + RULER_H / 2
+        const S  = KEYFRAME_S
+        tickGfx.poly([tx, ty - S, tx + S, ty, tx, ty + S, tx - S, ty])
       }
-
-      // dy — signed, centred at lane midpoint
-      if (stats.dyAbs > 0) {
-        const sc = laneHalf / stats.dyAbs
-        _strokeCurve(curve.dy, curve.times, startIdx, xScale, v => laneMid - v * sc, w)
-        motionGfx.stroke({ width: MOTION_LINE_W, color: MOTION_DY_COLOR, alpha: MOTION_ALPHA })
-      }
-
-      // velocity — positive only, grows upward from lane bottom
-      if (stats.velMax > 0) {
-        const sc = (laneBot - laneTop) / stats.velMax
-        _strokeCurve(curve.velocity, curve.times, startIdx, xScale, v => laneBot - v * sc, w)
-        motionGfx.stroke({ width: MOTION_LINE_W, color: MOTION_VEL_COLOR, alpha: MOTION_ALPHA })
-      }
+      tickGfx.fill({ color: KEYFRAME_SELECTED_COLOR, alpha: 1 }).stroke({ width: 1, color: KEYFRAME_STROKE_COLOR, alpha: 0.7 })
     }
   }
 
@@ -1854,7 +2020,6 @@
     renderRulerLayer()
     renderLaneBackground()
     repositionBarObjs()
-    renderMotionCurves()
     renderSelectionLayer()
     renderLoopLayer()
     renderPlayhead()
@@ -1870,7 +2035,6 @@
     renderSignalLayer()
     renderRulerLayer()
     repositionBarObjs()
-    renderMotionCurves()
     renderSelectionLayer()
     renderLoopLayer()
     renderPlayhead()
@@ -1950,7 +2114,7 @@
         } else if (ch.kind === 'waveform') {
           waveBands.push({ y: sl.y, bottom: sl.y + sl.specH })
         }
-        if (ch.pitch && ch.pitch.samples.length >= 2) {
+        if (ch.kind !== 'spectrogram' && ch.pitch && ch.pitch.samples.length >= 2) {
           const pvpad = sl.specH * 0.08, pdrawH = sl.specH - pvpad * 2
           pitchBands.push({ y: sl.y, bottom: sl.y + sl.specH, pTop: sl.y + pvpad, pBot: sl.y + pvpad + pdrawH, yMin: ch.pitch.yMin, yMax: ch.pitch.yMax })
         }
@@ -2061,10 +2225,12 @@
     const xScale  = makeXScale()
     const layouts = buildLaneLayouts()
     const t       = xScale.invert(x)
-    const epsilon = xScale.invert(x + EDGE_ZONE) - t  // edge zone in time units
+    const epsilon = xScale.invert(x + Math.max(EDGE_ZONE, POINT_GRIP_REACH)) - t  // hit reach in time units
 
     const candidates = barTree.search(t - epsilon, t + epsilon)
     let edgeHit: { bar: BarItem; edge: 'left' | 'right' } | null = null
+    let pointHit: { bar: BarItem; distance: number; edge: 'left' | 'right' | null } | null = null
+    let bodyHit: BarItem | null = null
     for (const id of candidates) {
       const bar = barObjs.get(id)?.bar
       if (!bar) continue
@@ -2076,12 +2242,26 @@
       const barInset = bar.type === 'token' ? WORD_INSET : BAR_INSET
       const by = lo.y + barInset
       const bh = lo.height - barInset * 2
+      if (_isPoint(bar, start, end)) {
+        // On the stem moves it; once selected, the grips either side stretch
+        // it into a bar.
+        const distance = Math.abs(x - bx)
+        const grips = bar.nodeId === _selectedId && _pointResizable(bar)
+        if (distance <= (grips ? POINT_GRIP_REACH : POINT_HIT) && y >= by && y <= by + bh && (!pointHit || distance < pointHit.distance)) {
+          const edge = !grips || distance <= POINT_MOVE_ZONE ? null : x < bx ? 'left' : 'right'
+          pointHit = { bar, distance, edge }
+        }
+        continue
+      }
       if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
-        if (x > bx + EDGE_ZONE && x < bx + bw - EDGE_ZONE) return { bar, edge: null }
+        if (x > bx + EDGE_ZONE && x < bx + bw - EDGE_ZONE) { bodyHit ??= bar; continue }
         const edge: 'left' | 'right' = x <= bx + EDGE_ZONE ? 'left' : 'right'
         if (!edgeHit) edgeHit = { bar, edge }
       }
     }
+    // A marker sitting on a ranged bar wins: it has no other pixels to click.
+    if (pointHit) return { bar: pointHit.bar, edge: pointHit.edge }
+    if (bodyHit) return { bar: bodyHit, edge: null }
     return edgeHit
   }
 
@@ -2156,7 +2336,17 @@
       return
     }
 
-    // Check for tick click in lane zone
+    // Check for tick click in lane zone. Only 'keyframe'-kind ticks (not
+    // 'rug' marks — those are presence indicators, not editable
+    // annotations) support range-drag-select/delete; any tick kind still
+    // gets the plain click-to-seek behavior below. 'rug' marks sit in a
+    // band near the LANE BOTTOM (matching renderTicks' rect placement);
+    // 'keyframe' diamonds sit at the lane's vertical CENTER (matching
+    // renderTicks' `ty = lo.y + lo.height / 2`) — two different bands.
+    const tickRowHitY = (kind: TickMark['kind'], lo: { y: number; height: number }): boolean =>
+      kind === 'keyframe'
+        ? y >= lo.y + lo.height / 2 - KEYFRAME_S - 4 && y <= lo.y + lo.height / 2 + KEYFRAME_S + 4
+        : y >= lo.y + lo.height - TICK_H - 2 && y <= lo.y + lo.height + 2
     if (_ticks.length > 0) {
       const xScale = makeXScale()
       const layouts = buildLaneLayouts()
@@ -2164,17 +2354,53 @@
         if (!tick.laneId) continue
         const lo = layouts.get(tick.laneId)
         if (!lo) continue
-        if (y < lo.y + lo.height - TICK_H - 2 || y > lo.y + lo.height + 2) continue
+        if (!tickRowHitY(tick.kind, lo)) continue
         const tx = xScale.map(tick.timeSeconds)
         if (Math.abs(x - tx) <= 5) {
+          if (tick.kind === 'keyframe') {
+            if (e.button === 2) {
+              // Right-click: select (if not already part of the selection)
+              // and report the full selection — no drag.
+              if (!_selectedTickIds.has(tick.id)) _selectedTickIds = new Set([tick.id])
+              renderTicks()
+              onTickContextMenu?.(_ticks.filter(t => _selectedTickIds.has(t.id)), e.clientX, e.clientY)
+              return
+            }
+            _selectedTickIds = new Set([tick.id])
+            const rawT = xScale.invert(x)
+            const snapR = 8 / ((app?.screen.width ?? 800) / (viewEnd - viewStart))
+            const anchorTime = _snapEnabled ? snapTime(rawT, snapR) : rawT
+            drag = { kind: 'tickRangeSelect', laneId: tick.laneId, anchorTime }
+            _tickRangeDrag = { laneId: tick.laneId, lo: anchorTime, hi: anchorTime }
+          } else {
+            drag = { kind: 'seek' }
+          }
           onSelectBar?.(tick.id)
           onSeek?.(tick.timeSeconds)
           localPlayhead = tick.timeSeconds
-          drag = { kind: 'seek' }
-          canvasEl.style.cursor = 'text'
+          canvasEl.style.cursor = tick.kind === 'keyframe' ? 'crosshair' : 'text'
+          renderTicks()
           renderPlayhead()
           return
         }
+      }
+      // Not on a specific tick, but still inside a keyframe-bearing lane's
+      // tick row: start a range-select drag anchored at the clicked time
+      // rather than falling through to the generic (full-height,
+      // annotation-creation) selection drag below.
+      for (const [laneId, lo] of layouts) {
+        if (!_ticks.some(t => t.laneId === laneId && t.kind === 'keyframe')) continue
+        if (!tickRowHitY('keyframe', lo)) continue
+        if (e.button === 2) return  // right-click on empty tick-row space: no menu, no drag
+        const rawT = xScale.invert(x)
+        const snapR = 8 / ((app?.screen.width ?? 800) / (viewEnd - viewStart))
+        const anchorTime = _snapEnabled ? snapTime(rawT, snapR) : rawT
+        drag = { kind: 'tickRangeSelect', laneId, anchorTime }
+        _tickRangeDrag = { laneId, lo: anchorTime, hi: anchorTime }
+        _selectedTickIds = new Set()
+        canvasEl.style.cursor = 'crosshair'
+        renderTicks()
+        return
       }
     }
 
@@ -2186,7 +2412,10 @@
       const layouts = buildLaneLayouts()
       console.log('[tl] no hit, ghost bars:', ghostBars.map(b => ({ id: b.id, start: b.start.toFixed(3), end: b.end.toFixed(3), laneId: b.laneId, inLayout: !!layouts.get(b.laneId), treeHit: barTree.search(b.start - 0.01, b.end + 0.01).includes(b.id) })), 'click t=', t.toFixed(3), 'y=', y)
     }
-    if (hit) {
+    // Shift held: always start a fresh selection-drag, even on top of an
+    // existing bar — without this, back-to-back bars with no gap between
+    // them leave no empty pixel to mousedown on to begin a range-select.
+    if (hit && !e.shiftKey) {
       const { bar, edge } = hit
 
       // Right-click: fire bar context menu, no drag
@@ -2217,14 +2446,20 @@
         if (clickEdge === 'left') {
           const sib = _findTimeSubdivSibling(bar, 'left')
           if (sib) {
+            // The boundary stops short of emptying the neighbour, and of the
+            // children either side includes.
+            const own = dragBoundsFor(bar)
+            const minStart = Math.max(sib.start + MIN_SUBDIVISION, dragBoundsFor(sib).minEnd ?? -Infinity)
             _pendingEdge = { kind: 'resizeLeft', nodeId: bar.nodeId, origStart: bar.start, origEnd: bar.end, startX: x,
-              minStart: sib.start, siblingId: sib.nodeId, siblingOrigEnd: sib.end }
+              minStart, ...(own.maxStart !== undefined ? { maxStart: own.maxStart } : {}), siblingId: sib.nodeId, siblingOrigEnd: sib.end }
           }
         } else {
           const sib = _findTimeSubdivSibling(bar, 'right')
           if (sib) {
+            const own = dragBoundsFor(bar)
+            const maxEnd = Math.min(sib.end - MIN_SUBDIVISION, dragBoundsFor(sib).maxStart ?? Infinity)
             _pendingEdge = { kind: 'resizeRight', nodeId: bar.nodeId, origStart: bar.start, origEnd: bar.end, startX: x,
-              maxEnd: sib.end, siblingId: sib.nodeId, siblingOrigStart: sib.start }
+              maxEnd, ...(own.minEnd !== undefined ? { minEnd: own.minEnd } : {}), siblingId: sib.nodeId, siblingOrigStart: sib.start }
           }
         }
       } else if (bar.nodeId !== _selectedId) {
@@ -2316,8 +2551,26 @@
       const s = Math.min(drag.startTime, t)
       const en = Math.max(drag.startTime, t)
       selection = en - s > 0.01 ? { start: s, end: en } : null
-      onSelectionChange?.(selection)
+      onSelectionChange?.(selection ? { ...selection, laneId: drag.laneId } : null)
       canvasEl.style.cursor = 'crosshair'
+      renderSelectionLayer()
+      renderCursor()
+      return
+    }
+
+    if (drag.kind === 'tickRangeSelect') {
+      const d = drag
+      const rawT = makeXScale().invert(x)
+      const snapR = 8 / ((app?.screen.width ?? 800) / (viewEnd - viewStart))
+      const t = _snapEnabled ? snapTime(rawT, snapR) : rawT
+      const lo = Math.min(d.anchorTime, t)
+      const hi = Math.max(d.anchorTime, t)
+      _tickRangeDrag = { laneId: d.laneId, lo, hi }
+      _selectedTickIds = new Set(
+        _ticks.filter(tk => tk.laneId === d.laneId && tk.kind === 'keyframe' && tk.timeSeconds >= lo && tk.timeSeconds <= hi).map(tk => tk.id),
+      )
+      canvasEl.style.cursor = 'crosshair'
+      renderTicks()
       renderSelectionLayer()
       renderCursor()
       return
@@ -2412,6 +2665,21 @@
       }
       drag = { kind: 'none' }
       canvasEl.style.cursor = 'crosshair'
+      renderSelectionLayer()
+      renderCursor()
+      return
+    }
+
+    if (drag.kind === 'tickRangeSelect') {
+      // The committed selection (_selectedTickIds) persists past pointerup —
+      // only the visual sweep-rect goes away. Focus so Delete/Backspace
+      // works immediately without an extra click, same as the generic
+      // selection drag above.
+      _tickRangeDrag = null
+      drag = { kind: 'none' }
+      canvasEl.style.cursor = 'crosshair'
+      wrapEl.focus()
+      renderTicks()
       renderSelectionLayer()
       renderCursor()
       return
@@ -2553,6 +2821,12 @@
       onSelectionActive?.(false)
       onSelectionChange?.(null)
       render()
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && _selectedTickIds.size > 0) {
+      e.preventDefault()
+      const ticks = _ticks.filter(t => _selectedTickIds.has(t.id))
+      onDeleteTicks?.(ticks)
+      _selectedTickIds = new Set()
+      renderTicks()
     } else if (_selectedEdge && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault()
       const dir = e.key === 'ArrowLeft' ? -1 : 1
@@ -2563,6 +2837,7 @@
       onSelectionChange?.(null)
       if (_selectedId) onSelectBar?.(null)
       _selectedEdge = null
+      _selectedTickIds = new Set()
       render()
     }
   }
@@ -2614,6 +2889,7 @@
     loopGfx        = new PIXI.Graphics()
     cursorGfx      = new PIXI.Graphics()
     peerGfx        = new PIXI.Graphics()
+    stagedGfx       = new PIXI.Graphics()
     signalGfx      = new PIXI.Graphics()
     pitchGfx       = new PIXI.Graphics()
     signalContainer = new PIXI.Container()
@@ -2621,7 +2897,6 @@
     hzLabelContainer  = new PIXI.Container()
     tierLabelContainer = new PIXI.Container()
     tickGfx               = new PIXI.Graphics()
-    motionGfx             = new PIXI.Graphics()
     summaryGfx            = new PIXI.Graphics()
     summaryViewportGfx    = new PIXI.Graphics()
     summaryPlayheadGfx    = new PIXI.Graphics()
@@ -2643,10 +2918,10 @@
     app.stage.addChild(selectionGfx)
     app.stage.addChild(loopGfx)
     app.stage.addChild(barContainer)
-    app.stage.addChild(motionGfx)
     app.stage.addChild(barBorderGfx)
     app.stage.addChild(arcGfx)
     app.stage.addChild(peerGfx)
+    app.stage.addChild(stagedGfx)
     app.stage.addChild(labelContainer)
     app.stage.addChild(playheadGfx)
     app.stage.addChild(summaryGfx)
@@ -2955,8 +3230,14 @@
     if (structuralChange || timesChanged) renderSummaryLayer()
   }
 
-  /** Build sprites for all bars. Call once after the initial resetBars. */
+  /**
+   * Build sprites for all bars. Call once after the initial resetBars.
+   * Idempotent — setData() also calls this itself the first time it sees
+   * !_barsInitialized, so callers that still call this explicitly afterward
+   * (packages/mumo's App.svelte) don't double-create sprites.
+   */
   export function initialRenderBars() {
+    if (_barsInitialized) return
     if (app && wrapEl) app.renderer.resize(wrapEl.clientWidth, canvasHeight())
     _barsInitialized = true
     initialRenderBarObjs()
@@ -2978,6 +3259,7 @@
     const xScale = makeXScale(); const layouts = buildLaneLayouts()
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
     if (!bar.summaryHidden && bar.type !== 'token' && !bar.placeholder) renderSummaryLayer()
   }
 
@@ -2989,6 +3271,7 @@
     const xScale = makeXScale(); const layouts = buildLaneLayouts()
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
     renderSummaryLayer()
   }
 
@@ -3050,8 +3333,13 @@
 
     if (!app) return
 
-    // 2. Sprite sync for bars (mirrors resetBars logic, without intermediate renders)
-    if (_barsInitialized && drag.kind === 'none') {
+    // 2. Sprite sync for bars (mirrors resetBars logic, without intermediate renders).
+    // Callers that never call initialRenderBars() explicitly (FixerTimeline,
+    // CalibTimeline) would otherwise never get bar sprites — or tick/diamond
+    // rendering, since the final render pass below relies on bars existing.
+    if (!_barsInitialized) {
+      initialRenderBars()
+    } else if (drag.kind === 'none') {
       const newIdSet = new Set(data.bars.map(b => b.id))
       for (const bar of data.bars) {
         if (!barObjs.has(bar.id)) _addBarObj(bar)
@@ -3123,12 +3411,15 @@
           const labelText = obj.bar.label || (obj.bar.nodeId === id ? '' : '(no time)')
           if (lbl.text !== labelText) lbl.text = labelText
         }
+      } else if (_isPoint(obj.bar, obj.bar.start, obj.bar.end)) {
+        _applyBarObj(obj, obj.bar, xScale, layouts, app.screen.width)
       } else {
         obj.fill.alpha = obj.bar.nodeId === _selectedId ? 0.55 : 0.45
       }
     }
     _renderBarBorders(xScale, layouts)
     _renderPeerBarBorders(xScale, layouts)
+    _renderStagedBorders(xScale, layouts)
   }
 
   /** Update peer collaborator bar selections — draws colored outlines. */
@@ -3136,6 +3427,17 @@
     _peerBarSelections = selections
     if (!app) return
     _renderPeerBarBorders(makeXScale(), buildLaneLayouts())
+  }
+
+  /** Update which bars are inside the live, not-yet-committed drag
+   *  selection that would become provenance evidence (Logic notebook
+   *  supported-by/challenged-by/acknowledging-actions) if Enter is pressed
+   *  right now — draws an outline as a preview, cleared the instant the
+   *  selection changes or commits. */
+  export function setStagedNodeIds(ids: ReadonlySet<string>) {
+    _stagedNodeIds = ids
+    if (!app) return
+    _renderStagedBorders(makeXScale(), buildLaneLayouts())
   }
 
   /** Toggle word-token lane visibility — resizes canvas and redraws. */
@@ -3162,7 +3464,7 @@
   /** Programmatically set the selection region (e.g. from a track-overlay range drag). */
   export function setSelection(start: number, end: number) {
     selection = { start: Math.min(start, end), end: Math.max(start, end) }
-    onSelectionChange?.(selection)
+    onSelectionChange?.({ ...selection, laneId: null })
     if (app) renderSelectionLayer()
   }
 
@@ -3195,20 +3497,6 @@
   export function setTicks(newTicks: TickMark[]) {
     _ticks = newTicks
     if (app) renderTicks()
-  }
-
-  export function setMotionCurves(curves: MotionCurve[]) {
-    _motionCurves = curves
-    for (const c of curves) {
-      let dxAbs = 0, dyAbs = 0, velMax = 0
-      for (let i = 0; i < c.dx.length; i++) {
-        const a = Math.abs(c.dx[i]!); if (a > dxAbs)  dxAbs  = a
-        const b = Math.abs(c.dy[i]!); if (b > dyAbs)  dyAbs  = b
-        if (c.velocity[i]! > velMax) velMax = c.velocity[i]!
-      }
-      _motionStats.set(c, { dxAbs, dyAbs, velMax })
-    }
-    if (app) renderMotionCurves()
   }
 
   export function setMediaDuration(duration: number | undefined) {
@@ -3359,21 +3647,7 @@
         class="signal-pair-handle"
         role="separator"
         aria-label="Resize signal panel"
-        onpointerdown={(e) => {
-          const key = grp.key  // capture so nested closures don't trigger "used before assigned"
-          const count = grp.channels.length
-          const el = e.currentTarget as HTMLElement
-          el.setPointerCapture(e.pointerId)
-          const startY = e.clientY
-          const startH = pairHeights[key] ?? grp.channels[0]?.height ?? SIGNAL_H
-          function onMove(ev: PointerEvent) {
-            pairHeights = { ...pairHeights, [key]: Math.max(12, startH - (ev.clientY - startY) / count) }
-            if (app) scheduleResize()
-          }
-          function onUp() { el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp) }
-          el.addEventListener('pointermove', onMove)
-          el.addEventListener('pointerup', onUp)
-        }}
+        onpointerdown={(e) => startSignalPairResize(e, grp.key, grp.channels)}
       ></div>
       {#each grp.channels as ch (ch.id)}
         <div class="signal-panel-row" style="height:{sigH(ch)}px">
@@ -3382,7 +3656,7 @@
       {/each}
     {/each}
     {#each panelRows as row, i (row.lane.id)}
-      {@const bg = i % 2 === 0 ? 'var(--color-timeline-bg, #fff)' : 'var(--color-bg-3, #e0e0e0)'}
+      {@const bg = i % 2 === 0 ? 'var(--color-timeline-bg)' : 'var(--color-bg-3)'}
       <div
         class="panel-row"
         role="option"
@@ -3446,6 +3720,23 @@
         </div>
       </div>
     {/each}
+
+    <!-- 'series' signal channels render in their own zone below the lanes
+         (see "Zone helpers" above) — labelled the same way the audio-zone
+         pairs above are. -->
+    {#each seriesGroups() as grp (grp.key)}
+      <div
+        class="signal-pair-handle"
+        role="separator"
+        aria-label="Resize signal panel"
+        onpointerdown={(e) => startSignalPairResize(e, grp.key, grp.channels)}
+      ></div>
+      {#each grp.channels as ch (ch.id)}
+        <div class="signal-panel-row" style="height:{sigH(ch)}px">
+          <span class="signal-panel-label">{ch.label}</span>
+        </div>
+      {/each}
+    {/each}
   </div>
   <div class="panel-resize-handle" role="separator" aria-label="Resize lane panel" onpointerdown={startPanelResize}></div>
   {/if}
@@ -3459,15 +3750,15 @@
     display: flex;
     flex-direction: row;
     width: 100%;
-    background: var(--color-timeline-bg, #f5f5f5);
+    background: var(--color-timeline-bg);
     align-items: stretch;
   }
 
   .lane-panel {
     flex-shrink: 0;
     overflow: hidden;
-    border-right: 1px solid var(--color-border-strong, #ddd);
-    background: var(--color-timeline-bg, #f5f5f5);
+    border-right: 1px solid var(--color-border-strong);
+    background: var(--color-timeline-bg);
     font-family: system-ui, sans-serif;
     user-select: none;
     display: flex;
@@ -3477,8 +3768,8 @@
   .signal-panel-row {
     flex-shrink: 0;
     overflow: hidden;
-    border-bottom: 1px solid var(--color-bg-5, #e0e0e0);
-    background: var(--color-bg-1, #fafafa);
+    border-bottom: 1px solid var(--color-bg-5);
+    background: var(--color-bg-1);
     display: flex;
     align-items: center;
     gap: 2px;
@@ -3489,7 +3780,7 @@
   .signal-panel-label {
     flex: 1;
     font-size: 10px;
-    color: var(--color-text-3, #666);
+    color: var(--color-text-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3497,7 +3788,7 @@
 
   .panel-spacer {
     flex-shrink: 0;
-    background: var(--color-timeline-bg, #f5f5f5);
+    background: var(--color-timeline-bg);
     overflow: hidden;
     position: relative;
   }
@@ -3507,7 +3798,7 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    border-bottom: 1px solid var(--color-bg-4, #e8e8e8);
+    border-bottom: 1px solid var(--color-bg-4);
     overflow: hidden;
     flex-shrink: 0;
   }
@@ -3517,7 +3808,7 @@
     position: absolute;
     left: 0; right: 0; top: 0;
     height: 1.5px;
-    background: var(--color-text-3, #666);
+    background: var(--color-text-3);
     pointer-events: none;
   }
 
@@ -3526,25 +3817,25 @@
   }
 
   .panel-row.panel-drop-before {
-    box-shadow: 0 -2px 0 0 var(--color-primary, #5BBCD6);
+    box-shadow: 0 -2px 0 0 var(--color-primary);
   }
 
   .panel-row.panel-drop-after {
-    box-shadow: 0 2px 0 0 var(--color-primary, #5BBCD6);
+    box-shadow: 0 2px 0 0 var(--color-primary);
   }
 
   .drag-handle {
     flex-shrink: 0;
     padding: 0 5px;
     cursor: grab;
-    color: var(--color-text-faint, #bbb);
+    color: var(--color-text-faint);
     font-size: 11px;
     line-height: 1;
     user-select: none;
   }
 
   .drag-handle:hover {
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
   }
 
   .drag-handle:active {
@@ -3564,9 +3855,9 @@
 
   .type-badge {
     font-size: 7px;
-    color: #fff;
+    color: var(--color-on-accent);
     padding: 1px 3px;
-    border-radius: var(--radius-2xs, 2px);
+    border-radius: var(--radius-2xs);
     flex-shrink: 0;
     font-weight: 700;
     line-height: 1.4;
@@ -3574,7 +3865,7 @@
 
   .row-label {
     font-size: 9px;
-    color: var(--color-text-1, #222);
+    color: var(--color-text-1);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3585,7 +3876,7 @@
   .row-label-editing {
     overflow: visible;
     outline: none;
-    border-bottom: 1px solid var(--color-primary, #5BBCD6);
+    border-bottom: 1px solid var(--color-primary);
     background: transparent;
     white-space: nowrap;
     cursor: text;
@@ -3594,7 +3885,7 @@
   .row-actor {
     font-size: 8px;
     font-family: system-ui, sans-serif;
-    color: var(--color-text-light, #888);
+    color: var(--color-text-light);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3610,7 +3901,7 @@
   }
 
   .panel-resize-handle:hover {
-    background: var(--color-primary, #5BBCD6);
+    background: var(--color-primary);
   }
 
   .timeline-wrap {
@@ -3629,7 +3920,7 @@
     flex-shrink: 0;
     height: 3px;
     cursor: row-resize;
-    background: var(--color-border, #ccc);
+    background: var(--color-border);
   }
   .signal-pair-handle:hover { background: rgba(74, 158, 255, 0.6); }
 
