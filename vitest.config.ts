@@ -17,6 +17,8 @@ export default defineConfig({
     include: ['packages/*/tests/**/*.test.ts', 'plugins/*/tests/**/*.test.ts'],
     // Suppress Node.js ExperimentalWarning spam (localStorage, WebSocket, etc.)
     // (top-level since Vitest 4; formerly poolOptions.forks.execArgv)
-    execArgv: ['--no-warnings=ExperimentalWarning'],
+    // --no-experimental-webstorage: Node 25+ defines its own localStorage global,
+    // which is undefined without --localstorage-file and shadows jsdom's.
+    execArgv: ['--no-warnings=ExperimentalWarning', '--no-experimental-webstorage'],
   },
 })
