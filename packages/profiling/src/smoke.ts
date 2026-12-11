@@ -38,6 +38,16 @@ async function main(): Promise<void> {
     await waitForServer(base, 60_000)
     const browser = await chromium.launch()
     try {
+      // Warm-up: on a cold cache the dev server finds dependencies while the
+      // first page loads, re-optimizes, and answers the requests already in
+      // flight with 504 (Outdated Optimize Dep). Load each page once, unjudged,
+      // so the pass below sees a settled server.
+      for (const { path } of PAGES) {
+        const page = await browser.newPage()
+        await page.goto(base + path, { waitUntil: 'networkidle' }).catch(() => { /* judged below */ })
+        await page.waitForTimeout(2000)
+        await page.close()
+      }
       for (const { path, expect } of PAGES) {
         const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
         const errors: string[] = []
