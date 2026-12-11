@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { ACTION_DEFS, defaultBindings, formatCombo, normalizeKeyEvent } from '../keybindings.js'
-  import type { KeyBindings, ActionId } from '../keybindings.js'
+  import { ACTION_DEFS, defaultBindings, formatCombo, normalizeKeyEvent } from '../shell/keybindings.js'
+  import type { KeyBindings, ActionId } from '../shell/keybindings.js'
 
   const TRANSCRIPT_FONTS: { label: string; value: string }[] = [
     { label: 'CMU Serif (default)', value: '' },

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { notify } from '../ask.svelte.js'
+  import { notify } from '../shell/ask.svelte.js'
   import { onMount, untrack } from 'svelte'
   import { TabulatorFull as Tabulator } from 'tabulator-tables'
   import type { CellComponent, ColumnComponent, ColumnDefinition } from 'tabulator-tables'

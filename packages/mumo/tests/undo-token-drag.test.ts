@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as Y from 'yjs'
 import { AnnotationStore, TokenStore, USER_ORIGIN, newId, docFromBlocks } from '@mumo/core'
-import { healPromotedBlocks } from '../src/docOps.js'
+import { healPromotedBlocks } from '../src/document/docOps.js'
 
 // Helpers
 

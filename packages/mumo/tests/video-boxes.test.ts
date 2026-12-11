@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { REL_MENTIONS, videoRegionOf, videoRegionsOf, timeSpanOf } from '@mumo/core'
 import type { MediaPlayer, VideoBox, VideoBoxPlugin } from '@mumo/media-player'
-import { createVideoBoxes } from '../src/videoBoxes.svelte.js'
+import { createVideoBoxes } from '../src/media/videoBoxes.svelte.js'
 import { makeSession } from './helpers/session.js'
 import { inEffectRoot } from './helpers/effectRoot.svelte.js'
 

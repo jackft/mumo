@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask, settleAsk } from '../ask.svelte.js'
+  import { ask, settleAsk } from '../shell/ask.svelte.js'
 
   const request = $derived(ask.current)
   let text = $state('')

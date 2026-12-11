@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectionItemsToCsv, csvFileName, resultsToCsv, rowsToCsv } from '../src/collectionExport.js'
+import { collectionItemsToCsv, csvFileName, resultsToCsv, rowsToCsv } from '../src/collection/collectionExport.js'
 
 describe('collection CSV export', () => {
   it('quotes commas, quotes and newlines, and leaves the rest bare', () => {

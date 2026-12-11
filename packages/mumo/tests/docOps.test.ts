@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { healPromotedBlock, healPromotedBlocks } from '../src/docOps.js'
+import { healPromotedBlock, healPromotedBlocks } from '../src/document/docOps.js'
 import { docFromBlocks, TokenStore, AnnotationStore, newId } from '@mumo/core'
 import type { TokenRecord } from '@mumo/core'
 

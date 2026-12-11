@@ -1,7 +1,7 @@
 // How textlets are highlighted in the transcript.
 import { describe, it, expect } from 'vitest'
 import { AnnotationStore } from '@mumo/core'
-import { highlightOf, textletHighlightCss } from '../src/textletHighlight.js'
+import { highlightOf, textletHighlightCss } from '../src/transcript/textletHighlight.js'
 
 describe('textlet highlighting', () => {
   it('is yellow unless the textlet says otherwise, and ignores what it does not know', () => {

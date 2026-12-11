@@ -4,7 +4,7 @@ import {
   htmlArtifactSrcdoc,
   htmlRangeFromOffsets,
   htmlRangeOffsets,
-} from '../src/artifact-html.js'
+} from '../src/artifacts/artifact-html.js'
 
 describe('embedded HTML artifacts', () => {
   it('strips active content and injects a network-denying CSP', () => {

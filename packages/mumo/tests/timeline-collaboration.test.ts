@@ -3,8 +3,8 @@
 import { describe, it, expect } from 'vitest'
 import * as Y from 'yjs'
 import { docFromBlocks } from '@mumo/core'
-import { createDocumentSync } from '../src/documentSync.svelte.js'
-import { timeAnchor } from '../src/docOps.js'
+import { createDocumentSync } from '../src/document/documentSync.svelte.js'
+import { timeAnchor } from '../src/document/docOps.js'
 import { makeSession, inert } from './helpers/session.js'
 import type { EditorState } from 'prosemirror-state'
 

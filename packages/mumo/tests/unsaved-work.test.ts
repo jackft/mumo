@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import * as Y from 'yjs'
-import { UnsavedWork } from '../src/unsavedWork.js'
-import { RecoveryWriter } from '../src/recovery.js'
-import type { RecoveryInfo, RecoveryStore } from '../src/recovery.js'
+import { UnsavedWork } from '../src/document/unsavedWork.js'
+import { RecoveryWriter } from '../src/document/recovery.js'
+import type { RecoveryInfo, RecoveryStore } from '../src/document/recovery.js'
 
 const edit = (ydoc: Y.Doc, value: string) => { ydoc.getMap('m').set('k', value) }
 

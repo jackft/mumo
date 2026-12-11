@@ -2,7 +2,7 @@
   import type { AnnotationStore, PatternSchema, SlotSchema, MetricSchema, ControlledVocabulary, SlotTextStyle } from '@mumo/core'
   import type { MetricType } from '@mumo/core'
   import { newId } from '@mumo/core'
-  import { normalizeKeyEvent } from '../keybindings.js'
+  import { normalizeKeyEvent } from '../shell/keybindings.js'
 
   const { store, patternSchemas, vocabs, onClose }: {
     store: AnnotationStore

@@ -1,11 +1,11 @@
 // Creating and nudging annotations on dependent (child) tiers from the timeline.
 import { describe, it, expect } from 'vitest'
 import type { Annotation, ID } from '@mumo/core'
-import { createDocumentSync } from '../src/documentSync.svelte.js'
-import { createTimelineEditing } from '../src/timelineEditing.svelte.js'
-import type { TimelineEditingDeps } from '../src/timelineEditing.svelte.js'
-import { timeAnchor } from '../src/docOps.js'
-import { docToTimeline } from '../src/docToTimeline.js'
+import { createDocumentSync } from '../src/document/documentSync.svelte.js'
+import { createTimelineEditing } from '../src/timeline/timelineEditing.svelte.js'
+import type { TimelineEditingDeps } from '../src/timeline/timelineEditing.svelte.js'
+import { timeAnchor } from '../src/document/docOps.js'
+import { docToTimeline } from '../src/timeline/docToTimeline.js'
 import { makeSession, inert } from './helpers/session.js'
 
 function setup() {

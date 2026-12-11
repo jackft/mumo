@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AnnotationStore, PatternSchema, Pattern, ControlledVocabulary, Annotation, TokenStore, ParticipantJSON, Bookmark } from '@mumo/core'
   import type { ID } from '@mumo/core'
-  import type { SlotFillMode } from '../patternTypes.js'
+  import type { SlotFillMode } from '../annotation/patternTypes.js'
   import type { PMNode } from '@mumo/core'
   import PatternsPanel from './PatternsPanel.svelte'
   import TextletsPanel from './TextletsPanel.svelte'
@@ -9,7 +9,7 @@
   import SuggestionsPanel from './SuggestionsPanel.svelte'
   import BookmarksPanel from './BookmarksPanel.svelte'
   import ProblemsPanel from './ProblemsPanel.svelte'
-  import type { TextletTimelineLinks } from '../transcriptLinks.svelte.js'
+  import type { TextletTimelineLinks } from '../transcript/transcriptLinks.svelte.js'
   import type { HostedToolPanel, PluginHost } from '@mumo/plugin-host'
 
   const {

@@ -3,7 +3,7 @@
 // drive the tinted spans in the transcript.
 import { describe, it, expect } from 'vitest'
 import { AnnotationStore, MENTION_TYPE, REL_MENTIONS } from '@mumo/core'
-import { collectMentions, mentionStylesCSS, chainSelector } from '../src/mentionStyles.js'
+import { collectMentions, mentionStylesCSS, chainSelector } from '../src/transcript/mentionStyles.js'
 import { entityColor } from '@mumo/core'
 
 function author(store: AnnotationStore, markId: string, entityId: string): string {

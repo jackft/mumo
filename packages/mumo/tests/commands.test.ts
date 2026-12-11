@@ -1,9 +1,9 @@
 // The command registry: one place that knows what "save" does, whichever of
 // the menubar, the native menu or a key asked for it.
 import { describe, expect, it } from 'vitest'
-import { CommandRegistry } from '../src/commands.js'
-import { defaultBindings } from '../src/keybindings.js'
-import { appMenus, withPluginCommands, type MenuEntry } from '../src/menus.js'
+import { CommandRegistry } from '../src/shell/commands.js'
+import { defaultBindings } from '../src/shell/keybindings.js'
+import { appMenus, withPluginCommands, type MenuEntry } from '../src/shell/menus.js'
 
 /** As much of a KeyboardEvent as key handling reads. */
 function key(key: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean } = {}) {

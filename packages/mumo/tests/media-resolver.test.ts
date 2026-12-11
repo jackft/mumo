@@ -23,7 +23,7 @@ vi.mock('@mumo/media-player', () => ({
   },
 }))
 
-import { MediaResolver } from '../src/media-resolver.js'
+import { MediaResolver } from '../src/media/media-resolver.js'
 import type { PlatformIO, DesktopPlatformIO } from '@mumo/media-player'
 import type { EAFMediaDescriptor } from '@mumo/serialization'
 

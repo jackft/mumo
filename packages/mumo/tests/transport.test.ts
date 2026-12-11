@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MultiMediaPlayer } from '@mumo/media-player'
 import type { BarItem } from '@mumo/timeline'
-import { createTransport } from '../src/transport.svelte.js'
+import { createTransport } from '../src/media/transport.svelte.js'
 import { makeSession } from './helpers/session.js'
 
 /** A player that only records what it was asked to do. */

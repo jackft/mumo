@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { askConfirm } from '../ask.svelte.js'
+  import { askConfirm } from '../shell/ask.svelte.js'
   import type { Bookmark } from '@mumo/core'
   import type { ID } from '@mumo/core'
 

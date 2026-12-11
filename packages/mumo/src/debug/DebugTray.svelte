@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { trackHandleDrag } from '../dom.js'
+  import { trackHandleDrag } from '../ui/dom.js'
   import { onMount, onDestroy } from 'svelte'
   import type { MultiMediaPlayer, FrameStat } from '@mumo/media-player'
   import * as d3 from 'd3'

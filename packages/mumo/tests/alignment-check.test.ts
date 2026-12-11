@@ -1,7 +1,7 @@
 // Is a linked annotation's time plausible for the text it is linked to?
 import { describe, it, expect } from 'vitest'
 import { schema } from '@mumo/core'
-import { alignmentProblem, markExtents, timeOfMark, timeOfStretch } from '../src/alignmentCheck.js'
+import { alignmentProblem, markExtents, timeOfMark, timeOfStretch } from '../src/timeline/alignmentCheck.js'
 
 const mark = (id: string) => [{ type: 'annotation', attrs: { id } }]
 const doc = schema.nodeFromJSON({

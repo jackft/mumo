@@ -2,7 +2,7 @@
   import NestedPattern from './NestedPattern.svelte'
   import type { AnnotationStore, PatternSchema, Pattern, SlotInstance, ControlledVocabulary, ParticipantJSON } from '@mumo/core'
   import type { ID } from '@mumo/core'
-  import type { SlotFillMode } from '../patternTypes.js'
+  import type { SlotFillMode } from '../annotation/patternTypes.js'
 
   const {
     store,

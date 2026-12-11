@@ -9,8 +9,8 @@
 
 import type { FontEntry } from '@mumo/media-player'
 import type { SnapMode } from '@mumo/timeline'
-import { defaultBindings } from './keybindings.js'
-import type { KeyBindings } from './keybindings.js'
+import { defaultBindings } from './shell/keybindings.js'
+import type { KeyBindings } from './shell/keybindings.js'
 
 type Point = { x: number; y: number }
 

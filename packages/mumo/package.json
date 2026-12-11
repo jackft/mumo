@@ -5,9 +5,9 @@
   "type": "module",
   "exports": {
     "./App.svelte": "./src/App.svelte",
-    "./nativeMenu": "./src/nativeMenu.ts",
+    "./nativeMenu": "./src/shell/nativeMenu.ts",
     "./desktopApi": "./src/desktopApi.ts",
-    "./collectionTypes": "./src/collectionTypes.ts",
+    "./collectionTypes": "./src/collection/collectionTypes.ts",
     "./css/cmu-serif.css": "./src/css/cmu-serif.css"
   },
   "scripts": {

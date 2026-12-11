@@ -10,10 +10,10 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import type { ParticipantJSON } from '@mumo/core'
 import { setAllGlosses, setUttTiersVisible } from '@mumo/editor'
 import type { GlossEntry } from '@mumo/editor'
-import type { createPatternTools } from './patternTools.svelte.js'
+import type { createPatternTools } from './annotation/patternTools.svelte.js'
 import type { Session } from './session.svelte.js'
-import type { createTimelineData } from './timelineData.svelte.js'
-import type { createVideoTracks } from './videoTracks.svelte.js'
+import type { createTimelineData } from './timeline/timelineData.svelte.js'
+import type { createVideoTracks } from './media/videoTracks.svelte.js'
 
 export interface DerivedStateDeps {
   /** Marks changes the app derives by itself: they are not the user's edits. */

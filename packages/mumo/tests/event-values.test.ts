@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { AnnotationStore } from '@mumo/core'
 import { writeApiFor } from '@mumo/plugin-host'
 import { eventValueSlots, pinState, collectStateAssertions, STATE_ASSERTION_TYPE, type StateMachinesConfig } from '@mumo/plugin-state-machines'
-import { currentEventValues, eventValuePatch, parseEventValue } from '../src/eventArgs.js'
+import { currentEventValues, eventValuePatch, parseEventValue } from '../src/annotation/eventArgs.js'
 
 const config: StateMachinesConfig = {
   version: 1,

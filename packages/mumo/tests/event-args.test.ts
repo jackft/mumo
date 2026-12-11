@@ -6,7 +6,7 @@
 // calls against the same open dialog's callbacks.
 import { describe, it, expect } from 'vitest'
 import { AnnotationStore } from '@mumo/core'
-import { setEventArg, currentEventArgs } from '../src/eventArgs.js'
+import { setEventArg, currentEventArgs } from '../src/annotation/eventArgs.js'
 
 describe('setEventArg / currentEventArgs — the multi-slot editing session', () => {
   it('fills several argument roles of an n-ary event in one session, no reopen between them', () => {

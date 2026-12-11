@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { askConfirm } from '../ask.svelte.js'
+  import { askConfirm } from '../shell/ask.svelte.js'
   // Entity manager: define and edit the document's symbol table in a Tabulator
   // grid (the ParticipantsDlg idiom). Rows are entities; name/type/color edit
   // inline; props appear as dynamic columns. Scalar props (string/number/

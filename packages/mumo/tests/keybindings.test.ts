@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { eventKey, formatCombo, normalizeKeyEvent } from '../src/keybindings.js'
+import { eventKey, formatCombo, normalizeKeyEvent } from '../src/shell/keybindings.js'
 
 const press = (init: Partial<KeyboardEvent>): KeyboardEvent =>
   ({ key: '', code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...init }) as KeyboardEvent

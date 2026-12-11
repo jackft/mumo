@@ -4,8 +4,8 @@ import { describe, it, expect } from 'vitest'
 import { alignedAnnotations, alignmentsOf, AnnotationStore, isBareLinkTextlet, isSpareLinkTextlet, linkTextletFeatures, TEXTLET_TYPE, DEFAULT_LINK_DISPLAY, linkDisplayOf, REL_ALIGNED_WITH, symbolForValue, TokenStore } from '@mumo/core'
 import { schema } from '@mumo/core'
 import { emitMMEAF, parseMMEAF } from '@mumo/serialization'
-import { docToTimeline } from '../src/docToTimeline.js'
-import { linkableTiers } from '../src/transcriptLinks.svelte.js'
+import { docToTimeline } from '../src/timeline/docToTimeline.js'
+import { linkableTiers } from '../src/transcript/transcriptLinks.svelte.js'
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo='
 

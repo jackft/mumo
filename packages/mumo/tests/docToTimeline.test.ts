@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { docToTimeline } from '../src/docToTimeline.js'
+import { docToTimeline } from '../src/timeline/docToTimeline.js'
 import { docFromBlocks, createEmptyDoc, TokenStore, AnnotationStore, newId } from '@mumo/core'
 import type { TierDef, Annotation, LinguisticType, TokenRecord } from '@mumo/core'
 

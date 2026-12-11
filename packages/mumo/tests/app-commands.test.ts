@@ -2,12 +2,12 @@
 // id, so a typo or a removed command would leave a dead row.
 import { describe, expect, it } from 'vitest'
 import type * as Y from 'yjs'
-import { registerAppCommands } from '../src/appCommands.svelte.js'
-import { CommandRegistry } from '../src/commands.js'
+import { registerAppCommands } from '../src/shell/appCommands.svelte.js'
+import { CommandRegistry } from '../src/shell/commands.js'
 import type { Controllers } from '../src/controllers.js'
-import type { FileController } from '../src/fileController.js'
-import { ACTION_DEFS } from '../src/keybindings.js'
-import { appMenus, type MenuEntry } from '../src/menus.js'
+import type { FileController } from '../src/document/fileController.js'
+import { ACTION_DEFS } from '../src/shell/keybindings.js'
+import { appMenus, type MenuEntry } from '../src/shell/menus.js'
 import { inert, makeSession } from './helpers/session.js'
 
 function registered() {

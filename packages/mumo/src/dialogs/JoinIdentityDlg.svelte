@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CollabIdentity } from '../collab.js'
+  import type { CollabIdentity } from '../collab/collab.js'
 
   const { allowEmail = true, onjoin }: {
     allowEmail?: boolean

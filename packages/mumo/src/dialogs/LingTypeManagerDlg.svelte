@@ -4,7 +4,7 @@
   import type { CellComponent } from 'tabulator-tables'
   import 'tabulator-tables/dist/css/tabulator_simple.min.css'
   import type { AnnotationStore, LinguisticType, ControlledVocabulary, TierConstraint } from '@mumo/core'
-  import { notify } from '../ask.svelte.js'
+  import { notify } from '../shell/ask.svelte.js'
 
   const { store, lingTypes, vocabs, onconstraint, onclose }: {
     store: AnnotationStore

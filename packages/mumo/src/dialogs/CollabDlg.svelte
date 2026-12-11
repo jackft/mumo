@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CollabMode, CollabIdentity } from '../collab.js'
+  import type { CollabMode, CollabIdentity } from '../collab/collab.js'
   import type { CollabCapability } from '../embed.js'
 
   const { serverUrl, signalingUrl, capability = 'both', allowEmail = true,

@@ -11,7 +11,7 @@ import type {
   AnnotationSearchResult, CollectionDef, ParticipantFacets, CollectionItem, CollectionQuery, CollectionSearchResult,
   CompositeAnnQuery, CompositeUttQuery, FolderDocument, MetricFacet, PatternSearchResult, SavedQuery,
   SequenceQuery, SequenceSearchResult, TierOverlapQuery, TierOverlapSearchResult, UtteranceSearchResult,
-} from './collectionTypes.js'
+} from './collection/collectionTypes.js'
 
 /** One thing put into a curated collection. */
 export interface NewCollectionItem {

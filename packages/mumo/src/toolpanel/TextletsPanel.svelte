@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { askConfirm } from '../ask.svelte.js'
-  import { highlightOf, TEXTLET_HIGHLIGHTS } from '../textletHighlight.js'
+  import { askConfirm } from '../shell/ask.svelte.js'
+  import { highlightOf, TEXTLET_HIGHLIGHTS } from '../transcript/textletHighlight.js'
   import { onMount, tick } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import type { AnnotationStore, Annotation, Pattern, ControlledVocabulary, TextletCode, Suggestion, TokenStore, NoteEntry, EntityJSON } from '@mumo/core'
@@ -8,7 +8,7 @@
   import type { PMNode } from '@mumo/core'
   import { entityColorHex } from '@mumo/core'
   import EntityInlinePicker from '../dialogs/EntityInlinePicker.svelte'
-  import type { TextletTimelineLinks } from '../transcriptLinks.svelte.js'
+  import type { TextletTimelineLinks } from '../transcript/transcriptLinks.svelte.js'
 
   const { store, annotations, patterns, vocabs, doc, tokenStore, onDelete, onHoverMark, onScrollToMark, suggestMode = false, myAuthorId = 'Anonymous', timelineLinks, display, textletRequest = null }: {
     /** A textlet to open the panel on (live, or still only suggested). */

@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { AnnotationStore, ControlledVocabulary, LinkDisplay, VocabEntry } from '@mumo/core'
   import { linkDisplayOf, newId } from '@mumo/core'
-  import { notify } from '../ask.svelte.js'
-  import { readSymbolFile, SYMBOL_EXTENSIONS } from '../symbolImage.js'
+  import { notify } from '../shell/ask.svelte.js'
+  import { readSymbolFile, SYMBOL_EXTENSIONS } from '../media/symbolImage.js'
 
   const { store, vocabs, onclose }: {
     store: AnnotationStore

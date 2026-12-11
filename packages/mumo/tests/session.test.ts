@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { PluginClock } from '../src/pluginHost.svelte.js'
+import { PluginClock } from '../src/plugins/pluginHost.svelte.js'
 import { makeSession } from './helpers/session.js'
 
 describe('Session', () => {
