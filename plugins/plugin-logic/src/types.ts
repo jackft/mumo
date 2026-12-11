@@ -1,6 +1,6 @@
 import type { AnchorJSON, ID } from '@mumo/core'
 import type { CellDiagnosticCode } from '@mumo/symbolic-parser'
-import type { EpistemicStatus, GroundingActKind, GroundingStance, SymbolicProvenanceRelation } from '@mumo/core'
+import type { EpistemicStatus, GroundingActKind, GroundingStance, SymbolicProvenanceRelation } from './vocabulary.js'
 import type { GroundingMeasures } from './grounding.js'
 
 export interface LogicDiagnostic {

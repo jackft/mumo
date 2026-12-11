@@ -7,7 +7,7 @@
 // text is one textlet however many things link to it.
 
 import type { Node } from 'prosemirror-model'
-import { GROUNDING_ACT_TYPE, groundingActFields, isAnnotationReferenced, isSpareLinkTextlet, isTextlet, linkTextletFeatures, markAnchorOf, newId, TEXTLET_TYPE, textletOnMark, writeAnnotationAdd } from '@mumo/core'
+import { isAnnotationReferenced, isSpareLinkTextlet, isTextlet, linkTextletFeatures, markAnchorOf, newId, TEXTLET_TYPE, textletOnMark, writeAnnotationAdd } from '@mumo/core'
 import type { Annotation, AnnotationFeatures, ID } from '@mumo/core'
 import { markExtents } from '../timeline/alignmentCheck.js'
 import type { Session } from '../session.svelte.js'
@@ -139,8 +139,8 @@ export function releaseTextlet(session: Session, textletId: ID): void {
 /** A link to this annotation has gone: take it away too if it was only
  *  ever the end of a link and none is left. That is a textlet made for a
  *  link (see releaseTextlet), or the record of an utterance, a word or a
- *  nested pattern that a pattern slot, a proposition's evidence or a
- *  grounding act pointed at. */
+ *  nested pattern that a pattern slot, a relation or another annotation
+ *  pointed at. */
 export function releaseLinkEnd(session: Session, id: ID): void {
   const { store } = session
   const ann = store.getAnnotation(id)
@@ -156,32 +156,32 @@ export function releaseLinkEnd(session: Session, id: ID): void {
 /** Keep link-made textlets from outliving their links however the link went
  *  — unlinked here, by a plugin, or because what it pointed at was deleted
  *  (an entity, a timeline annotation, a proposition, a pattern). Watches
- *  the document's relations, pattern slots and grounding acts, and releases
- *  what one of them pointed at when it goes. */
+ *  the document's relations, pattern slots and the annotations that refer
+ *  to others (see the store's reference rules), and releases what one of
+ *  them pointed at when it goes. */
 export function watchLinkTextlets(session: Session): void {
   const { store } = session
   /** Relations and pattern slots as last seen, so that when one goes it can
    *  be traced to what it linked. */
   const relationEnds = new Map<ID, ID[]>()
   const slotFills = new Map<ID, ID[]>()
-  /** Where each grounding act was said. */
-  const saidBy = new Map<ID, ID>()
+  /** What each annotation refers to, for those that refer to anything. */
+  const referredBy = new Map<ID, ID[]>()
   const record = () => {
     relationEnds.clear()
     slotFills.clear()
-    saidBy.clear()
-    for (const ann of store.allAnnotations()) actChanged(ann)
+    referredBy.clear()
+    for (const ann of store.allAnnotations()) annotationChanged(ann)
     for (const relation of store.allRelations()) relationEnds.set(relation.id, [relation.source, relation.target])
     for (const pattern of store.allPatterns()) slotFills.set(pattern.id, pattern.slots.map(slot => slot.annotationId))
   }
   const loose = new Set<ID>()
   let pending = false
-  const actChanged = (ann: Annotation) => {
-    if (ann.type !== GROUNDING_ACT_TYPE) return
-    const before = saidBy.get(ann.id)
-    const now = groundingActFields(ann.features).said
-    if (now) saidBy.set(ann.id, now); else saidBy.delete(ann.id)
-    if (before && before !== now) letGo([before])
+  const annotationChanged = (ann: Annotation) => {
+    const before = referredBy.get(ann.id) ?? []
+    const now = store.referencesOf(ann)
+    if (now.length > 0) referredBy.set(ann.id, now); else referredBy.delete(ann.id)
+    letGo(before.filter(id => !now.includes(id)))
   }
   const letGo = (ids: readonly ID[]) => {
     for (const id of ids) loose.add(id)
@@ -202,12 +202,12 @@ export function watchLinkTextlets(session: Session): void {
     relationEnds.delete(id)
     if (ends) letGo(ends)
   })
-  store.on('annotation:add', actChanged)
-  store.on('annotation:update', actChanged)
+  store.on('annotation:add', annotationChanged)
+  store.on('annotation:update', annotationChanged)
   store.on('annotation:remove', id => {
-    const before = saidBy.get(id)
-    saidBy.delete(id)
-    if (before) letGo([before])
+    const before = referredBy.get(id)
+    referredBy.delete(id)
+    if (before) letGo(before)
   })
   const patternChanged = (pattern: { id: ID; slots: Array<{ annotationId: ID }> }) => {
     const now = pattern.slots.map(slot => slot.annotationId)

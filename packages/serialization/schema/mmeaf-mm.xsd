@@ -82,7 +82,7 @@
       <xs:element name="logic" type="mm:LogicType" minOccurs="0">
         <xs:annotation>
           <xs:documentation>
-            The built-in symbolic layer: propositions and the grounding acts
+            The Logic plugin's section (plugins/plugin-logic): propositions and the grounding acts
             about them.  Whatever they are anchored to (a mark anchor is an
             mm:anchor of type "mark" here).  Older files carry the same
             records as mm:textlet / mm:annotation with type "interpretation"

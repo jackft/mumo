@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AnnotationStore } from '@mumo/core'
-import { FEATURE_NAME, FEATURE_SOURCE, FEATURE_TERM, INTERPRETATION_TYPE, usesRelationSlot } from '@mumo/core'
+import { FEATURE_TERM, usesRelationSlot } from '@mumo/core'
+import { FEATURE_NAME, FEATURE_SOURCE, INTERPRETATION_TYPE } from '../src/vocabulary.js'
 import { commitProposition, relationsWithPending, suggestRelationAdd } from '../src/index.js'
 import { writeApiFor } from '@mumo/plugin-host'
 

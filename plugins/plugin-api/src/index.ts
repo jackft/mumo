@@ -16,7 +16,7 @@
 //  · A document whose plugins are absent must open fully; everything a plugin
 //    stores degrades to visible, editable plain annotations and strings.
 
-import type { AnchorJSON, AnnotationFeatures, AnnotationJSON, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core'
+import type { AnchorJSON, AnnotationFeatures, AnnotationJSON, AnnotationSection, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core'
 
 // ── Plugin shape ─────────────────────────────────────────────────────────────
 
@@ -72,6 +72,8 @@ export interface PluginContext {
    *  in suggest mode (change tracking) these become pending suggestions
    *  for review instead of edits. */
   write: WriteApi
+  /** How this plugin's annotations are written in the document file. */
+  files: FilesApi
   /** Services plugins offer one another, by name. */
   services: ServicesApi
   /** Playhead / media time. */
@@ -133,6 +135,29 @@ export interface WriteApi {
    *  The annotation may be live or only suggested: read what you are
    *  given, not the store. Ownership chains. */
   registerOwner(rule: (annotation: AnnotationJSON) => ID | null): Unsub
+  /** Say that an annotation of yours REFERS TO others without belonging to
+   *  them — e.g. "a grounding act refers to the textlet it was said at".
+   *  Return the ids it holds in its features (relations and pattern slots
+   *  are known already), or none. From this:
+   *   - what is referred to counts as in use: a textlet made for a link
+   *     stays while something refers to it and goes when nothing does, and
+   *     its menu lists what refers to it;
+   *   - accepting a suggested annotation that refers to a still-suggested
+   *     one accepts that one first.
+   *  As with `registerOwner`, read what you are given, not the store. */
+  registerReference(rule: (annotation: AnnotationJSON) => readonly ID[]): Unsub
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────
+
+export interface FilesApi {
+  /** Give your annotations elements of their own in the saved document
+   *  instead of the generic annotation-with-features form — worth it when
+   *  the file should be readable by people or by other programs. The
+   *  section is a description (see AnnotationSection); the app writes and
+   *  reads it. Without the plugin the file is still written whole, in the
+   *  generic form. */
+  registerAnnotationSection(section: AnnotationSection): Unsub
 }
 
 // ── Transcript ──────────────────────────────────────────────────────────────

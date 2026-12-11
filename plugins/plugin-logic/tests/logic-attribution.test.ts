@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { AnnotationStore, schema, newId } from '@mumo/core'
-import { FEATURE_EPISTEMIC_STATUS, FEATURE_PARTICIPANT, FEATURE_TARGET, FEATURE_TERM, GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, REL_REALIZES, T } from '@mumo/core'
+import { FEATURE_TERM, T } from '@mumo/core'
+import { FEATURE_EPISTEMIC_STATUS, FEATURE_PARTICIPANT, FEATURE_TARGET, GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, REL_REALIZES } from '../src/vocabulary.js'
 import { annAnchoringByAnnId, computationsByParticipant } from '../src/index.js'
 
 /** Make `participantId` the one who derived the cell: the cell is marked

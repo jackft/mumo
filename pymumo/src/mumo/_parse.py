@@ -14,10 +14,11 @@ FORMAT_VERSION = 1
 # The sections of mm:mumo_data, as the app's writer lists them
 # (tests/data/mm_sections.json). Every one is either read below or named
 # here as deliberately not read; tests/test_sections.py fails when the app
-# gains a section that is in neither.
+# gains a section that is in neither. (Sections that plugins describe for
+# their own annotations are not in that list: see register_annotation_section.)
 READ_SECTIONS = frozenset({
     'id_map', 'transcript_structure', 'marks', 'textlets', 'annotations', 'ann_features',
-    'logic', 'entities', 'relations', 'participants', 'pattern_schemas', 'patterns',
+    'entities', 'relations', 'participants', 'pattern_schemas', 'patterns',
     'bookmarks', 'plugin_data',
 })
 UNREAD_SECTIONS = {
@@ -74,7 +75,7 @@ def parse_mumo_data(file_path: str) -> dict:
     _parse_textlets(mm_el, result)
     _parse_annotations(mm_el, result)
     _parse_ann_features(mm_el, result)
-    _parse_logic(mm_el, result)
+    _parse_annotation_sections(mm_el, result)
     _parse_entities(mm_el, result)
     _parse_relations(mm_el, result)
     _parse_participants(mm_el, result)
@@ -314,58 +315,68 @@ def _parse_ann_features(mm_el: ET.Element, result: dict) -> None:
             result['ann_features'][ann_id] = {'features': _features_of(el), 'anchors': _anchors_of(el)}
 
 
-# -- logic (propositions and grounding acts) ---------------------------------
+# -- annotation sections ------------------------------------------------------
+#
+# Annotation types that have elements of their own in the file instead of the
+# generic mm:annotation / mm:feature form. The app is told about them by its
+# plugins (AnnotationSection in packages/core/src/annotation-section.ts);
+# here whoever reads those annotations registers the same description
+# (symbolic.py does, for mm:logic). A section nobody registered is not read.
 
-# attribute → feature name, mirroring packages/serialization/src/mmeaf-logic.ts
-_PROPOSITION_ATTRS = (('name', 'name'), ('label', 'label'), ('status', 'epistemicStatus'))
-_ACT_ATTRS = (('target', 'target'), ('participant', 'participant'), ('type', 'act'),
-              ('stance', 'stance'), ('replaces', 'replaces'), ('said', 'said'))
+_ANNOTATION_SECTIONS: list[dict] = []
 
 
-def _parse_logic(mm_el: ET.Element, result: dict) -> None:
-    """mm:logic: the built-in symbolic layer in its own elements.
+def register_annotation_section(section: dict) -> None:
+    """Describe a section: ``{'name': 'logic', 'elements': [{'type', 'group',
+    'tag', 'attributes', 'text', 'json', 'refs'}, …]}``. Each of the last
+    four maps a feature name to the attribute / child element it is written
+    under, as in the app."""
+    if not any(known['name'] == section['name'] for known in _ANNOTATION_SECTIONS):
+        _ANNOTATION_SECTIONS.append(section)
 
-    Decoded into the same records older files produce (type
-    'interpretation' / 'grounding-act' with a feature dict), filed under
-    'textlets' when mark-anchored and 'annotations' otherwise — so every
-    reader downstream is unaware of which shape the file used.
-    """
-    logic_el = mm_el.find(_q('logic'))
-    if logic_el is None:
-        return
-    for tag, ann_type, attrs in (('proposition', 'interpretation', _PROPOSITION_ATTRS),
-                                 ('act', 'grounding-act', _ACT_ATTRS)):
-        for el in logic_el.findall(f"{_q(tag + 's')}/{_q(tag)}"):
-            features = {}
-            for attr, feature in attrs:
-                value = el.get(attr)
-                if value is not None:
-                    features[feature] = value
-            if tag == 'act':
-                evidence = [e.get('ref') for e in el.findall(_q('evidence')) if e.get('ref') is not None]
-                if evidence:
-                    features['evidence'] = evidence
-            else:
-                source_el = el.find(_q('source'))
-                if source_el is not None:
-                    features['source'] = source_el.text or ''
-                term_el = el.find(_q('term'))
-                if term_el is not None:
-                    try:
-                        features['term'] = json.loads(term_el.text or '')
-                    except ValueError:
-                        pass
-            features.update(_features_of(el))  # open fields win, as in the app
-            anchors = _anchors_of(el)
-            rec = {'id': el.get('id', ''), 'type': ann_type, 'features': features}
-            mark = next((a for a in anchors if a.get('type') == 'mark'), None)
-            if mark is not None:
-                rec['mark_id'] = mark.get('mark_id', '')
-                rec['anchors'] = [a for a in anchors if a is not mark]
-                result['textlets'][rec['id']] = rec
-            else:
-                rec['anchors'] = anchors
-                result['annotations'][rec['id']] = rec
+
+def _parse_annotation_sections(mm_el: ET.Element, result: dict) -> None:
+    """Decode every registered section into ordinary annotation records (a
+    type and a feature dict), filed under 'textlets' when mark-anchored and
+    'annotations' otherwise — so every reader downstream is unaware of which
+    shape the file used."""
+    for section in _ANNOTATION_SECTIONS:
+        section_el = mm_el.find(_q(section['name']))
+        if section_el is None:
+            continue
+        for element in section['elements']:
+            for el in section_el.findall(f"{_q(element['group'])}/{_q(element['tag'])}"):
+                features = {}
+                for feature, attr in element.get('attributes', {}).items():
+                    value = el.get(attr)
+                    if value is not None:
+                        features[feature] = value
+                for feature, child in element.get('refs', {}).items():
+                    refs = [e.get('ref') for e in el.findall(_q(child)) if e.get('ref') is not None]
+                    if refs:
+                        features[feature] = refs
+                for feature, child in element.get('text', {}).items():
+                    child_el = el.find(_q(child))
+                    if child_el is not None:
+                        features[feature] = child_el.text or ''
+                for feature, child in element.get('json', {}).items():
+                    child_el = el.find(_q(child))
+                    if child_el is not None:
+                        try:
+                            features[feature] = json.loads(child_el.text or '')
+                        except ValueError:
+                            pass
+                features.update(_features_of(el))  # open fields win, as in the app
+                anchors = _anchors_of(el)
+                rec = {'id': el.get('id', ''), 'type': element['type'], 'features': features}
+                mark = next((a for a in anchors if a.get('type') == 'mark'), None)
+                if mark is not None:
+                    rec['mark_id'] = mark.get('mark_id', '')
+                    rec['anchors'] = [a for a in anchors if a is not mark]
+                    result['textlets'][rec['id']] = rec
+                else:
+                    rec['anchors'] = anchors
+                    result['annotations'][rec['id']] = rec
 
 
 # -- entities / relations / participants (first-class symbolic data) ----------

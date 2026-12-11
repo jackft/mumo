@@ -12,7 +12,7 @@ import type { AnnotationStore } from './store.js'
 export const STORE_READS = [
   // annotations
   'getAnnotation', 'allAnnotations', 'annotationsInRange', 'annotationsAtTime', 'byMarkId',
-  'childrenOf', 'parentOf', 'ownerOf', 'removedWith', 'groundingActsAbout',
+  'childrenOf', 'parentOf', 'ownerOf', 'removedWith', 'referencesOf', 'referrersOf',
   'getOrderedAnnotations', 'resolveTierConstraint', 'validateAnnotationTimes', 'getTokenTime',
   // tiers, participants, vocabularies
   'getTier', 'allTiers', 'allTiersOrdered', 'tierChildrenOf',

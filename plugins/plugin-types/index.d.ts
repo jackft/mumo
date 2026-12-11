@@ -27,6 +27,7 @@ declare module '@mumo/core' {
   	private yPatternGroups;
   	private ySuggestions;
   	private ownerRules;
+  	private referenceRules;
   	private yBookmarks;
   	private yTokenTimes;
   	private yAnnotationLists;
@@ -116,8 +117,17 @@ declare module '@mumo/core' {
   	 *  on dependent tiers and whatever belongs to any of them, all the way
   	 *  down. Just `[id]` when it is not a live annotation. */
   	removedWith(id: ID): ID[];
-  	/** Live grounding acts whose target is one of `targetIds`. */
-  	groundingActsAbout(targetIds: ReadonlySet<ID>): Annotation[];
+  	/** Say which annotations another refers to (see ReferenceRule). Returns a
+  	 *  function that withdraws the rule. */
+  	addReferenceRule(rule: ReferenceRule): () => void;
+  	/** The annotations `annotation` refers to in its features — whether it is
+  	 *  live or still only suggested. */
+  	referencesOf(annotation: AnnotationJSON): ID[];
+  	/** A live annotation as a patch would leave it (what a suggested update
+  	 *  would make of it). */
+  	private patchedAnnotation;
+  	/** Live annotations that refer to `id` in their features. */
+  	referrersOf(id: ID): Annotation[];
   	private _removeSingle;
   	getAnnotation(id: ID): Annotation | undefined;
   	allAnnotations(): Annotation[];
@@ -715,76 +725,15 @@ declare module '@mumo/core' {
   export const ARG_RELATION_PREFIX = "arg:";
   /** COCO 17-point person skeleton (center-normalized video coordinates). */
   export const COCO_KEYPOINT_SCHEMA: KeypointSchemaJSON;
-  export const DEFAULT_GROUNDING_POLICY: GroundingPolicy;
   export const DEFAULT_LINK_DISPLAY: LinkDisplay;
   export const DEFAULT_LT_ID = "default-lt";
   export const DEFAULT_ORIENTATION_LEVELS: readonly OrientationLevel[];
   export const DEFAULT_PUNCT_CHARS = ".,!?\u2026";
   /** Yjs transaction origin used for live drag ticks (not tracked by UndoManager). */
   export const DRAG_ORIGIN: unique symbol;
-  export const FEATURE_ACT = "act";
-  export const FEATURE_EPISTEMIC_STATUS = "epistemicStatus";
-  export const FEATURE_EVIDENCE = "evidence";
-  /** Plain-language name for a proposition (optional; the notebook `name` is
-   * an identifier, this is prose). */
-  export const FEATURE_LABEL = "label";
   /** Feature set on a textlet that was made as the text end of a link. */
   export const FEATURE_MADE_FOR_LINK = "madeForLink";
-  export const FEATURE_NAME = "name";
-  export const FEATURE_PARTICIPANT = "participant";
-  export const FEATURE_REPLACES = "replaces";
-  export const FEATURE_SAID = "said";
-  export const FEATURE_SOURCE = "source";
-  /** Older documents' holds/disputes field; read (as acknowledge/reject), never written. */
-  export const FEATURE_STANCE = "stance";
-  export const FEATURE_TARGET = "target";
   export const FEATURE_TERM = "term";
-  export const GROUNDING_ACT_KINDS: readonly [
-  	"introduce",
-  	"acknowledge",
-  	"trouble",
-  	"reject"
-  ];
-  /** Grounding act — the ONE stored shape for common-ground evidence: an
-   * ordinary event annotation recording that a participant, at a moment, did
-   * one of Traum's grounding acts (Traum 1994, as renamed for analysts) about
-   * a proposition (an interpretation cell):
-   *
-   *   introduce    puts the proposition forward (Traum: initiate)
-   *   acknowledge  shows it was understood / taken up
-   *   trouble      signals trouble with it (Traum: request repair) — it is
-   *                not grounded for them until they acknowledge it later
-   *   reject       understood it and does not accept it (disagreement — the
-   *                layer above grounding in Traum's model)
-   *
-   * An introduction or acknowledgement may also REPLACE another proposition
-   * (Traum's repair by the other party: a new unit superseding the old one,
-   * which is then dropped for that participant) — `replaces` names it.
-   *
-   * An act is ONE self-contained annotation — everything about it lives in
-   * its own features and anchors, never in side relations — so it is atomic
-   * under collaboration, change tracking (one suggestion), and undo:
-   *
-   *   features.target       the proposition it is about (annotation id)
-   *   features.participant  who (participant id)
-   *   features.act          the act kind above (absent: an older document —
-   *                         read from features.stance, see below)
-   *   features.evidence     action annotation ids: what was DONE (optional)
-   *   features.said         where it was SAID: the id of the textlet over the
-   *                         words (see textlet.ts), or of a record of the
-   *                         utterance or the word when it is said of one of
-   *                         those as a whole
-   *   features.replaces     on introduce/acknowledge: the proposition it supersedes
-   *   anchors               a time of its own, if it has one (older documents:
-   *                         also where it was said, as a mark / utterance)
-   *
-   * Ids in features may dangle after a deletion; readers ignore the dangling
-   * ones. Everything else — said vs. done, who derived the proposition,
-   * per-participant knowledge, common ground, latency — is DERIVED, never
-   * stored. */
-  export const GROUNDING_ACT_TYPE = "grounding-act";
-  export const GROUNDING_POLICY_KEY = "mumo:groundingPolicy";
-  export const INTERPRETATION_TYPE = "interpretation";
   /** Two keyframes closer than this (seconds) are the same keyframe: editing
    *  at a time already holding one replaces it rather than adding a sliver. */
   export const KEYFRAME_EPSILON_SEC = 0.001;
@@ -817,13 +766,8 @@ declare module '@mumo/core' {
   /** Relation type linking a textlet (source) to the timed annotation
    *  (target) its text is aligned with. */
   export const REL_ALIGNED_WITH = "aligned-with";
-  export const REL_CHALLENGED_BY = "challenged-by";
   /** Relation type linking a mention annotation to its entity. */
   export const REL_MENTIONS = "mentions";
-  /** Who performed an ACTION annotation (overrides its tier's participant). */
-  export const REL_PERFORMED_BY = "performed-by";
-  export const REL_REALIZES = "realizes";
-  export const REL_SUPPORTED_BY = "supported-by";
   export const REL_USES_PREFIX = "uses:";
   /** An EVENT is a time-anchored annotation read as "this happened": its
    * predicate is its type (or a `predicate` feature), its literal values are
@@ -849,7 +793,8 @@ declare module '@mumo/core' {
   	"parentOf",
   	"ownerOf",
   	"removedWith",
-  	"groundingActsAbout",
+  	"referencesOf",
+  	"referrersOf",
   	"getOrderedAnnotations",
   	"resolveTierConstraint",
   	"validateAnnotationTimes",
@@ -898,13 +843,6 @@ declare module '@mumo/core' {
   	"toJSON",
   	"on",
   	"off"
-  ];
-  /** The ANALYST's evidence for/against a proposition (artifact excerpts,
-   * transcript quotes, observed actions). Not participant stances — those are
-   * grounding acts. */
-  export const SYMBOLIC_PROVENANCE_RELATIONS: readonly [
-  	"supported-by",
-  	"challenged-by"
   ];
   export const T: {
   	sym: (name: string) => TermJSON;
@@ -1011,7 +949,6 @@ declare module '@mumo/core' {
   export function getTokenText(tokenId: ID, tokenStore: TokenStore, doc: PMNode, features?: Record<string, unknown>): string;
   export function getUttLabel(doc: PMNode, uttId: ID): string;
   export function getWordRangeText(doc: PMNode, fromWordId: ID, toWordId: ID, tokenStore?: TokenStore): string;
-  export function groundingActFields(features: Record<string, unknown>): GroundingActFields;
   export function hasLegacyEntityReferences(term: TermJSON): boolean;
   export function importCoco(store: TrackSetStore, opts: CocoImportOpts): TrackSet;
   export function importMot(store: TrackSetStore, opts: MotImportOpts): TrackSet;
@@ -1038,17 +975,11 @@ declare module '@mumo/core' {
   /** Whether a textlet was made for a link and has nothing of its own: it is
    *  there only as long as something links to it. */
   export function isBareLinkTextlet(ann: Pick<Annotation, "type" | "anchors" | "features">): boolean;
-  export function isEpistemicStatus(x: unknown): x is EpistemicStatus;
-  export function isGroundingActKind(x: unknown): x is GroundingActKind;
-  export function isGroundingPolicy(x: unknown): x is GroundingPolicy;
-  /** Whether some grounding act was said at this annotation. */
-  export function isSaidAt(store: Pick<StoreReader, "allAnnotations">, id: ID): boolean;
   /** Whether a textlet should go now that a link to it has gone: it was made
    *  for a link, has nothing of its own, and nothing links to it any more (no
-   *  relation either way, no pattern slot, no grounding act said there). A
-   *  textlet the user made, or one with a note or a code, always stays. */
-  export function isSpareLinkTextlet(store: Pick<StoreReader, "getAnnotation" | "allAnnotations" | "relationsFor" | "allPatterns">, textletId: ID): boolean;
-  export function isSymbolicProvenanceRelation(x: unknown): x is SymbolicProvenanceRelation;
+   *  relation either way, no pattern slot, no annotation that refers to it).
+   *  A textlet the user made, or one with a note or a code, always stays. */
+  export function isSpareLinkTextlet(store: Pick<StoreReader, "getAnnotation" | "referrersOf" | "relationsFor" | "allPatterns">, textletId: ID): boolean;
   export function isTerm(x: unknown): x is TermJSON;
   export function isTextlet(ann: Pick<Annotation, "type" | "anchors">): boolean;
   /** Returns true for any linguisticTypeId that marks a tier as the PM token layer. */
@@ -1112,7 +1043,6 @@ declare module '@mumo/core' {
    *  KEYFRAME_EPSILON_SEC), sorted. The box is clamped into the frame. */
   export function setKeyframe(keyframes: readonly VideoBoxKeyframeJSON[], t: number, box: ArtifactRectangleJSON): VideoBoxKeyframeJSON[];
   export function sortPatternsByDocPos(ids: ID[], patterns: Pattern[], doc: PMNode, store: AnnotationStore): ID[];
-  export function stanceOfAct(kind: GroundingActKind | null): GroundingStance;
   /** Feature/anchor patch as a suggestion (see the shape rule above). */
   export function suggestAnnotationPatch(store: AnnotationStore, id: ID, patch: AnnotationPatch): void;
   /** One relation edge as a suggestion — deduplicated against live edges and
@@ -1189,6 +1119,24 @@ declare module '@mumo/core' {
   	anchors: AnchorJSON[];
   	features: AnnotationFeatures;
   }
+  /** One annotation type's element. Each map is feature name → the name it
+   *  is written under. */
+  export interface AnnotationElement {
+  	/** The annotation type written this way. */
+  	type: string;
+  	/** The element that holds all of them, e.g. 'propositions'. */
+  	group: string;
+  	/** The element for one, e.g. 'proposition'. */
+  	tag: string;
+  	/** String features written as attributes. */
+  	attributes?: Readonly<Record<string, string>>;
+  	/** String features written as a child element's text. */
+  	text?: Readonly<Record<string, string>>;
+  	/** Object features written as JSON in a child element. */
+  	json?: Readonly<Record<string, string>>;
+  	/** Features listing ids, written as one child element per id. */
+  	refs?: Readonly<Record<string, string>>;
+  }
   export interface AnnotationFeatures {
   	/** Tier this annotation belongs to (drives ordered lists + tier index). */
   	tierId?: ID;
@@ -1215,6 +1163,11 @@ declare module '@mumo/core' {
   	/** `undefined` feature values mean "clear". */
   	features?: Record<string, unknown>;
   	anchors?: Annotation["anchors"];
+  }
+  export interface AnnotationSection {
+  	/** The section's element, e.g. 'logic'. */
+  	name: string;
+  	elements: readonly AnnotationElement[];
   }
   /** A source material shown in the Media pane. Core owns its stable identity
    *  and location metadata, but never stores the underlying binary bytes. */
@@ -1398,31 +1351,6 @@ declare module '@mumo/core' {
   		name: string;
   		type: "string" | "number" | "boolean";
   	}>;
-  }
-  /** A grounding act's stored fields, decoded defensively (documents are
-   * user data: wrong types read as absent). The ONE decoder every reader
-   * shares. `act` null = a positive act whose kind (introduce vs.
-   * acknowledge) is left to its order — older documents. */
-  export interface GroundingActFields {
-  	target: ID | null;
-  	participant: ID | null;
-  	act: GroundingActKind | null;
-  	stance: GroundingStance;
-  	evidence: ID[];
-  	/** What it was said at: a textlet, or a record of an utterance or a word. */
-  	said: ID | null;
-  	replaces: ID | null;
-  }
-  /** Document-stored common-ground MEASURE parameters (v1: quorum only).
-   * Stored under GROUNDING_POLICY_KEY in pluginData (round-trips via the
-   * .mumo store-extra sidecar) because it changes derived readings — it
-   * belongs with the data, citable in a methods section. The evidence
-   * TAXONOMY is not configurable; only the aggregation lens is. */
-  export interface GroundingPolicy {
-  	/** Participants with standing positive evidence required for an
-  	 *  interpretation to count as common ground. 'all' = every document
-  	 *  participant (never fewer than 2 — solo common ground is meaningless). */
-  	quorum: number | "all";
   }
   export interface KeypointDetection {
   	type: "keypoint";
@@ -1952,11 +1880,6 @@ declare module '@mumo/core' {
   };
   export type CoordinateSpace = "video" | "world";
   export type EntityPatch = Partial<Omit<EntityJSON, "id">>;
-  export type EpistemicStatus = "unspecified" | "observed" | "inferred";
-  export type GroundingActKind = typeof GROUNDING_ACT_KINDS[number];
-  /** What an act says about its participant's position: holds it (introduce,
-   * acknowledge), disputes it (reject), or is in trouble with it. */
-  export type GroundingStance = "holds" | "disputes" | "trouble";
   export type ID = string;
   export type ImageProvenance = {
   	kind: "screenshot";
@@ -1981,8 +1904,8 @@ declare module '@mumo/core' {
    *     accepts the owner first;
    *   - rejecting a suggested owner rejects what was suggested to belong to it.
    *  The annotation may be live or only suggested, so a rule reads what it is
-   *  given, not the store. The built-in rule: a grounding act belongs to the
-   *  proposition it is about. Plugins add their own (`ctx.write.registerOwner`). */
+   *  given, not the store. There are no built-in rules: plugins add their own
+   *  (`ctx.write.registerOwner`). */
   export type OwnerRule = (annotation: AnnotationJSON) => ID | null | undefined;
   /** Minimal structural interface for a ProseMirror document node. */
   export type PMNode = {
@@ -2012,6 +1935,15 @@ declare module '@mumo/core' {
   	kind: "collection";
   	id?: number;
   };
+  /** Says which annotations another REFERS TO without belonging to them — the
+   *  ids it holds in its features (relations and pattern slots are known
+   *  already). Two consequences:
+   *   - what is referred to counts as in use (see `referrersOf`);
+   *   - accepting a suggested annotation that refers to a still-suggested one
+   *     accepts that one first, so it never points at nothing.
+   *  Like an owner rule, it reads the annotation it is given, not the store.
+   *  Plugins add theirs with `ctx.write.registerReference`. */
+  export type ReferenceRule = (annotation: AnnotationJSON) => readonly ID[] | null | undefined;
   export type StoreReader = Pick<AnnotationStore, typeof STORE_READS[number]>;
   export type SuggestedChange = {
   	type: "textlet:add";
@@ -2096,7 +2028,6 @@ declare module '@mumo/core' {
   	startTime: number;
   	endTime: number;
   };
-  export type SymbolicProvenanceRelation = typeof SYMBOLIC_PROVENANCE_RELATIONS[number];
   /** Symbolic expressions are plain JSON terms stored as annotation features. */
   export type TermJSON = {
   	kind: "sym";
@@ -2507,7 +2438,7 @@ declare module '@mumo/symbolic-parser' {
 }
 
 declare module '@mumo/plugin-api' {
-  import { AnchorJSON, AnnotationFeatures, AnnotationJSON, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core';
+  import { AnchorJSON, AnnotationFeatures, AnnotationJSON, AnnotationSection, EntityJSON, EntityPatch, EventSchema, ID, PMNode, StoreReader } from '@mumo/core';
 
   /** The version of this contract. Bumped whenever a change here can break
    *  a plugin written against the previous one (a member removed or given a
@@ -2582,6 +2513,15 @@ declare module '@mumo/plugin-api' {
   	 *  and zooms), and fills its tile. Without it a `'media'` tile is given
   	 *  the app's own ctrl+scroll zoom and scroll panning. */
   	interactive?: boolean;
+  }
+  export interface FilesApi {
+  	/** Give your annotations elements of their own in the saved document
+  	 *  instead of the generic annotation-with-features form — worth it when
+  	 *  the file should be readable by people or by other programs. The
+  	 *  section is a description (see AnnotationSection); the app writes and
+  	 *  reads it. Without the plugin the file is still written whole, in the
+  	 *  generic form. */
+  	registerAnnotationSection(section: AnnotationSection): Unsub;
   }
   /** A media file linked to the document and loaded in the player. */
   export interface LinkedMedia {
@@ -2660,6 +2600,8 @@ declare module '@mumo/plugin-api' {
   	 *  in suggest mode (change tracking) these become pending suggestions
   	 *  for review instead of edits. */
   	write: WriteApi;
+  	/** How this plugin's annotations are written in the document file. */
+  	files: FilesApi;
   	/** Services plugins offer one another, by name. */
   	services: ServicesApi;
   	/** Playhead / media time. */
@@ -2878,6 +2820,17 @@ declare module '@mumo/plugin-api' {
   	 *  The annotation may be live or only suggested: read what you are
   	 *  given, not the store. Ownership chains. */
   	registerOwner(rule: (annotation: AnnotationJSON) => ID | null): Unsub;
+  	/** Say that an annotation of yours REFERS TO others without belonging to
+  	 *  them — e.g. "a grounding act refers to the textlet it was said at".
+  	 *  Return the ids it holds in its features (relations and pattern slots
+  	 *  are known already), or none. From this:
+  	 *   - what is referred to counts as in use: a textlet made for a link
+  	 *     stays while something refers to it and goes when nothing does, and
+  	 *     its menu lists what refers to it;
+  	 *   - accepting a suggested annotation that refers to a still-suggested
+  	 *     one accepts that one first.
+  	 *  As with `registerOwner`, read what you are given, not the store. */
+  	registerReference(rule: (annotation: AnnotationJSON) => readonly ID[]): Unsub;
   }
   /** The app menus a command can be listed in. `debug` is the Debug menu,
    *  which exists in development builds only. */

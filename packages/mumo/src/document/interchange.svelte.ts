@@ -251,7 +251,7 @@ export function createInterchange(session: Session, app: InterchangeDeps) {
     const ext = (file.path ?? file.file.name).split('.').pop()?.toLowerCase()
     let tmpl: Parameters<typeof buildTemplateMerge>[0]
     try {
-      tmpl = ext === 'mmetf' ? parseMMETF(text) : parseETF(text)
+      tmpl = ext === 'mmetf' ? parseMMETF(text, { annotationSections: session.pluginHost.annotationSections() }) : parseETF(text)
     } catch {
       void notify('Could not parse template file.')
       return

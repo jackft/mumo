@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { AnnotationStore, REL_MENTIONS } from '@mumo/core'
-import { argRelationType, INTERPRETATION_TYPE, REL_SUPPORTED_BY, usesRelationType } from '@mumo/core'
+import { argRelationType, usesRelationType } from '@mumo/core'
+import { INTERPRETATION_TYPE, REL_SUPPORTED_BY } from '../src/vocabulary.js'
 import { buildEntityViews } from '../src/index.js'
 
 describe('entity appearances', () => {

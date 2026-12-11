@@ -6,7 +6,7 @@
 // a link — and, on text that is already a textlet, what is on it and what
 // more can be done with it.
 
-import { GROUNDING_ACT_TYPE, getMarkRawText, groundingActFields, REL_ALIGNED_WITH, REL_MENTIONS, textletOnMark, writeRelationRemove } from '@mumo/core'
+import { getMarkRawText, REL_ALIGNED_WITH, REL_MENTIONS, textletOnMark, writeRelationRemove } from '@mumo/core'
 import type { Annotation, ID } from '@mumo/core'
 import type { MarkMenuEntry, SelectionMenuEntry } from '@mumo/editor'
 import { askConfirm } from '../shell/ask.svelte.js'
@@ -64,9 +64,7 @@ export function createTextletMenus(session: Session, app: Deps) {
     for (const { code, from } of transcriptLinks.codesOn(textlet.id)) {
       entries.push({ title: from ? `${code.value} · ${from}` : code.value, detail: 'remove code', run: () => { transcriptLinks.takeCodeOff(textlet.id, code) } })
     }
-    for (const act of store.allAnnotations()) {
-      if (act.type === GROUNDING_ACT_TYPE && groundingActFields(act.features).said === textlet.id) entries.push({ title: nameOf(act), detail: 'said here' })
-    }
+    for (const referrer of store.referrersOf(textlet.id)) entries.push({ title: nameOf(referrer), detail: 'refers here' })
     for (const pattern of store.allPatterns()) {
       if (!pattern.slots.some(slot => slot.annotationId === textlet.id)) continue
       entries.push({ title: store.getPatternSchema(pattern.schemaId)?.name ?? 'pattern', detail: 'pattern slot' })

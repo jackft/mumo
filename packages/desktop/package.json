@@ -33,6 +33,7 @@
     "@mumo/media-player": "workspace:*",
     "@mumo/mumo": "workspace:*",
     "@mumo/plugin-host": "workspace:*",
+    "@mumo/plugin-logic": "workspace:*",
     "@mumo/serialization": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/better-sqlite3": "^7.6.13",

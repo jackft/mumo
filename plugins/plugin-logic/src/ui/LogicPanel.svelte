@@ -14,7 +14,7 @@
   // ("Grounding" is reserved for the common-ground vocabulary: grounding
   // acts, ratification, the CG measure — never transcript attachment.)
   import type { ID } from '@mumo/core'
-  import type { EpistemicStatus, GroundingActKind, SymbolicProvenanceRelation } from '@mumo/core'
+  import type { EpistemicStatus, GroundingActKind, SymbolicProvenanceRelation } from '../vocabulary.js'
   import { createCalculusEditorView, selectAll } from '@mumo/editor'
   import type { CellFillMode } from '../types.js'
   import type { LogicAct, LogicActions, LogicRow, LogicRelationRef, LogicRelationTarget } from '../index.js'

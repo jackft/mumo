@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { AnnotationStore, USER_ORIGIN, marksFreedByRemoving, writeAnnotationRemove } from '@mumo/core'
 import type { Annotation } from '@mumo/core'
-import { GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, TEXTLET_TYPE, groundingActFields, isSpareLinkTextlet, linkTextletFeatures } from '@mumo/core'
+import { TEXTLET_TYPE, isSpareLinkTextlet, linkTextletFeatures } from '@mumo/core'
+import { GROUNDING_ACT_TYPE, INTERPRETATION_TYPE, groundingActFields, groundingActOwner, groundingActReferences } from '../src/vocabulary.js'
 import {
   addGroundingAct, placeGroundingAct, updateGroundingAct,
 } from '../src/index.js'
@@ -32,6 +33,9 @@ describe('grounding writes', () => {
 
   beforeEach(() => {
     store = new AnnotationStore()
+    // What the plugin tells the document when it is activated.
+    store.addOwnerRule(groundingActOwner)
+    store.addReferenceRule(groundingActReferences)
     A = store.addParticipant('A').id
     B = store.addParticipant('B').id
     store.addAnnotation(INTERPRETATION_TYPE, [{ type: 'mark', markId: 'm-x' }], { source: 'x = 1' }, 'x')

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Annotation, EntityJSON, ParticipantJSON, Relation } from '@mumo/core'
-import { FEATURE_EPISTEMIC_STATUS, FEATURE_NAME, FEATURE_SOURCE, FEATURE_TERM, INTERPRETATION_TYPE, REL_SUPPORTED_BY, T, GROUNDING_ACT_TYPE } from '@mumo/core'
+import { FEATURE_TERM, T } from '@mumo/core'
+import { FEATURE_EPISTEMIC_STATUS, FEATURE_NAME, FEATURE_SOURCE, INTERPRETATION_TYPE, REL_SUPPORTED_BY, GROUNDING_ACT_TYPE } from '../src/vocabulary.js'
 import { buildLogicModel, commonGroundBetween, commonGroundStateAt, describeGroundingPolicy } from '../src/index.js'
 
 const participants: ParticipantJSON[] = [{ id: 'p-a', label: 'A' }]

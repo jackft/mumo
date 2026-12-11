@@ -17,9 +17,9 @@
  * from the `order` attribute, so this grouping is semantically equivalent.
  */
 
-import type { AnchorJSON, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
+import type { AnchorJSON, AnnotationSection, AnnotationStore, EntityJSON, TokenStore } from '@mumo/core'
 import { newId } from '@mumo/core'
-import { isLogicType, logicToMM } from './mmeaf-logic.js'
+import { annotationToElement, elementForType } from './annotation-sections.js'
 import { cdataSections } from './cdata.js'
 import { MMEAF_FORMAT_VERSION } from './format-version.js'
 import { markAnchorOf } from '@mumo/core'
@@ -47,6 +47,9 @@ export interface PitchConfigMeta {
 export type EmitMMEAFOptions = EmitEAFOptions & {
   /** Pitch-generation metadata, emitted as <mm:pitch_config>. */
   pitchConfig?: PitchConfigMeta
+  /** Annotation types that have elements of their own (see AnnotationSection
+   *  in @mumo/core). Without one, an annotation is a generic mm:annotation. */
+  annotationSections?: readonly AnnotationSection[]
 }
 
 function pitchSettingsToObj(s: PitchSettingsMeta): Record<string, unknown> {
@@ -194,6 +197,11 @@ export function emitMMEAF(
 
   const mumoData: Record<string, unknown> = { '@_format_version': String(MMEAF_FORMAT_VERSION) }
   const cdata = cdataSections(newId())
+  const sections = opts.annotationSections ?? []
+  /** The element an annotation has in a section of its own, if any. (An
+   *  annotation on a tier is in the EAF layer whatever its type.) */
+  const sectionElement = (a: { type: string; features: Record<string, unknown> }) =>
+    a.features['tierId'] ? undefined : elementForType(sections, a.type)
 
   // mm:id_map
   // EAF ANNOTATION_IDs are sequential ("a1", "a2", …) and mumo IDs are not valid
@@ -565,10 +573,11 @@ export function emitMMEAF(
         '@_end_ms':   String(Math.round(c.endTime   * 1000)),
       })
 
-    } else if (c.type === 'annotation:add' && isLogicType(c.annotation.type) && !c.annotation.features['tierId']) {
-      // A pending proposition/act has the same element as a live one.
-      const { tag, el } = logicToMM(c.annotation, anchorsToMM(c.annotation.anchors), featureElems, cdata)
-      suggestionElems.push({ ...base, '@_type': 'add_annotation', [tag]: [el] })
+    } else if (c.type === 'annotation:add' && sectionElement(c.annotation)) {
+      // A pending annotation has the same element as a live one.
+      const element = sectionElement(c.annotation)!
+      const el = annotationToElement(element, c.annotation, anchorsToMM(c.annotation.anchors), featureElems, cdata)
+      suggestionElems.push({ ...base, '@_type': 'add_annotation', [`mm:${element.tag}`]: [el] })
 
     } else if (c.type === 'annotation:add') {
       const a  = c.annotation
@@ -782,8 +791,8 @@ export function emitMMEAF(
   // mm:textlets
 
   type TC = { value: string; vocabEntryId?: string; vocabId?: string }
-  // (propositions and grounding acts have their own section — mm:logic below)
-  const textlets = store.allAnnotations().filter(a => !isLogicType(a.type) && a.anchors.some(x => x.type === 'mark'))
+  // (annotations with a section of their own are written there — see below)
+  const textlets = store.allAnnotations().filter(a => !sectionElement(a) && a.anchors.some(x => x.type === 'mark'))
   if (textlets.length > 0) {
     const textletElems: Record<string, unknown>[] = []
     for (const ann of textlets) {
@@ -825,17 +834,18 @@ export function emitMMEAF(
     if (textletElems.length > 0) mumoData['mm:textlets'] = { 'mm:textlet': textletElems }
   }
 
-  // mm:logic — propositions and grounding acts, whatever they are anchored
-  // to (a mark anchor is an mm:anchor here, like any other).
-  const logicAnnotations = store.allAnnotations().filter(a => isLogicType(a.type) && !a.features['tierId'])
-  if (logicAnnotations.length > 0) {
-    const encoded = logicAnnotations.map(ann => logicToMM(ann, anchorsToMM(ann.anchors), featureElems, cdata))
-    const logic: Record<string, unknown> = {}
-    for (const [group, tag] of [['mm:propositions', 'mm:proposition'], ['mm:acts', 'mm:act']] as const) {
-      const elements = encoded.filter(item => item.tag === tag).map(item => item.el)
-      if (elements.length > 0) logic[group] = { [tag]: elements }
+  // Annotation sections — the types a plugin has described elements for,
+  // whatever they are anchored to (a mark anchor is an mm:anchor here, like
+  // any other).
+  for (const section of sections) {
+    const groups: Record<string, unknown> = {}
+    for (const element of section.elements) {
+      const elements = store.allAnnotations()
+        .filter(a => sectionElement(a) === element)
+        .map(ann => annotationToElement(element, ann, anchorsToMM(ann.anchors), featureElems, cdata))
+      if (elements.length > 0) groups[`mm:${element.group}`] = { [`mm:${element.tag}`]: elements }
     }
-    mumoData['mm:logic'] = logic
+    if (Object.keys(groups).length > 0) mumoData[`mm:${section.name}`] = groups
   }
 
   // mm:annotations
@@ -847,7 +857,7 @@ export function emitMMEAF(
   // the same utterance or token.
 
   const storeOnlyAnnotations = store.allAnnotations().filter(a =>
-    !isLogicType(a.type) &&
+    !sectionElement(a) &&
     (!a.features['tierId'] || eafUnrepresentable.has(a.id)) &&
     !a.anchors.some(x => x.type === 'mark')
   )

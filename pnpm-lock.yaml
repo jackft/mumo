@@ -102,6 +102,9 @@ importers:
       '@mumo/plugin-host':
         specifier: workspace:*
         version: link:../../plugins/plugin-host
+      '@mumo/plugin-logic':
+        specifier: workspace:*
+        version: link:../../plugins/plugin-logic
       '@mumo/serialization':
         specifier: workspace:*
         version: link:../serialization
@@ -524,6 +527,9 @@ importers:
       '@mumo/plugin-host':
         specifier: workspace:*
         version: link:../plugin-host
+      '@mumo/serialization':
+        specifier: workspace:*
+        version: link:../../packages/serialization
       svelte:
         specifier: ^5.57.3
         version: 5.57.3(@typescript-eslint/types@8.72.2)

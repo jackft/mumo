@@ -11,7 +11,8 @@
 
 import type { Annotation, ArtifactJSON, EntityJSON, ID, Relation } from '@mumo/core'
 import { REL_MENTIONS } from '@mumo/core'
-import { argRelationName, INTERPRETATION_TYPE, REL_CHALLENGED_BY, REL_SUPPORTED_BY, usesRelationSlot } from '@mumo/core'
+import { argRelationName, usesRelationSlot } from '@mumo/core'
+import { INTERPRETATION_TYPE, REL_CHALLENGED_BY, REL_SUPPORTED_BY } from './vocabulary.js'
 
 export type EntityAppearanceKind = 'said' | 'shown' | 'event' | 'proposition' | 'evidence'
 

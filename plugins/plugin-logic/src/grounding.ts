@@ -6,7 +6,7 @@
 // Nothing here is persisted: the document stores the acts; every reading is
 // derived.
 
-import type { GroundingActKind, GroundingPolicy, GroundingStance } from '@mumo/core'
+import type { GroundingActKind, GroundingPolicy, GroundingStance } from './vocabulary.js'
 
 /** The least an act must say to be reasoned about. */
 export interface GroundingActLike {

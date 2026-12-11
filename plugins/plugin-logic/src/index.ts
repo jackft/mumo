@@ -3,7 +3,8 @@
 // The panels that render it are in ./ui (a separate entry, '@mumo/plugin-logic/ui',
 // so this one stays importable without a Svelte compiler).
 //
-//   core      stores the vocabulary (annotations, relations, entities)
+//   core      stores annotations, relations and entities, of any type
+//   vocabulary  names the ones that are Logic's (this package)
 //   symbolic-parser  parses and evaluates terms
 //   logic     reads a whole document into rows, acts, measures and graph
 //             projections (this package), and writes grounding acts back
@@ -11,6 +12,8 @@
 // Nothing here imports Svelte or the DOM; the panels are thin renderers
 // over these values.
 
+export * from './vocabulary.js'
+export { logicFileSection } from './file-section.js'
 export { buildLogicModel, describeGroundingPolicy, storedGroundingPolicy, commonGroundBetween } from './model.js'
 export type { LogicAnchoring, LogicModel, LogicModelInput } from './model.js'
 export { ratifierStatusAt, commonGroundStateAt, resolvedQuorum, groundingMeasures, presenterIds, introducingActs, isDerivedStatus, classifyGroundingActs } from './grounding.js'

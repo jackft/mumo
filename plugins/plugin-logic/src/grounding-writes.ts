@@ -11,8 +11,8 @@
 
 import type { Annotation, ID, StoreReader } from '@mumo/core'
 import { pendingAddSuggestion } from '@mumo/core'
-import { FEATURE_ACT, FEATURE_EVIDENCE, FEATURE_PARTICIPANT, FEATURE_REPLACES, FEATURE_SAID, FEATURE_STANCE, FEATURE_TARGET, GROUNDING_ACT_TYPE, groundingActFields } from '@mumo/core'
-import type { GroundingActKind } from '@mumo/core'
+import { FEATURE_ACT, FEATURE_EVIDENCE, FEATURE_PARTICIPANT, FEATURE_REPLACES, FEATURE_SAID, FEATURE_STANCE, FEATURE_TARGET, GROUNDING_ACT_TYPE, groundingActFields, groundingActsAbout } from './vocabulary.js'
+import type { GroundingActKind } from './vocabulary.js'
 import type { WriteApi } from '@mumo/plugin-api'
 
 /** What a Logic writer works on: the document to read and the way to change it. */
@@ -52,7 +52,7 @@ export interface GroundingActSpec {
 export function defaultActKind(store: StoreReader, cellId: ID): GroundingActKind {
   const suggested = store.allSuggestions().flatMap(({ change }) =>
     change.type === 'annotation:add' && change.annotation.type === GROUNDING_ACT_TYPE ? [change.annotation] : [])
-  const introduced = [...store.groundingActsAbout(new Set([cellId])), ...suggested].some(act => {
+  const introduced = [...groundingActsAbout(store, new Set([cellId])), ...suggested].some(act => {
     const fields = groundingActFields(act.features)
     if (fields.target !== cellId) return false
     return fields.act === 'introduce' || (fields.act === null && fields.stance === 'holds')

@@ -10,7 +10,8 @@
 import type { ID } from '@mumo/core'
 import { pendingAddSuggestion, relationsWithPending } from '@mumo/core'
 import { buildEvalEnv, parseCell } from '@mumo/symbolic-parser'
-import { FEATURE_NAME, FEATURE_SOURCE, FEATURE_TERM } from '@mumo/core'
+import { FEATURE_TERM } from '@mumo/core'
+import { FEATURE_NAME, FEATURE_SOURCE } from './vocabulary.js'
 import type { LogicDocument } from './grounding-writes.js'
 import { envWithReferenceAliases, syncEntityReferences } from './references.js'
 

@@ -12,7 +12,7 @@
 // that one contribution instead of taking down the timeline, a panel, or a
 // keystroke for the whole app.
 
-import type { AnnotationJSON, AnnotationStore, EntityJSON, EventSchema, ID, OwnerRule, PMNode, UnmetPluginUses, WriteMode } from '@mumo/core'
+import type { AnnotationJSON, AnnotationSection, AnnotationStore, EntityJSON, EventSchema, ID, OwnerRule, PMNode, ReferenceRule, UnmetPluginUses, WriteMode } from '@mumo/core'
 import { marksFreedByRemoving, readOnlyStore, recordPluginUse, unmetPluginUses, writeAnnotationAdd, writeAnnotationRemove, writeAnnotationUpdate, writeEntityAdd, writeEntityRemove, writeEntityUpdate, writeModeFor, writeRelationAdd, writeRelationRemove } from '@mumo/core'
 import type {
   MumoPlugin, PluginContext, Unsub, TimeApi, WriteApi, MediaApi,
@@ -76,8 +76,8 @@ export interface PluginHostOptions {
 export function writeApiFor(
   store: AnnotationStore,
   mode: () => WriteMode = () => ({ suggest: false }),
-  hooks: { removeMark(markId: ID): void; addOwnerRule(rule: OwnerRule): Unsub } = {
-    removeMark: () => {}, addOwnerRule: rule => store.addOwnerRule(rule),
+  hooks: { removeMark(markId: ID): void; addOwnerRule(rule: OwnerRule): Unsub; addReferenceRule(rule: ReferenceRule): Unsub } = {
+    removeMark: () => {}, addOwnerRule: rule => store.addOwnerRule(rule), addReferenceRule: rule => store.addReferenceRule(rule),
   },
 ): WriteApi {
   return {
@@ -106,6 +106,7 @@ export function writeApiFor(
     transact: (writes) => { store.transact(writes) },
     suggesting: () => mode().suggest,
     registerOwner: rule => hooks.addOwnerRule(rule),
+    registerReference: rule => hooks.addReferenceRule(rule),
   }
 }
 
@@ -151,6 +152,7 @@ export class PluginHost {
   private documentListeners = new Map<string, Array<(doc: PMNode) => void>>()  // pluginId → cbs
   private pendingDocument: PMNode | null = null
   private services = new Map<string, { pluginId: string; service: unknown }>()
+  private sections: AnnotationSection[] = []
   private serviceUses: ServiceUse[] = []
   private writeMode: () => WriteMode
   private transcript: TranscriptHost
@@ -314,6 +316,12 @@ export class PluginHost {
   }
 
   activeIds(): string[] { return [...this.active.keys()] }
+
+  /** The file sections the active plugins have described for their
+   *  annotations: what to hand the serializer when saving or opening. */
+  annotationSections(): AnnotationSection[] {
+    return [...this.sections]
+  }
 
   /** The plugins the document has data from that are not loaded here, or
    *  are loaded in an older version than the one that wrote it. */
@@ -505,6 +513,7 @@ export class PluginHost {
       removeMark: markId => { this.transcript.removeMark(markId) },
       // A rule that throws must not break every removal in the document.
       addOwnerRule: rule => track(store.addOwnerRule(annotation => this.guard(pluginId, 'owner rule', () => rule(annotation), null))),
+      addReferenceRule: rule => track(store.addReferenceRule(annotation => this.guard(pluginId, 'reference rule', () => rule(annotation), null))),
     })
     /** Do a write and, in the same step, note in the document that this
      *  plugin wrote to it (see core's plugin-uses.ts). */
@@ -544,6 +553,12 @@ export class PluginHost {
         add: (type, anchors, features) => recording(type, () => write.add(type, anchors, features)),
         addRelation: (type, source, target) => { recording(type, () => { write.addRelation(type, source, target) }) },
         addEntity: (type, name, props) => recording(type, () => write.addEntity(type, name, props)),
+      },
+      files: {
+        registerAnnotationSection: (section) => {
+          this.sections.push(section)
+          return track(() => { remove(this.sections, section) })
+        },
       },
       services: {
         provide: (name, service) => {

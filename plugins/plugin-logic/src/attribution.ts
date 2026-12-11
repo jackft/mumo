@@ -5,10 +5,10 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import type { AnchorJSON, AnnotationJSON, ID, StoreReader } from '@mumo/core'
 import { markAnchorOf } from '@mumo/core'
-import { FEATURE_EPISTEMIC_STATUS, GROUNDING_ACT_TYPE, groundingActFields, INTERPRETATION_TYPE, REL_REALIZES } from '@mumo/core'
+import { FEATURE_EPISTEMIC_STATUS, GROUNDING_ACT_TYPE, groundingActFields, INTERPRETATION_TYPE, REL_REALIZES } from './vocabulary.js'
 import { isDerivedStatus, presenterIds } from './grounding.js'
 import type { CellResolution } from '@mumo/symbolic-parser'
-import type { GroundingActKind, GroundingStance } from '@mumo/core'
+import type { GroundingActKind, GroundingStance } from './vocabulary.js'
 
 export interface ComputationAttribution {
   participant: string

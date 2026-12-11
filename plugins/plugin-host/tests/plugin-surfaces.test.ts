@@ -2,7 +2,7 @@
 // asking the user to point at something, entries in the selection menu,
 // saying what a removal takes with it, and naming its annotations.
 import { describe, it, expect } from 'vitest'
-import { AnnotationStore, describeUnmetPluginUses, pluginUses } from '@mumo/core'
+import { AnnotationStore, describeUnmetPluginUses, isSpareLinkTextlet, linkTextletFeatures, pluginUses } from '@mumo/core'
 import type { MumoPlugin, PluginContext, TimeApi, TranscriptPick } from '@mumo/plugin-api'
 import { PluginHost } from '../src/host.js'
 import type { TranscriptHost } from '../src/host.js'
@@ -115,6 +115,60 @@ describe('picks', () => {
     ctx.transcript.requestPick({ prompt: 'a', onPick: () => {} })
     host.deactivate('p')
     expect(host.armedPick()).toBeNull()
+  })
+})
+
+describe('references: annotations that point at another', () => {
+  // A "quote" refers to the textlet it quotes, without belonging to it.
+  const quoteRefers = (c: PluginContext) => c.write.registerReference(annotation => {
+    const quotes = annotation.features['quotes']
+    return annotation.type === 'quote' && typeof quotes === 'string' ? [quotes] : []
+  })
+
+  it('what is referred to is in use while the reference lasts', () => {
+    const { store } = hostWith(quoteRefers)
+    const textlet = store.addAnnotation('textlet', [{ type: 'mark', markId: 'm-1' }], linkTextletFeatures())
+    expect(isSpareLinkTextlet(store, textlet.id)).toBe(true)
+    const quote = store.addAnnotation('quote', [], { quotes: textlet.id })
+    expect(store.referencesOf(quote)).toEqual([textlet.id])
+    expect(store.referrersOf(textlet.id).map(ann => ann.id)).toEqual([quote.id])
+    expect(isSpareLinkTextlet(store, textlet.id)).toBe(false)
+    store.removeAnnotation(quote.id)
+    expect(isSpareLinkTextlet(store, textlet.id)).toBe(true)
+  })
+
+  it('accepting a suggested annotation accepts the suggested one it refers to first', () => {
+    const { store } = hostWith(quoteRefers)
+    const textlet = store.addSuggestion({ type: 'textlet:add', annotation: { id: 't-1', type: 'textlet', anchors: [{ type: 'word-range', fromWordId: 'w1', toWordId: 'w2' }], features: {} } }, 'user:local')
+    const quote = store.addSuggestion({ type: 'annotation:add', annotation: { id: 'q-1', type: 'quote', anchors: [], features: { quotes: 't-1' } } }, 'user:local')
+    store.acceptSuggestion(quote.id)
+    expect(store.getAnnotation('q-1')).toBeDefined()
+    expect(store.getAnnotation('t-1')).toBeDefined()
+    expect(store.allSuggestions().some(s => s.id === textlet.id)).toBe(false)
+  })
+
+  it('the rule goes with its plugin, and one that throws breaks nothing', () => {
+    const errors: string[] = []
+    const store = new AnnotationStore()
+    const host = new PluginHost(store, fakeTime, { onPluginError: (_id, what) => errors.push(what) })
+    host.use({ id: 'bad', apiVersion: 1, activate: c => { c.write.registerReference(() => { throw new Error('boom') }) } })
+    host.use({ id: 'good', apiVersion: 1, activate: quoteRefers })
+    const textlet = store.addAnnotation('textlet', [], {})
+    store.addAnnotation('quote', [], { quotes: textlet.id })
+    expect(store.referrersOf(textlet.id)).toHaveLength(1)
+    expect(errors).toContain('reference rule')
+    host.deactivate('good')
+    expect(store.referrersOf(textlet.id)).toEqual([])
+  })
+})
+
+describe('file sections: annotations with elements of their own', () => {
+  it('offers the sections its active plugins described, for as long as they are active', () => {
+    const section = { name: 'quotes', elements: [{ type: 'quote', group: 'list', tag: 'quote', attributes: { quotes: 'of' } }] }
+    const { host } = hostWith(c => { c.files.registerAnnotationSection(section) })
+    expect(host.annotationSections()).toEqual([section])
+    host.deactivate('p')
+    expect(host.annotationSections()).toEqual([])
   })
 })
 

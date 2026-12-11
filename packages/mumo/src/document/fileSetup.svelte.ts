@@ -26,6 +26,7 @@ export interface FileSetupDeps {
 export function createFileController(session: Session, app: FileSetupDeps): FileController {
   const { store } = session
   const { docFile, interchange, userPlugins } = app
+  const annotationSections = () => session.pluginHost.annotationSections()
 
   const filecontroller = new FileController(session.platform, {
     mayReplaceDocument: () => app.settleUnsavedWork('opening another document'),
@@ -66,14 +67,14 @@ export function createFileController(session: Session, app: FileSetupDeps): File
     .registerImporter({
       id: 'mmeaf', label: 'MMEAF', extensions: ['mmeaf'],
       import(text) {
-        const p = parseMMEAF(text)
+        const p = parseMMEAF(text, { annotationSections: annotationSections() })
         return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs, entities: p.entities, artifacts: p.artifacts, relations: p.relations, pluginData: p.pluginData }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont, suggestions: p.suggestions }
       },
     })
     .registerImporter({
       id: 'mmetf', label: 'MMEAF template', extensions: ['mmetf'], isTemplate: true,
       import(text) {
-        const p = parseMMETF(text)
+        const p = parseMMETF(text, { annotationSections: annotationSections() })
         return { docJSON: p.doc as object, storeData: { annotations: p.annotations, tiers: p.tiers, vocabularies: p.vocabularies, linguisticTypes: p.linguisticTypes, patternSchemas: p.patternSchemas, patterns: p.patterns, participants: p.participants, symbolDefs: p.symbolDefs, entities: p.entities, artifacts: p.artifacts, relations: p.relations, pluginData: p.pluginData }, tokens: p.tokens, tokenTimes: p.tokenTimes, transcriptFont: p.transcriptFont }
       },
     })
@@ -89,6 +90,7 @@ export function createFileController(session: Session, app: FileSetupDeps): File
       id: 'mmeaf', label: 'MMEAF', extension: 'mmeaf',
       export({ docJSON, store: s, tokenStore: ts, opts }) {
         return emitMMEAF(docJSON as never, s, {
+          annotationSections: annotationSections(),
           ...(opts?.language !== undefined ? { language: opts.language } : {}),
           ...(opts?.mediaUrl !== undefined ? { mediaUrl: opts.mediaUrl } : {}),
           ...(opts?.mimeType ? { mimeType: opts.mimeType } : {}),
@@ -108,7 +110,7 @@ export function createFileController(session: Session, app: FileSetupDeps): File
     })
     .registerExporter({
       id: 'mmetf', label: 'MMEAF template', extension: 'mmetf', isTemplate: true,
-      export({ store: s }) { return emitMMETF(s) },
+      export({ store: s }) { return emitMMETF(s, { annotationSections: annotationSections() }) },
     })
     .registerExporter({
       id: 'eaf', label: 'EAF', extension: 'eaf',

@@ -9,7 +9,6 @@ import type { PMNode } from './utils.js'
 // Re-exported from utils.ts (its real home — frameBlockIndices there needs
 // it too, and utils can't import query without a cycle).
 import { utteranceRefOf } from './utils.js'
-import { isSaidAt } from './textlet.js'
 export { utteranceRefOf }
 
 /** Is this annotation referenced by anything besides itself — a pattern
@@ -29,7 +28,7 @@ export function isAnnotationReferenced(store: AnnotationStore, annId: ID): boole
     store.allPatterns().some(p => p.slots.some(s => s.annotationId === annId)) ||
     store.relationsFor(annId).length > 0 ||
     store.allAnnotations().some(a => a.id !== annId && a.features.parentAnnId === annId) ||
-    isSaidAt(store, annId)
+    store.referrersOf(annId).length > 0
   )
 }
 

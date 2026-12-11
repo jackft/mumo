@@ -16,7 +16,6 @@ export type { EntityJSON }
 export type { ArtifactJSON }
 import { newId } from './id.js'
 import { applySuggestedChange } from './suggestions.js'
-import { FEATURE_SAID, GROUNDING_ACT_TYPE, groundingActFields } from './symbolic.js'
 import type { TokenizeOpts } from './tokenize.js'
 export type { TokenizeOpts }
 import type { PMNode } from './utils.js'
@@ -264,12 +263,19 @@ export type SuggestedChange =
  *     accepts the owner first;
  *   - rejecting a suggested owner rejects what was suggested to belong to it.
  *  The annotation may be live or only suggested, so a rule reads what it is
- *  given, not the store. The built-in rule: a grounding act belongs to the
- *  proposition it is about. Plugins add their own (`ctx.write.registerOwner`). */
+ *  given, not the store. There are no built-in rules: plugins add their own
+ *  (`ctx.write.registerOwner`). */
 export type OwnerRule = (annotation: AnnotationJSON) => ID | null | undefined
 
-const groundingActOwner: OwnerRule = annotation =>
-  (annotation.type === GROUNDING_ACT_TYPE ? groundingActFields(annotation.features).target : null)
+/** Says which annotations another REFERS TO without belonging to them — the
+ *  ids it holds in its features (relations and pattern slots are known
+ *  already). Two consequences:
+ *   - what is referred to counts as in use (see `referrersOf`);
+ *   - accepting a suggested annotation that refers to a still-suggested one
+ *     accepts that one first, so it never points at nothing.
+ *  Like an owner rule, it reads the annotation it is given, not the store.
+ *  Plugins add theirs with `ctx.write.registerReference`. */
+export type ReferenceRule = (annotation: AnnotationJSON) => readonly ID[] | null | undefined
 
 export interface Suggestion {
   id: ID
@@ -396,7 +402,8 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
   private yPatternNotes:      Y.Map<NoteEntry[]>
   private yPatternGroups:     Y.Map<PatternGroup>
   private ySuggestions:     Y.Map<Suggestion>
-  private ownerRules: OwnerRule[] = [groundingActOwner]
+  private ownerRules: OwnerRule[] = []
+  private referenceRules: ReferenceRule[] = []
   private yBookmarks:           Y.Map<Bookmark>
   private yTokenTimes:      Y.Map<{ start: number | null; end: number | null}>
   // Ordered annotation lists: key = "${tierId}:${parentAnnId ?? ''}", value = Y.Array<annId>
@@ -1227,13 +1234,41 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
     return out
   }
 
-  /** Live grounding acts whose target is one of `targetIds`. */
-  groundingActsAbout(targetIds: ReadonlySet<ID>): Annotation[] {
+  // --- References: annotations that point at another in their features ---
+
+  /** Say which annotations another refers to (see ReferenceRule). Returns a
+   *  function that withdraws the rule. */
+  addReferenceRule(rule: ReferenceRule): () => void {
+    this.referenceRules.push(rule)
+    return () => {
+      const index = this.referenceRules.indexOf(rule)
+      if (index !== -1) this.referenceRules.splice(index, 1)
+    }
+  }
+
+  /** The annotations `annotation` refers to in its features — whether it is
+   *  live or still only suggested. */
+  referencesOf(annotation: AnnotationJSON): ID[] {
+    const out = new Set<ID>()
+    for (const rule of this.referenceRules) {
+      for (const id of rule(annotation) ?? []) if (id !== annotation.id) out.add(id)
+    }
+    return [...out]
+  }
+
+  /** A live annotation as a patch would leave it (what a suggested update
+   *  would make of it). */
+  private patchedAnnotation(id: ID, patch: Partial<Omit<Annotation, 'id'>>): AnnotationJSON | undefined {
+    const existing = this.getAnnotation(id)
+    return existing ? { ...existing, ...patch, features: { ...existing.features, ...patch.features } } : undefined
+  }
+
+  /** Live annotations that refer to `id` in their features. */
+  referrersOf(id: ID): Annotation[] {
+    if (this.referenceRules.length === 0) return []
     const out: Annotation[] = []
     for (const ann of this.yAnnotations.values()) {
-      if (ann.type !== GROUNDING_ACT_TYPE || targetIds.has(ann.id)) continue
-      const target = groundingActFields(ann.features).target
-      if (target !== null && targetIds.has(target)) out.push(ann)
+      if (ann.id !== id && this.referencesOf(ann).includes(id)) out.push(ann)
     }
     return out
   }
@@ -2336,13 +2371,17 @@ export class AnnotationStore extends TypedEmitter<StoreEvents> {
         if (dep) this.acceptSuggestion(dep.id)
       }
     }
-    // An act said at a textlet that is itself still suggested: accept the
-    // textlet first, so the act never points at nothing.
-    const saidAt = s.change.type === 'annotation:add' ? s.change.annotation.features[FEATURE_SAID]
-      : s.change.type === 'annotation:update' ? s.change.patch.features?.[FEATURE_SAID] : undefined
-    if (typeof saidAt === 'string' && !this.getAnnotation(saidAt)) {
-      const dep = pendingAddFor(saidAt)
-      if (dep) this.acceptSuggestion(dep.id)
+    // A suggested annotation that refers to one that is itself still
+    // suggested (an act said at a pending textlet): accept that one first,
+    // so it never points at nothing.
+    const referring: AnnotationJSON | undefined = s.change.type === 'annotation:add' ? s.change.annotation
+      : s.change.type === 'annotation:update' ? this.patchedAnnotation(s.change.annotationId, s.change.patch) : undefined
+    if (referring) {
+      for (const referredId of this.referencesOf(referring)) {
+        if (this.getAnnotation(referredId)) continue
+        const dep = pendingAddFor(referredId)
+        if (dep) this.acceptSuggestion(dep.id)
+      }
     }
     if (s.change.type === 'pattern:fill-slot' || s.change.type === 'pattern:fill-metric') {
       const { patternId } = s.change

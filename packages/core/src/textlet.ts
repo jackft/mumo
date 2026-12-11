@@ -17,7 +17,6 @@
 
 import type { Annotation } from './store.js'
 import type { StoreReader } from './store-reader.js'
-import { GROUNDING_ACT_TYPE, groundingActFields } from './symbolic.js'
 import type { AnnotationFeatures, ID } from './types.js'
 
 /** Annotation type of a textlet. (Textlets made before this was settled have
@@ -65,19 +64,14 @@ export function isBareLinkTextlet(ann: Pick<Annotation, 'type' | 'anchors' | 'fe
 
 /** Whether a textlet should go now that a link to it has gone: it was made
  *  for a link, has nothing of its own, and nothing links to it any more (no
- *  relation either way, no pattern slot, no grounding act said there). A
- *  textlet the user made, or one with a note or a code, always stays. */
+ *  relation either way, no pattern slot, no annotation that refers to it).
+ *  A textlet the user made, or one with a note or a code, always stays. */
 export function isSpareLinkTextlet(
-  store: Pick<StoreReader, 'getAnnotation' | 'allAnnotations' | 'relationsFor' | 'allPatterns'>, textletId: ID,
+  store: Pick<StoreReader, 'getAnnotation' | 'referrersOf' | 'relationsFor' | 'allPatterns'>, textletId: ID,
 ): boolean {
   const ann = store.getAnnotation(textletId)
   if (!ann || !isBareLinkTextlet(ann)) return false
   if (store.relationsFor(textletId).length > 0) return false
   if (store.allPatterns().some(pattern => pattern.slots.some(slot => slot.annotationId === textletId))) return false
-  return !isSaidAt(store, textletId)
-}
-
-/** Whether some grounding act was said at this annotation. */
-export function isSaidAt(store: Pick<StoreReader, 'allAnnotations'>, id: ID): boolean {
-  return store.allAnnotations().some(ann => ann.type === GROUNDING_ACT_TYPE && groundingActFields(ann.features).said === id)
+  return store.referrersOf(textletId).length === 0
 }
