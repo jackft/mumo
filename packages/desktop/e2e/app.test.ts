@@ -2,6 +2,7 @@
 // line, save it to disk, quit, start again, open the file, see the line.
 // Everything in between is real — main process, preload bridge, IPC, the
 // file on disk — except the native file pickers, which are answered here.
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -36,6 +37,17 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   return { app, page }
 }
 
+/** Die without any chance to clean up. `app.process()` is not enough: on
+ *  Windows Playwright launches through a shell, so that is cmd.exe, and
+ *  killing it leaves the app running with the single-instance lock. */
+async function crash(app: ElectronApplication): Promise<void> {
+  const pid = await app.evaluate(() => process.pid)
+  const gone = app.waitForEvent('close')
+  if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(pid), '/t', '/f'])
+  else process.kill(pid, 'SIGKILL')
+  await gone
+}
+
 /** What File ▸ Save / Open do: the menu sends the window an action. */
 async function menuAction(app: ElectronApplication, action: string): Promise<void> {
   await app.evaluate(({ BrowserWindow }, name) => {
@@ -49,7 +61,8 @@ describe('desktop app', () => {
     scratch = mkdtempSync(join(tmpdir(), 'mumo-e2e-'))
     savedFile = join(scratch, 'saved.mumo')
   })
-  afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
+  // Windows can hold files for a moment after a process exits.
+  afterAll(() => { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
   it('saves a typed line to disk and shows it again after a restart', async () => {
     const first = await launch()
@@ -89,7 +102,7 @@ describe('desktop app', () => {
     // The recovery copy is written a little after the edit; then the app dies.
     const recoveryDir = join(scratch, 'user-data', 'recovery')
     await expect.poll(() => existsSync(recoveryDir) && readdirSync(recoveryDir).some(name => name.endsWith('.mumo')), { timeout: 40_000 }).toBe(true)
-    first.app.process().kill('SIGKILL')
+    await crash(first.app)
 
     const second = await launch()
     await expect.poll(() => dialogText(second.page), { timeout: 30_000 }).toContain('Recover them?')
