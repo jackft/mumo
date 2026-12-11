@@ -82,3 +82,6 @@ packages/mumo/tests/providence-demo.test.ts
 packages/tracking-fixer/data/
 packages/camera-calibration/testdata/
 packages/camera-calibration/test/fixtures/
+
+# Working plans stay local
+PLAN.md
