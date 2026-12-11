@@ -73,18 +73,23 @@ export function dirToAngle(dx: number, dy: number): number {
   return normalizeDeg((Math.atan2(dx, -dy) * 180) / Math.PI)
 }
 
-// --- Keypoint-derived guess (NOT authoritative — a display suggestion only) ---
+// --- Facing-direction guess from keypoints (a suggestion only, never saved on its own) ---
 //
-// A rough estimate from the perpendicular of a left/right keypoint pair:
-// facing a camera head-on, the anatomical left point projects to the
-// higher-x side of the image (it's on the viewer's right) — rotating that
-// left-minus-right vector 90° gives a direction pointing toward the bottom
-// of frame ("toward the viewer"), which matches how 2D pedestrian/body-
-// orientation work conventionally draws "facing camera". Degenerates for
-// near-profile poses where the pair nearly collapses to a point in
-// projection — exactly the case human judgment is more reliable for, which
-// is why this is only ever a seedable suggestion, never written as a
-// keyframe on its own.
+// The guess is the left−right keypoint vector turned 90°. If the subject's left
+// is on the image's right, they face the camera (180°, down); if it is on the
+// image's left, they face away (0°, up). L and R are the subject's own left and
+// right (shoulders, say):
+//
+//   Facing the camera           Facing away
+//
+//          O                          O
+//      R-------L                  L-------R
+//          |                          ^
+//          v                          |
+//     guess: 180°                guess: 0°
+//
+// In side views the two points nearly coincide and the direction is noise, so
+// very close pairs are skipped (a person judges these better).
 const MIN_KEYPOINT_CONF = 0.3
 /** Below this on-screen separation (as a fraction of frame size) the pair is too foreshortened/degenerate to trust. */
 const MIN_PAIR_SEPARATION = 0.01
