@@ -17,7 +17,7 @@ import { participantAttr } from '@mumo/mumo/collectionTypes'
 
 const repo = resolve(__dirname, '../../..')
 const GAME13 = join(repo, 'packages/mumo/public/symbol/game13.mumo')
-const NAIMA = join(repo, 'packages/mumo/public/providence/naima-010312-annotated.mumo')
+const EDGES = join(repo, 'pymumo/tests/data/grounding_edges.mumo')
 
 let db: Database.Database
 let folder: string
@@ -26,7 +26,7 @@ beforeEach(() => {
   db = openDb(':memory:')
   folder = mkdtempSync(join(tmpdir(), 'mumo-collection-'))
   copyFileSync(GAME13, join(folder, 'game13.mumo'))
-  copyFileSync(NAIMA, join(folder, 'naima.mumo'))
+  copyFileSync(EDGES, join(folder, 'edges.mumo'))
   addFolder(db, folder)
 })
 afterEach(() => {
@@ -37,14 +37,14 @@ afterEach(() => {
 describe('indexing a watched folder', () => {
   it('indexes each document once, skips unchanged files, and follows edits and deletions', async () => {
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 2, removed: 0 })
-    expect(getFolderDocuments(db).map(d => d.docTitle).sort()).toEqual(['game13', 'naima'])
+    expect(getFolderDocuments(db).map(d => d.docTitle).sort()).toEqual(['edges', 'game13'])
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 0, removed: 0 })
 
     const later = new Date(Date.now() + 60_000)
     utimesSync(join(folder, 'game13.mumo'), later, later)            // "edited"
     expect(await syncFolders(db)).toEqual({ scanned: 2, updated: 1, removed: 0 })
 
-    rmSync(join(folder, 'naima.mumo'))
+    rmSync(join(folder, 'edges.mumo'))
     expect(await syncFolders(db)).toEqual({ scanned: 1, updated: 0, removed: 1 })
     expect(getFolderDocuments(db).map(d => d.docTitle)).toEqual(['game13'])
     expect(searchUtterances(db, {}).items.every(u => u.docTitle === 'game13')).toBe(true)
@@ -69,7 +69,7 @@ describe('searching', () => {
 
   it('finds utterances by full text, with paging and a total', () => {
     const all = searchUtterances(db, {})
-    expect(all.total).toBeGreaterThan(100)
+    expect(all.total).toBeGreaterThan(50)
     const firstPage = searchUtterances(db, { limit: 5 })
     expect(firstPage.items).toHaveLength(5)
     expect(firstPage.total).toBe(all.total)
@@ -132,19 +132,6 @@ describe('searching', () => {
     expect(searchUtterances(db, { text: "it's" }).total).toBeGreaterThan(0)
   })
 
-  it('patterns: who takes part is a different question from who speaks one part', () => {
-    const repairs = searchPatterns(db, { schemaNames: ['Repair Initiation'] })
-    expect(repairs.total).toBe(12)
-    // the child takes part in some of these repairs…
-    const withChild = searchPatterns(db, { schemaNames: ['Repair Initiation'], speakers: ['CHI'] })
-    expect(withChild.total).toBeGreaterThan(0)
-    // …but in this transcript it is always the mother who initiates
-    const by = (speaker: string) => searchPatterns(db, { schemaNames: ['Repair Initiation'], slotSpeakers: [{ slot: 'Initiation', speakers: [speaker] }] }).total
-    expect(by('MOT')).toBe(12)
-    expect(by('CHI')).toBe(0)
-    expect(searchPatterns(db, { schemaNames: ['Repair Initiation'], slotSpeakers: [{ slot: 'Trouble Source', speakers: ['CHI'] }] }).total).toBe(7)
-  })
-
   it('searches tier annotations by tier', () => {
     const tiers = getAllTierNames(db)
     expect(tiers.length).toBeGreaterThan(0)
@@ -190,6 +177,20 @@ describe('a document with bookmarks and an untimed utterance', () => {
       .toBe(searchUtterances(db, { speakers: ['DIR'], text: 'okay' }).total)
     expect(searchAnnotations(db, { speakers: [participantAttr('role', 'Actor')], tierNames: ['button_press'] }).total)
       .toBe(searchAnnotations(db, { speakers: ['ACT'], tierNames: ['button_press'] }).total)
+  })
+
+  it('patterns: who takes part is a different question from who speaks one part', () => {
+    const repairs = searchPatterns(db, { schemaNames: ['Repair'] })
+    expect(repairs.total).toBe(2)
+    // A takes part in one of these repairs, B in both…
+    expect(searchPatterns(db, { schemaNames: ['Repair'], speakers: ['A'] }).total).toBe(1)
+    expect(searchPatterns(db, { schemaNames: ['Repair'], speakers: ['B'] }).total).toBe(2)
+    // …but the trouble is always A's and the fix always B's
+    const by = (slot: string, speaker: string) => searchPatterns(db, { schemaNames: ['Repair'], slotSpeakers: [{ slot, speakers: [speaker] }] }).total
+    expect(by('Trouble', 'A')).toBe(1)
+    expect(by('Trouble', 'B')).toBe(0)
+    expect(by('fix', 'A')).toBe(0)
+    expect(by('fix', 'B')).toBe(2)
   })
 
   it('filters bookmarks by the code they were given, not by words that mention it', () => {

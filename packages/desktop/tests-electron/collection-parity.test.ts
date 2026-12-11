@@ -20,7 +20,6 @@ const readingsPath = join(repo, 'pymumo/tests/data/collection_index.json')
 /** title → document. pymumo indexes the same files under the same titles. */
 const FIXTURES: Record<string, string> = {
   game13: 'packages/mumo/public/symbol/game13.mumo',
-  naima: 'packages/mumo/public/providence/naima-010312-annotated.mumo',
   edges: 'pymumo/tests/data/grounding_edges.mumo',
   // Built below: what the real documents lack (bookmarks, timed tokens,
   // participant attributes, an untimed utterance, every kind of slot).
